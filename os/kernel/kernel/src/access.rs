@@ -199,6 +199,7 @@ pub fn selftest() -> bool {
     let accounted = u.is_some_and(|u| (u.reads, u.changes, u.denied, u.session) == (5, 0, 1, tag));
     // a plan is a look: no row, one more read
     let mut csrf = [0u8; 32];
+    let had = crate::ownerapi::installed();
     let plan = mcauth::csrf_token(Some("5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"), &mut csrf) && {
         let (rows, body) = (log().newest_first().count(), "value=quarantine&reason=new+devices+wait&dry_run=1&seq=1");
         let mut b = [0u8; 512];
@@ -209,6 +210,9 @@ pub fn selftest() -> bool {
         };
         ask(&mut auth, &b[..n], me, 2350).0 == 200 && count(What::Changed) == 0 && log().newest_first().count() == rows && log().sessions().next().is_some_and(|u| (u.reads, u.changes, u.denied) == (6, 0, 1))
     };
+    if !had {
+        crate::ownerapi::uninstall();
+    }
     let reasons = log().newest_first().filter(|r| r.act.what == What::Denied && r.act.why != Text::EMPTY).count() == 2;
     let n = {
         let mut w = JsonBuf::new(&mut out[..]);

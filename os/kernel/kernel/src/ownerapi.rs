@@ -90,6 +90,18 @@ pub fn install_ram(srk: &[u8; 32]) {
     }
 }
 
+/// Self-tests: is a journal installed? And take away the one a request installed when there was none: its records
+/// would count in the journals of later tests.
+pub fn installed() -> bool {
+    unsafe { (*core::ptr::addr_of!(J)).is_some() }
+}
+pub fn uninstall() {
+    unsafe {
+        J = None;
+        DEV = None;
+    }
+}
+
 // ---- refusal ring (RAM) ----
 #[derive(Clone, Copy)]
 struct Refusal {
