@@ -42,6 +42,36 @@ opt-level = 3
 panic = "abort"
 lto = true
 
+# Integer overflow in the kernel stops it (and the device restarts) instead of going on with a wrong length or index. Said per
+# crate: HBoot is built from this workspace too, and its bytes are pinned (tools/ci/hboot_pin.txt); `boot-abi` and the
+# signature crates are shared with it and stay as they are. `tools/ci/overflow_checks.py` (gate g1) fails when a crate of ours that
+# the kernel uses is not named here. Cost, and one hour on the CM5: docs/design/heqk-overflow-checks.md.
+[profile.release.package.kernel]
+overflow-checks = true
+[profile.release.package.hal]
+overflow-checks = true
+[profile.release.package.arch-aarch64]
+overflow-checks = true
+[profile.release.package.abi]
+overflow-checks = true
+[profile.release.package.heqk-worker]
+overflow-checks = true
+[profile.release.package.htp-noise]
+overflow-checks = true
+[profile.release.package.sae]
+overflow-checks = true
+[profile.release.package.neuro-core]
+overflow-checks = true
+[profile.release.package.neuro-dp]
+overflow-checks = true
+# ... and the packet code of others (IPv4/IPv6 stack).
+[profile.release.package.smoltcp]
+overflow-checks = true
+[profile.release.package.heapless]
+overflow-checks = true
+[profile.release.package.managed]
+overflow-checks = true
+
 # Image budget (heqk8.img <= 5,242,880 B, hboot + kernel payload): signature verification runs rarely (boot, OTA,
 # uploads), so the SLH-DSA verifier is built for size, not speed.
 # ed25519-compact: KEEP this stanza — it pins HBoot's bytes (the OTA prefix): measured 2026-12-01 through

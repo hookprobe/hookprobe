@@ -143,6 +143,7 @@ gate_g1() {
   # W4: the resolved feature graph of the SHIPPING flavour carries no development-only feature (any crate)
   if need cargo; then
     step "shipping-flavour guard (no dev/bench features)" python3 -I tools/ci/shipping_guard.py
+    step "overflow checks: every crate of ours in the kernel" python3 -I tools/ci/overflow_checks.py
   fi
   fi
   # Host unit tests on STABLE: nightly build-std of std for the host broke on a newer nightly in CI
