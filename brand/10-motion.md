@@ -203,7 +203,10 @@ one from above the near corner of the lid and the last one from 16 degrees above
 **The device is the real board.** The films that have to look real show the carrier board of our bench device as its maker drew it: 68 by 55 mm, one metal
 housing for both network ports, the two USB ports in one housing, two buttons, two small plugs and the row of 40 pins. [`film_board.py`](../tools/brand/film_board.py)
 builds it from the numbers of the maker's drawing, in our colours, without lettering and without the maker's mark, and the module on it is the one of the
-first films, turned as it sits on the real board. The back of the network housing is plain metal: the maker's photos do not show it. Real metal that faces
+first films, turned as it sits on the real board. The drawing gives the measures, and the maker's photos give the shapes: the lid of the processor is stepped,
+the radio stands under a can, the housing of the network ports is one folded sheet whose springs bow up out of cut-outs, the housing of the USB ports has tongues
+cut into its top and a window in each side, every pin stands in a collar of its own, and the small parts are of several sizes. Those shapes are read off the
+photos by eye, and their numbers stand apart from the numbers of the drawing. The back of the network housing is plain metal: the maker's photos do not show it. Real metal that faces
 the camera mirrors what is behind the camera, and there was nothing: such a face was black. So `bench` has a `card`, a navy card behind the camera. It is no
 lamp and lights nothing; only a mirror shows it. The films that the operator approved keep the device as it was.
 
@@ -216,6 +219,7 @@ The numbers are `light` in [`motion.json`](motion.json), and [`film_light.py`](.
 [library](11-motion-library.md) names its light, and `library.py render` draws it that way: [`one-light-at-night`](records/techniques/one-light-at-night.json) is the first one, [`device-at-night`](records/techniques/device-at-night.json) the second, and [`map-to-table`](records/techniques/map-to-table.json) has both lights.
 A picture costs about 7 seconds at 1920 by 1080 in `night` and about 5 in `bench`, on the graphics chip, so ten seconds of film take 37 or 27 minutes, and 35 in both lights. The operator saw one still of `night` on 2026-12-30 and asked for it to be built in, then saw the test film and said that it fits. The same day the operator saw one still of `bench`, asked for it to be built in, and said of its test film that it fits. On 2026-12-31 the operator saw six stills of the three cuts of `map-to-table`, asked for it to be built in, and said of its test film that it fits. The same day the operator saw the last picture of that film three ways and chose the one with the taller far wall and the camera higher, and saw the end of its near shot of the device three ways and chose the one where the lens closes until the chip and the board are sharp.
 The same day the operator saw four stills of the real board, and asked for it in the films that have to look real.
+On 2027-01-01 the operator saw one still of the board with the shapes of the maker's photos beside the board as it was, and asked for it to be built in.
 No film that is drawn with it is approved, and an example that the operator approved before is drawn as before.
 
 ### A look that is real, as numbers
