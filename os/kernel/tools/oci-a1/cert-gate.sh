@@ -231,7 +231,7 @@ class Owner:
     """Mission Control's own page, signed in."""
 
     def __init__(self, name):
-        self.name, self.key, self.more = name, open("owner.key").read(), ""
+        self.name, self.key, self.more, self.writes = name, open("owner.key").read(), "", []
         self.t = reach(name)
         said = self.post("/api/login", f"token={self.key}", raw=True)
         session = re.search(r"hq_session=\w+", said)
@@ -273,6 +273,11 @@ class Owner:
     def bring(self, file, generation, change=lambda b: b):
         """A website, as Mission Control will send it; how it ended."""
         b = change(file)
+        # two writes of the 20 that a session has in a minute
+        self.writes = self.writes[-16:] + [time.time()] * 2
+        if len(self.writes) == 18:
+            time.sleep(max(0, self.writes[0] + 61 - time.time()))
+            self.writes[-2:] = [time.time()] * 2
         u = self.post("/api/site/begin", f"size={len(b)}&generation={generation}&owner_key={self.key}")
         if not u["ok"]:
             return u["refused"]
@@ -360,7 +365,7 @@ def changes(m):
     for n in range(4, 14):
         began = time.time()
         while (said := o.bring(open(os.path.join(made, f"g{n}"), "rb").read(), n)) and "try again in a minute" in said and time.time() - began < 75:
-            time.sleep(10)   # the owner has 20 writes a minute; a slow visitor of the last test still reads the website before this one
+            time.sleep(5)   # a slow visitor of the last test still reads the website before this one
         assert said is None, (n, said)
         if time.time() - began > 10:
             print(f"[cert-gate] website {n} had to wait {time.time() - began:.0f} s for visitors of an older one", flush=True)
