@@ -2,7 +2,7 @@
 //! The node loses power while the shell stores, replaces and removes files: in every write and flush its disk is
 //! asked for, and after every datagram it answered. What the shell was told is stored is there afterwards, the
 //! node is not taken for one on an older disk, and the same commands again finish the work.
-use hsp_sync::{check, init, pull, push, remove};
+use hsp_sync::{check, init, pull, push, remove, verify};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 mod served;
@@ -154,4 +154,57 @@ fn a_command_given_up_does_not_stop_the_next() {
         node.deaf_from.store(usize::MAX, Relaxed);
         check(s, &cfg(&state.0), false).unwrap();
     });
+}
+
+/// The node stored the file and the answer never came. Whatever the next command is, the shell knows the version
+/// for its own: no finding says that another device replaced it, and the file can be removed by its name.
+#[test]
+fn a_version_it_did_not_hear_of_is_its_own() {
+    let silent = AtomicUsize::new(0);
+    fn one(at: usize, wait: i64, silent: &AtomicUsize) -> bool {
+        let (node, state, folder) = (Served::start(), Dir::new("pow-own"), Dir::new("pow-own-folder"));
+        init(&state.0, &mut entropy()).unwrap();
+        folder.write("a", b"a");
+        node.run(|s| push(s, &cfg(&state.0), &folder.0, &mut entropy())).unwrap();
+        folder.write("a", b"a, the second version");
+        folder.write("new", b"new");
+        node.power.fate.store([0, 1, at + 2][at % 3], Relaxed);
+        node.power.fuse.store(node.power.events.load(Relaxed) + at, Relaxed);
+        // no other command may come between this one and the one that is looked at
+        let first = node.run_for(wait, |s| push(s, &cfg(&state.0), &folder.0, &mut entropy()));
+        let went = node.power.starts.load(Relaxed) > 0;
+        if !went && first.is_err() {
+            assert!(wait < 20_000, "event {at}: no cut, and still {first:?}");
+            return one(at, wait * 10, silent);
+        }
+        node.power.fuse.store(usize::MAX, Relaxed);
+        silent.fetch_add(usize::from(first.is_err()), Relaxed);
+        let said = format!("event {at} (first {first:?})");
+        match at / 3 % 4 {
+            0 => {
+                let c = node.run(|s| check(s, &cfg(&state.0), false)).unwrap();
+                assert!(c.findings.is_empty(), "{said}: {:?}", c.findings);
+            }
+            1 => {
+                let p = node.run(|s| pull(s, &cfg(&state.0), &folder.0)).unwrap();
+                assert!(p.checked.findings.is_empty(), "{said}: {p:?}");
+                assert_eq!(folder.read("a"), b"a, the second version", "{said}");
+            }
+            2 => {
+                let v = node.run(|s| verify(s, &cfg(&state.0), None, None)).unwrap();
+                assert!(v.checked.findings.is_empty() && v.refused.is_empty(), "{said}: {v:?}");
+            }
+            _ => {}
+        }
+        let removed = node.run(|s| remove(s, &cfg(&state.0), "a"));
+        assert!(removed.is_ok(), "{said}: {removed:?}");
+        let p = node.run(|s| push(s, &cfg(&state.0), &folder.0, &mut entropy())).unwrap();
+        assert!(p.skipped.is_empty() && p.checked.findings.is_empty(), "{said}: {p:?}");
+        let c = node.run(|s| check(s, &cfg(&state.0), false)).unwrap();
+        assert!(c.findings.is_empty() && c.objects == 2, "{said}: {c:?}");
+        went
+    }
+    let n = every(1, |at| one(at, 200, &silent));
+    println!("{n} writes and flushes, {} times no answer", silent.load(Relaxed));
+    assert!(n > 20 && silent.load(Relaxed) > 5, "it stopped before the end");
 }
