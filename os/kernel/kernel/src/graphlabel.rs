@@ -238,17 +238,29 @@ pub fn kept(like: &lt::Rec) -> Option<lt::Rec> {
     k.recs[..k.n].iter().find(|r| r.tkind == like.tkind && r.target == like.target).copied()
 }
 
+/// The number of the listed detection that shows this answer, if there is one.
+fn listed_as(st: &crate::mcstate::McState, r: &lt::Rec, key: &Key) -> Option<u64> {
+    if r.tkind != lt::T_DETECTION {
+        return None;
+    }
+    let seq = if r.target >> 48 == epoch() as u64 { r.target & ((1 << 48) - 1) } else { st.label_nearest(key).filter(|_| key.ms != 0)? };
+    (st.explain_det(seq).is_some() && target_of(st, r.tkind, seq) == Some(r.target)).then_some(seq)
+}
+
 /// `GET /api/graph/answers`: the kept answers, newest first, each with the rule it was about. The lists of detections and
 /// incidents are shorter than an owner's memory: an answer whose detection is no longer listed is only here. No address
-/// and no name. `rule` and `seen` are null for an incident (it can hold several rules) and for an answer given without a clock.
-pub fn render_answers(w: &mut crate::mcstate::JsonBuf) {
+/// and no name. `id` is the number under which the detection is listed now, null when it is not listed any more and for an
+/// incident (its number would be an address). `rule` and `seen` are null for an incident (it can hold several rules) and for an answer given without a clock.
+pub fn render_answers(st: &crate::mcstate::McState, w: &mut crate::mcstate::JsonBuf) {
     use core::fmt::Write;
     let _ = write!(w, "{{\"kept\":\"{}\",\"answers\":[", kept_text(keeps()));
     let k = tab();
     for (i, (r, key)) in k.recs[..k.n].iter().zip(&k.keys).rev().enumerate() {
         let (Some(verdict), Some(reason)) = (verdict_name(r.verdict), reason_name(r.reason)) else { continue }; // (`journal_apply` lets no other in)
         let detection = r.tkind == lt::T_DETECTION;
-        let _ = write!(w, "{}{{\"about\":\"{}\",\"rule\":", if i == 0 { "" } else { "," }, if detection { "detection" } else { "incident" });
+        let _ = write!(w, "{}{{\"about\":\"{}\",\"id\":", if i == 0 { "" } else { "," }, if detection { "detection" } else { "incident" });
+        let _ = match listed_as(st, r, key) { Some(n) => write!(w, "\"det:heqk:{}\"", n), None => write!(w, "null") };
+        w.raw(",\"rule\":");
         let _ = if detection && key.ms != 0 { write!(w, "{},\"seen\":{}", key.rule, key.ms / 1000) } else { write!(w, "null,\"seen\":null") };
         let _ = write!(w, ",\"verdict\":\"{}\",\"reason\":\"{}\",\"at\":{},\"clock\":{}}}", verdict, reason, r.ts, time_is_clock(r.ts));
     }
@@ -607,11 +619,18 @@ fn found_rows(ev: &dyn Fn(u32, u16) -> crate::events::Event, ms: u64, a: u32) ->
         && {
             // the list of answers: the newest first, the rule beside the detection, none beside the incident, no address
             let mut w = crate::mcstate::JsonBuf::new(&mut b[..]);
-            render_answers(&mut w);
+            render_answers(&t, &mut w);
             let n = w.len;
             let t = core::str::from_utf8(&b[..n]).unwrap_or("");
-            t.contains("\"answers\":[{\"about\":\"detection\",\"rule\":113,\"seen\":1800000001,\"verdict\":\"right\",\"reason\":\"other\",\"at\":1,\"clock\":false},{\"about\":\"incident\",\"rule\":null,\"seen\":null,\"verdict\":\"right\"")
+            t.contains("\"answers\":[{\"about\":\"detection\",\"id\":\"det:heqk:2\",\"rule\":113,\"seen\":1800000001,\"verdict\":\"right\",\"reason\":\"other\",\"at\":1,\"clock\":false},{\"about\":\"incident\",\"id\":null,\"rule\":null,\"seen\":null,\"verdict\":\"right\"")
                 && t.ends_with("\"clock\":true}]}") && !t.contains("10.99")
+        }
+        && {
+            // the list of detections is empty: the answer is still there, and names no number
+            let mut w = crate::mcstate::JsonBuf::new(&mut b[..]);
+            render_answers(&crate::mcstate::McState::new(), &mut w);
+            let n = w.len;
+            core::str::from_utf8(&b[..n]).unwrap_or("").contains("{\"about\":\"detection\",\"id\":null,\"rule\":113,")
         };
     [detection, incident, others, page, again]
 }
