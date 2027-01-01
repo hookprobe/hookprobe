@@ -81,7 +81,7 @@ mod lansvc;
 mod httplens;
 // Bench: Bluetooth and Wi-Fi scan events handed to el0-ridtap (rid-ingest), counts only.
 #[cfg(feature = "ridtap")]
-mod ridtap;
+mod ridtap; #[cfg(all(feature = "evtime", not(feature = "cm5")))] mod evtime; // bench T-1: time with a bound, a self-test only
 // Storage K6 / K7 / K8 (bench): the EL0 storage service's event loop, datagrams and block requests. On the CM5 el0-stor
 // runs in the fourth private block of its own address space (arch `storwin`, 0x1_4060_0000); its gates run after the
 // lansvc self-test there (`storsvc::cm5_gates`). This block keeps its line count, so later lines do not move.
@@ -8911,7 +8911,7 @@ pub extern "C" fn kmain() -> ! {
         #[cfg(all(feature = "httplens", not(feature = "cm5")))]
         let _ = httplens::selftest(); // bench HTTP lens: [P-httplens] (on the CM5 it runs after the lansvc self-test)
         #[cfg(all(feature = "ridtap", not(feature = "cm5")))]
-        let _ = ridtap::selftest(); // bench: [P-ridtap]
+        let _ = ridtap::selftest(); #[cfg(all(feature = "evtime", not(feature = "cm5")))] let _ = evtime::selftest(); // bench: [P-ridtap], [P-evtime]
         #[cfg(all(feature = "httplens-replay", not(feature = "cm5")))]
         httplens::replay(); // doc 100 §3.2: lab captures through the real lens path (bench, QEMU only)
         let _ = artstore::selftest(); #[cfg(feature = "kr2")] let _ = artstore::wl_selftest(); // kr2: K1 + the HQW1 store verifier
