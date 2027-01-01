@@ -28,3 +28,4 @@ panic = "abort"
 opt-level = "s"
 lto = true
 codegen-units = 1
+overflow-checks = true  # a wrong length or index stops this server, which starts again; it is never used
