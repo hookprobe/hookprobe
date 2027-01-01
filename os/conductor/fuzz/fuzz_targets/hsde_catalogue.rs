@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 #![no_main]
 //! A catalogue on a damaged disk: refused, or its rows hold together and it goes on; and a chapter's bytes. Never a panic.
-use hsde_store::catalogue::{Catalogue, Names, Shelf};
+use hsde_store::catalogue::{Catalogue, Change, Names, Shelf};
 use hsde_store::chapter::{write_named, Body, Chapter, Place};
 use hsde_store::named::{self, Named, What};
 use hsde_store::log::{Got, Page, PAGE};
@@ -80,6 +80,11 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
     }
     let (from, tenants) = (c.sealed(), c.rows().iter().map(|r| r.tenant).collect::<std::collections::BTreeSet<_>>());
     let new: Vec<(Chapter, &[u8])> = tenants.iter().map(|t| (chapter(*t, from, from.saturating_add(1)), &[3; 9][..])).collect();
+    // some of it ahead, perhaps something else in between
+    for (i, x) in data.iter().take(6).enumerate() {
+        let change = if x % 3 == 0 { Change::Renew } else { Change::Add { now: Some(50), new: &new } };
+        let _ = c.ahead(&mut d, &change, u64::from(x % 5) + i as u64);
+    }
     let _ = c.add(&mut d, Some(50), &new);
     if let Ok(mut c) = Catalogue::<9>::open(&mut d, 9, None) {
         c.age(&mut d, u64::MAX, 1).unwrap();
