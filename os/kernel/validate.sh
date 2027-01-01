@@ -550,7 +550,7 @@ REL=$(mktemp)
 if cargo build --release --features netsvc,securechannel,securechannel-selftest,wasmhost,wpa3,smpboot${FEATX:+,$FEATX} >/tmp/hp_build_relboot.log 2>&1; then
   RT0=$SECONDS
   # A Cortex-A76, the CM5's own core type: it has PAN, which the A72 of every other boot does not.
-  timeout "$QEMU_TIMEOUT" ${QEMU_MAIN/cortex-a72/cortex-a76} "${KERNEL/\/debug\//\/release\/}" >"$REL" 2>&1
+  timeout "$QEMU_TIMEOUT" ${QEMU_MAIN/cortex-a72/cortex-a76} "${KERNEL%/debug/kernel}/release/kernel" >"$REL" 2>&1
   tags() { tr -d '\r\000' < "$1" | grep -aoE '\[P[0-9A-Za-z-]*\] PASS' | sort -u; }
   RN=$(tags "$REL" | wc -l); RMISS=$(comm -23 <(tags "$LOG") <(tags "$REL") | tr '\n' ' ')
   if grep -qa "\[ALL\]" "$REL" && [ -z "$RMISS" ] && [ "$RN" -gt 100 ]; then
@@ -567,7 +567,7 @@ fi
 # The stack used up on purpose, in both builds: the guard must stop it, and the report must name it. The boot ends there.
 echo -n "[guard] a stack overflow on purpose (debug and release) ... "
 GOK=0
-for k in "$KERNEL" "${KERNEL/\/debug\//\/release\/}"; do
+for k in "$KERNEL" "${KERNEL%/debug/kernel}/release/kernel"; do
   Q="${QEMU/-semihosting /-semihosting-config enable=on,arg=stack-overflow }"
   timeout "$QEMU_TIMEOUT" ${Q/cortex-a72/cortex-a76} "$k" >"$REL" 2>&1; GRC=$?
   grep -qa "UNEXPECTED KERNEL FAULT" "$REL" && grep -qa "STACK OVERFLOW: the address is in the guard" "$REL" && [ "$GRC" != 124 ] && [ "$GRC" != 0 ] && [ "$(grep -ac 'UNEXPECTED KERNEL FAULT' "$REL")" = 1 ] && GOK=$((GOK + 1))
