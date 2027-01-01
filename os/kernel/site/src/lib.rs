@@ -39,6 +39,7 @@
 
 pub mod exchange;
 mod http;
+pub mod signed;
 pub use http::{answer, answer_from, Answer, HEAD_MAX, OUT};
 
 use sha2::{Digest, Sha256};

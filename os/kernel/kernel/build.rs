@@ -124,6 +124,9 @@ fn main() {
         gen_test_site(&dir, &std::env::var("OUT_DIR").unwrap());
         gen_app_packages(&dir, &std::env::var("OUT_DIR").unwrap());
     }
+    if std::env::var("CARGO_FEATURE_SCSIGATE").is_ok() {
+        gen_signed_pages(&dir, &std::env::var("OUT_DIR").unwrap());
+    }
     // ADR 0092 D1 (bench): el0-iam, everything that checks who somebody is, in a process of its own
     if std::env::var("CARGO_FEATURE_IAMSRV").is_ok() {
         let feat = std::env::var("CARGO_FEATURE_CM5").is_ok().then_some("cm5");
@@ -1127,6 +1130,35 @@ fn gen_test_site(kdir: &str, out_dir: &str) {
     let mut cmd = host_tool(&tool.join("Cargo.toml"), &std::path::Path::new(out_dir).join("sitepack-target"));
     let ok = cmd.args(["--", "pack"]).arg(&www).arg(dir.join("site.pkg")).args(["--generation", "1"]).stdout(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
     assert!(ok, "sitepack FAILED");
+}
+
+/// ADR 0097 A1 (QEMU gate `scsigate`): two small websites signed with a key made for this build, and one signed with another, for
+/// [P-pages-signed]. No key of anybody is asked for, so the gate runs wherever it is built.
+fn gen_signed_pages(kdir: &str, out_dir: &str) {
+    use std::process::Stdio;
+    gen_test_site(kdir, out_dir);
+    let (out, dir) = (std::path::Path::new(out_dir), std::path::Path::new(out_dir).join("pages"));
+    std::fs::create_dir_all(&dir).expect("create OUT_DIR/pages");
+    let tool = |path: &str, target: &str| {
+        let tool = std::path::Path::new(kdir).join(path).canonicalize().expect("a host tool is missing");
+        println!("cargo:rerun-if-changed={}", tool.join("src").display());
+        println!("cargo:rerun-if-changed={}", tool.join("Cargo.lock").display());
+        let mut cmd = host_tool(&tool.join("Cargo.toml"), &out.join(target));
+        cmd.arg("--").stdout(Stdio::null());
+        cmd
+    };
+    let signer = || tool("../../build/heqk-sign", "heqksign-target");
+    for key in ["key", "otherkey"].map(|k| dir.join(k)).iter().filter(|k| !k.join("trusted_keys.rs").exists()) {
+        assert!(signer().arg("keygen").arg(key).status().is_ok_and(|s| s.success()), "heqk-sign keygen FAILED");
+    }
+    for (name, generation, key) in [("one", "1", "key"), ("two", "2", "key"), ("other", "3", "otherkey")] {
+        let package = dir.join(format!("{name}.pkg"));
+        let packed = tool("../../../tools/build/sitepack", "sitepack-target").arg("pack").arg(out.join("app/www")).arg(&package).args(["--generation", generation]).status();
+        assert!(packed.is_ok_and(|s| s.success()), "sitepack FAILED");
+        assert!(signer().arg("pages").arg(dir.join(key)).arg(&package).arg(dir.join(name)).status().is_ok_and(|s| s.success()), "heqk-sign pages FAILED");
+    }
+    let half = |name: &str| std::fs::read(dir.join("key").join(name)).expect("read a public key");
+    std::fs::write(dir.join("key.rs"), format!("pub const TEST_KEY: Pair = Pair {{ ed: {:?}, slh: {:?} }};\n", half("ed25519.pk"), half("slhdsa.pk"))).expect("write key.rs");
 }
 
 /// ADR 0095 (bench `apps`): the test program in the packages of [P-app-host], signed with the boot key pair.

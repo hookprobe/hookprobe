@@ -147,16 +147,24 @@ behind them lie a table and two halves of 32 MiB.
 - The package before stays as the way back until the new one has proved itself (`worked`). From then on nothing older goes in or comes back: to return to older pages, sign them again with a higher number.
 - At each start the whole package is checked. After that pages are read from the disk without another check, so damage that comes later is served as it is.
 - One partition at most is open for writing, and only while something is written there. Before, the one with the secret stayed open.
-- Not built with it: who may sign pages, the way a package reaches the machine, and the server that gives the pages to visitors.
+- **Who signs** (operator, 2027-01-01): the operator, with a key that signs pages and nothing else. It is not a slot of `trustkeys`, where an empty slot means the boot key: without this key no
+  package is shown. The file is 8 KiB with both signatures, Ed25519 and SLH-DSA-SHA2-128s, then the package (`heqk_site::signed`, `heqk-sign pages`). The signatures are over its front, which holds the
+  sum of every page, its length and its generation; the generation is the version in the table. No key is in the source yet.
+- Not built with it: the way a package reaches the machine, and the server that gives the pages to visitors.
 
 **Open, for the kernel session:**
 
 1. **A disk that is attached while heqk reads or writes: not tested.** QEMU 8.2.2 cannot show it: it hangs in its own `device_add` while the machine runs and hands on no request. heqk waits
-   20 s for an answer and then gives the controller up, for the system disk too, so a real controller that pauses as long would end the same way. Attach disks while the machine is off.
+   20 s for an answer and then gives the controller up, for the system disk too, so a real controller that pauses as long would end the same way. **Oracle attaches a paravirtualized disk only while the machine runs** (tried on
+   2027-01-01). heqk kept running there, with nobody using its disks. So: attach a disk before the machine has work, and restart it then.
 2. **What ends a trial start that hangs?** The loader stops the firmware's timer. Whether the A1 names a watchdog in its tables is not known. Needed for system slots only.
 
 **How it is proven,** on the model, every night (`cloud-image.yml`). `disk-gate.sh`: a new system disk with the same data disk has the same secret; no data disk, two of them, and places for data on
 the system disk give no secret and write nothing; a data disk that comes 1.5 s later is found (QEMU stands still while it is plugged in). `cert-gate.sh`: an empty disk is laid out on the right word only, `sgdisk` finds no fault with the table,
 one that was begun is finished, and after a new system disk HTTPS answers with the same key and certificate. Host tests in `hal`: a cut after every write and in every order that the
 disk may choose. **The data disk of another machine is not noticed:** it brings that machine's identity with it, which is what makes moving possible (D4).
-Open: once on a real A1, with the operator's yes.
+
+**On a real A1** (2027-01-01, with the operator's yes; image of commit `e7f91e1f3`, then of `611e4e5ac`). An empty disk of 50 GB was refused on a wrong size and laid out on the right one. The machine
+drew its secret, gave a request that OpenSSL accepts, refused a certificate for another key, took the right one and answered over HTTPS with it, without a restart. After a restart, after a
+stop, and with the system disk of the later image: the same key and the same certificate, and nobody typed anything. Not tried there: a power cut while the disk is laid out, a certificate
+from Cloudflare, two data disks.

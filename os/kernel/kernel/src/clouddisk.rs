@@ -407,7 +407,7 @@ fn rows() -> bool {
     kprint!(" [P-scsi] {} disk {}:{}, {} MiB, boot partition at sector {} (FAT32 {}), long read = single reads {}, past the end refused {}, write cache {}\n",
         if ok { "PASS" } else { "FAIL" }, u.target, u.lun, d.block_count() / 2048, first, fat, same, past, cache(d));
     #[cfg(feature = "scsigate")]
-    return write_gate(d, data()) & ok & root_gate() & pages_gate(data());
+    return write_gate(d, data()) & ok & root_gate() & crate::sitepages::gate() & pages_gate(data());
     #[cfg(not(feature = "scsigate"))]
     ok
 }

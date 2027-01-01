@@ -12,6 +12,8 @@ fips205 = "0.4"
 sha2 = "0.10"
 # ADR 0074 D1 / P4 phase 2: the HQW1 workload and HQMSIG1 model layouts and signed digests (one definition, shared with the kernel)
 hal = { path = "../../kernel/hal", features = ["workload", "modelsig", "apps"] }
+# a website's signed package of pages: its layout and what is signed
+heqk-site = { path = "../../kernel/site" }
 
 [profile.release]
 opt-level = 2
