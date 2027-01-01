@@ -10,20 +10,23 @@
 #   start 2: HTTPS answers from the start, with the same key
 #   start 3: another certificate for the same key takes the place of the first one, without a restart
 #   start 4: a NEW SYSTEM DISK, as an update is, with the same data disk: the same key, the same certificate, HTTPS from the start
+# With SITE=1 (a build with `sitegate`) the machine has a public website too, and every connection comes in at the same doors:
+#   the name in the first packet decides between the website and Mission Control; neither answers for the other one's name; a first
+#   packet in two halves; many visitors who ask nothing, and many connections that say nothing, do not keep the owner out
 # Usage: cert-gate.sh <out-dir>   env: HEQK_EFI (an efiboot.efi that carries a kernel with cloud,mcserve,wpa3,vmgate; without
 # it one is built, which needs HEQK_UI_DIST or os/mission-control/dist), CERT_PORT (18443)
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 OUT=${1:?usage: cert-gate.sh <out-dir>}; mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
 if [ -z "${HEQK_EFI:-}" ]; then
-  HEQK_FEATURES=cloud,mcserve,wpa3,vmgate BOOT=0 "$HERE/boot-heqk.sh" "$OUT/build"
+  HEQK_FEATURES=cloud,mcserve,wpa3,$([ "${SITE:-0}" = 1 ] && echo sitegate || echo vmgate) BOOT=0 "$HERE/boot-heqk.sh" "$OUT/build"
   HEQK_EFI=$OUT/build/efiboot/aarch64-unknown-uefi/release/efiboot.efi
 fi
 MKDISK_BOOT_MB=64 "$HERE/mkdisk.sh" "$OUT/image" "$HEQK_EFI" >/dev/null
 cp "$OUT/image.img" "$OUT/cert.img"
 rm -f "$OUT/data.img"; truncate -s 10243M "$OUT/data.img"   # the smallest that is laid out; empty space costs nothing
 exec python3 -I - "$HERE/run-oci-a1.sh" "$OUT" "${CERT_PORT:-18443}" <<'PY'
-import atexit, codecs, hashlib, os, re, shutil, signal, socket, ssl, subprocess, sys, threading, time
+import atexit, codecs, glob, hashlib, os, re, shutil, signal, socket, ssl, subprocess, sys, threading, time
 run, out, port = sys.argv[1], sys.argv[2], int(sys.argv[3])
 os.chdir(out)
 WAIT = int(os.environ.get("WAIT", "600"))
@@ -131,6 +134,103 @@ def shown(der):
     return ":".join(f"{b:02X}" for b in hashlib.sha256(der).digest())
 
 
+SITE = os.environ.get("SITE") == "1"
+
+
+def reach(name, authority="authority.crt", halves=False):
+    """A connection to :443 that asks for `name`, or for none."""
+    c = ssl.create_default_context(cafile=authority)
+    if name is None:
+        c.check_hostname = False
+    for _ in range(30):
+        try:
+            s = socket.create_connection(("127.0.0.1", port), 20)
+            if not halves:
+                return c.wrap_socket(s, server_hostname=name)
+            into, back = ssl.MemoryBIO(), ssl.MemoryBIO()
+            t = c.wrap_bio(into, back, server_hostname=name)
+            try:
+                t.do_handshake()
+            except ssl.SSLWantReadError:
+                pass
+            first = back.read()
+            s.sendall(first[:60])
+            time.sleep(1)
+            s.sendall(first[60:])
+            while True:
+                try:
+                    t.do_handshake()
+                    s.close()
+                    return None
+                except ssl.SSLWantReadError:
+                    got = s.recv(4096)
+                    if not got:
+                        raise OSError("closed")
+                    into.write(got)
+        except ssl.SSLCertVerificationError:
+            raise
+        except OSError:
+            time.sleep(1)
+    sys.exit(f"[cert-gate] FAIL: no connection for {name}")
+
+
+def ask(t, path, host, more=""):
+    """One request: the status, and the page."""
+    t.sendall(f"GET {path} HTTP/1.1\r\nHost: {host}\r\n{more}\r\n".encode())
+    got = b""
+    while b"\r\n\r\n" not in got:
+        d = t.recv(4096)
+        assert d, f"no answer for {host}{path}: {got!r}"
+        got += d
+    head, body = got.split(b"\r\n\r\n", 1)
+    n = re.search(rb"(?i)content-length: (\d+)", head)
+    while n and len(body) < int(n.group(1)):
+        d = t.recv(65536)
+        assert d, f"{host}{path} was broken off after {len(body)} bytes"
+        body += d
+    return int(head.split()[1]), body
+
+
+def website(when):
+    """`site.example.org` is the website in the package, and every other name is Mission Control."""
+    www, control = "site.example.org", "a.example.org"
+    made = glob.glob("build/kernel/**/out/app/www/index.html", recursive=True)
+    assert made, "the pages of the test website are not there"
+    home, picture = (open(os.path.join(os.path.dirname(made[0]), f), "rb").read() for f in ("index.html", "picture.png"))
+    with reach(www) as t:
+        assert ask(t, "/", www) == (200, home), "another first page"
+        assert ask(t, "/picture.png", www) == (200, picture), "another picture"
+        assert ask(t, "/api/health", www)[0] == 404, "the website answers for Mission Control"
+    with reach(www) as t:
+        assert ask(t, "/", control)[0] == 421, "Mission Control over the website's connection"
+    with reach(control) as t:
+        assert ask(t, "/api/health", control)[0] == 200, "no Mission Control"
+    with reach(control) as t:
+        assert ask(t, "/", www)[0] == 421, "the website over Mission Control's connection"
+    with reach(None) as t:
+        assert ask(t, "/api/health", control)[0] == 200, "no Mission Control without a name"
+    reach(www, halves=True)
+    step(f"PASS {when}: the website and Mission Control, each under its own name and not under the other's")
+
+
+def crowd():
+    """Visitors who ask nothing, and connections that say nothing."""
+    www, control = "site.example.org", "a.example.org"
+    visitors = [reach(www) for _ in range(8)]
+    with reach(control) as t:
+        assert ask(t, "/api/health", control)[0] == 200, "the visitors keep the owner out"
+    silent = [socket.create_connection(("127.0.0.1", port), 20) for _ in range(40)]
+    began = time.time()
+    with reach(control) as t:
+        assert ask(t, "/api/health", control)[0] == 200, "silent connections keep the owner out"
+    owner = time.time() - began
+    with reach(www) as t:
+        assert ask(t, "/", www)[0] == 200, "no visitor gets in any more"
+    for s in visitors + silent:
+        s.close()
+    step(f"PASS 8 visitors who ask nothing and 40 connections that say nothing: the owner was in after {owner:.1f} s, and the next visitor too")
+
+
 def step(what):
     print(f"[cert-gate] {what}", flush=True)
 
@@ -195,6 +295,10 @@ m.send(text.replace("\n", "\r"))
 assert m.until(r"\[CERT\] taken and kept.*?SHA-256 ([0-9A-F:]{95})").group(1) == shown(one), "another SHA-256"
 assert served("a.example.org", "authority.crt") == one, "another certificate is served"
 step("PASS a certificate for another key is refused; the right one is taken, and HTTPS runs without a restart")
+if SITE:
+    m.until(r"\[SITE\] site\.example\.org: generation 1")
+    website("with the first certificate")
+    crowd()
 m.stop()
 
 m = Machine(2)
@@ -204,15 +308,20 @@ m.until(r"HTTPS ready on :443 — the certificate beside the root secret")
 m.until(r"Mission Control serving on")
 assert served("www.example.org", "authority.crt") == one, "another certificate after the restart"
 step("PASS after a restart: the same key, the same certificate, HTTPS from the start")
+if SITE:
+    website("after a restart")
 m.stop()
 
 m = Machine(3)
 m.until(r"Mission Control serving on")
-m.send("certificate next.example.org\n")
+m.send("certificate next.example.org site.example.org\n")
 text, two = sign(m.until(REQUEST).group(1), "two.crt")
 m.send(text)
 m.until(r"\[CERT\] taken and kept")
 assert served("next.example.org", "authority.crt") == two, "the first certificate is still served"
+if SITE:
+    with reach("site.example.org") as t:
+        assert t.getpeercert(True) == two, "visitors still get the first certificate"
 step("PASS a new certificate takes the place of the old one while the machine runs")
 m.stop()
 assert ends_of("cert.img") == was, "the system disk was written"

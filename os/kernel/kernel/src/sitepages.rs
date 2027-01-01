@@ -20,12 +20,20 @@ pub struct Pair {
 /// The key that signs pages and nothing else: the two public halves that `heqk-sign keygen` writes. The operator puts it in.
 pub const KEY: Option<Pair> = None;
 
-/// The gate's key, only while the gate runs.
-#[cfg(feature = "scsigate")]
-static mut TEST: Option<Pair> = None;
+/// The gate's key, only while the gate runs. In `sitegate` from the start: that image is for tests, and shows a website to a browser.
+#[cfg(any(feature = "scsigate", feature = "sitegate"))]
+static mut TEST: Option<Pair> = if cfg!(feature = "sitegate") { Some(test_key::TEST_KEY) } else { None };
+#[cfg(feature = "sitegate")]
+pub static TEST_SITE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pages/one"));
+
+/// Without a key nothing is right, and nothing on the disk may be called wrong for that.
+#[cfg_attr(not(feature = "mcserve"), allow(dead_code))]
+pub fn has_key() -> bool {
+    key().is_some()
+}
 
 fn key() -> Option<Pair> {
-    #[cfg(feature = "scsigate")]
+    #[cfg(any(feature = "scsigate", feature = "sitegate"))]
     // SAFETY: core 0 only, written by the gate around its own calls.
     if let Some(p) = unsafe { *core::ptr::addr_of!(TEST) } {
         return Some(p);
@@ -91,7 +99,7 @@ pub fn proven<'f, M: Medium + ?Sized>(m: &M, c: &Checked, front: &'f mut [u8], r
 }
 
 /// The public halves of the key that `build.rs` makes for the gate.
-#[cfg(feature = "scsigate")]
+#[cfg(any(feature = "scsigate", feature = "sitegate"))]
 mod test_key {
     use super::Pair;
     include!(concat!(env!("OUT_DIR"), "/pages/key.rs"));

@@ -31,6 +31,18 @@ pub enum Not {
     NoName,
 }
 
+impl Not {
+    /// Whether the package itself is at fault, and may be taken away for it.
+    pub fn is_the_package(self) -> bool {
+        match self {
+            Not::Package(why) => why.is_the_package(),
+            Not::Store(why) => why == Refusal::Damaged,
+            Not::NoName => true,
+            Not::Program(_) => false,
+        }
+    }
+}
+
 /// The website that is served now.
 pub struct Website {
     site: Site<'static>,
@@ -70,6 +82,10 @@ impl Website {
             return Err(Not::Store(why));
         }
         Ok(w)
+    }
+
+    pub fn names(&self) -> impl Iterator<Item = &'static str> {
+        self.site.names()
     }
 
     /// Whether a connection for `host` is for this website.
@@ -184,7 +200,7 @@ pub fn gate<M: Medium>(m: &mut M, s: &mut Store, c: Checked, file: &[u8], room: 
     let picture = b"GET /picture.png HTTP/1.1\r\nHost: WWW.example:443\r\n\r\n";
     row("the first page, and a picture of 20,000 bytes in pieces", get(&mut w, m, s, home, HOME, out, room) == Some((200, true, true)) && get(&mut w, m, s, picture, PICTURE, out, room) == Some((200, true, true)));
     row("only the head of it", get(&mut w, m, s, b"HEAD /picture.png HTTP/1.1\r\nHost: www.example\r\n\r\n", b"", out, room) == Some((200, true, true)));
-    row("its names and no other", w.is_for("www.example") && w.is_for("example.org") && !w.is_for("control.example") && !w.is_for(""));
+    row("its names and no other", w.is_for("www.example") && w.is_for("site.example.org") && !w.is_for("control.example") && !w.is_for(""));
     row("another website over the same connection", get(&mut w, m, s, b"GET / HTTP/1.1\r\nHost: control.example\r\n\r\n", b"", out, room) == Some((421, true, false)));
     row("a request that changes something", get(&mut w, m, s, b"POST / HTTP/1.1\r\nHost: www.example\r\n\r\n", b"", out, room) == Some((405, true, false)));
     row("half a request", matches!(w.ask(s, b"GET / HTTP/1.1\r\nHost: www.exa", out), Say::More));

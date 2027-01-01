@@ -124,7 +124,7 @@ fn main() {
         gen_test_site(&dir, &std::env::var("OUT_DIR").unwrap());
         gen_app_packages(&dir, &std::env::var("OUT_DIR").unwrap());
     }
-    if std::env::var("CARGO_FEATURE_SCSIGATE").is_ok() {
+    if std::env::var("CARGO_FEATURE_SCSIGATE").is_ok() || std::env::var("CARGO_FEATURE_SITEGATE").is_ok() {
         gen_signed_pages(&dir, &std::env::var("OUT_DIR").unwrap());
     }
     // ADR 0092 D1 (bench): el0-iam, everything that checks who somebody is, in a process of its own
@@ -1154,7 +1154,7 @@ fn gen_signed_pages(kdir: &str, out_dir: &str) {
     }
     for (name, generation, key) in [("one", "1", "key"), ("two", "2", "key"), ("other", "3", "otherkey")] {
         let package = dir.join(format!("{name}.pkg"));
-        let packed = tool("../../../tools/build/sitepack", "sitepack-target").arg("pack").arg(out.join("app/www")).arg(&package).args(["--generation", generation, "--names", "www.example,example.org"]).status();
+        let packed = tool("../../../tools/build/sitepack", "sitepack-target").arg("pack").arg(out.join("app/www")).arg(&package).args(["--generation", generation, "--names", "www.example,site.example.org"]).status();
         assert!(packed.is_ok_and(|s| s.success()), "sitepack FAILED");
         assert!(signer().arg("pages").arg(dir.join(key)).arg(&package).arg(dir.join(name)).status().is_ok_and(|s| s.success()), "heqk-sign pages FAILED");
     }

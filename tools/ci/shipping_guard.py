@@ -38,6 +38,7 @@ FORBIDDEN = {
     "wifi-pmkid-noexpire": "PMKID never-expire bench mode (REL-08)",
     "p15-bench": "eMMC write self-tests that clobber production LBAs",
     "scsigate": "QEMU gate of the cloud disk: writes a test partition at every start",
+    "sitegate": "QEMU gate of a public website: trusts a key that the build made, and puts a test website on the disk",
     "vmgate": "QEMU gates of a cloud machine: the root secret is made from the clock",
     "crashtest": "deliberate kernel panic (metal test J10)",
     "wdtest": "deliberate watchdog hang (PS-36 metal: the journal across a watchdog reset)",

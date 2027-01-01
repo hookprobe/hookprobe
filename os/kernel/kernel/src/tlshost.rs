@@ -159,7 +159,7 @@ impl TlsHost {
     /// Load the image, map heap/stack/IO, and initialise it with the device key `scalar` and an optional
     /// DER certificate chain. Returns the host even without a certificate (it publishes the public key);
     /// `None` only when loading fails (TLS then simply stays off).
-    pub fn load(scalar: &[u8; 32], chain: &[&[u8]]) -> Option<&'static mut TlsHost> {
+    pub fn load(scalar: &[u8; 32], chain: &[&[u8]]) -> Option<&'static mut TlsHost> { Self::load_to(core::ptr::addr_of_mut!(HOST), scalar, chain) } #[inline(always)] fn load_to(slot: *mut crate::slot::Slot<TlsHost>, scalar: &[u8; 32], chain: &[&[u8]]) -> Option<&'static mut TlsHost> {
         let img = tlshost_elf();
         let parsed = crate::elf::parse(img).ok()?;
         let aspace = crate::el0as::El0As::new()?;
@@ -257,8 +257,8 @@ impl TlsHost {
         h.init_blob = b;
         h.init_len = p;
         crate::el0as::register("el0-tlshost", h.entry, h.aspace);
-        unsafe { (*core::ptr::addr_of_mut!(HOST)).put(h) };
-        let h = host()?;
+        unsafe { (*slot).put(h) };
+        let h = unsafe { (*slot).as_mut() }?;
         h.init();
         Some(h)
     }
@@ -906,4 +906,31 @@ pub fn bring_up<D: hal::BlockDev>(dev: Option<&D>) {
     } else {
         kprint!(" [MC-TLS] HTTPS OFF — no certificate provisioned (MCTLS.CRT empty); certify the key above with the factory CA (mctls-provision.py). Until then nobody can sign in: Mission Control is not served without encryption\n");
     }
+}
+
+/// The visitors' TLS server (ADR 0097 A1, feature `visitors`): a second process from the same image, with a heap and places of its own, so that
+/// nothing visitors do takes a place, a handshake or a restart from Mission Control. It has the owner's key and certificate, and a new
+/// certificate reaches it here. True: it has just begun anew, and every session of it is gone.
+#[cfg(feature = "visitors")]
+#[cfg_attr(not(feature = "mcserve"), allow(dead_code))]
+pub fn guests() -> Option<(&'static mut TlsHost, bool)> {
+    static mut GUESTS: crate::slot::Slot<TlsHost> = crate::slot::Slot::empty();
+    static mut FAILED: bool = false;
+    let owner = host().filter(|h| h.ready)?;
+    // SAFETY: core 0, as `host`
+    let (slot, failed) = unsafe { (&mut *core::ptr::addr_of_mut!(GUESTS), &mut *core::ptr::addr_of_mut!(FAILED)) };
+    if slot.as_ref().is_none() {
+        if *failed || TlsHost::load_to(slot, &[0; 32], &[]).is_none() {
+            *failed = true; // not enough memory: trying again each time would take the rest of it
+            return None;
+        }
+    }
+    let g = slot.as_mut()?;
+    let certificate = |h: &TlsHost| (h.init_len, h.init_blob);
+    let fresh = certificate(g) != certificate(owner);
+    if fresh {
+        (g.init_len, g.init_blob) = certificate(owner);
+        g.init();
+    }
+    g.ready.then_some((g, fresh))
 }

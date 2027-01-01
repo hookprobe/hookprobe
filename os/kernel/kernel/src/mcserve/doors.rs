@@ -1,0 +1,476 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+//! Who comes in at :443 of a cloud machine with a public website (ADR 0097 A1, feature `visitors`): a visitor, or the owner.
+//!
+//! Every connection comes in at a **door**. Its first message (ClientHello) says in clear which website it wants, before anything is
+//! encrypted and before anything costs much. A name that the signed website has: the visitors' side. Any other name, or none: Mission
+//! Control, which takes the connection over as it is and sees nothing else of this.
+//!
+//! **The two sides share no limit.** Visitors have a TLS server of their own ([`crate::tlshost::guests`]), places of their own, and a
+//! page server with no memory but the front of the signed package. Mission Control's places are never open to them. What both need is
+//! a door, for a moment: when all doors are taken, the one that has waited longest without saying a name is closed.
+//!
+//! **Behind a proxy all visitors have the same few addresses,** so there is one limit for new visitors together, and none for each.
+use super::*;
+use crate::visitors::{Page, Say, Website, FRONT};
+use crate::{clouddisk, tlshost};
+use hal::tlsabi::*;
+use heqk_site::exchange::{ANSWER_MAX, REQUEST_MAX};
+
+pub(super) const DOORS: usize = 16;
+/// Visitors at the same time: as many as their TLS server has places.
+const GUESTS: usize = SLOTS;
+/// From the first packet until it is known who it is and there is a place.
+const PATIENCE_MS: i64 = 5_000;
+/// For the encryption to begin, and for the head of one request.
+const HEAD_MS: i64 = 10_000;
+/// Between two requests.
+const IDLE_MS: i64 = 15_000;
+/// A visitor who takes nothing of a page for so long.
+const STALL_MS: i64 = 20_000;
+/// A door that waits, or a visitor who asks nothing, gives way after this time if somebody needs the place.
+const GIVE_WAY_MS: i64 = 1_000;
+/// New visitors, all together: so many at once, and so many a second.
+const BURST: u32 = 64;
+const RATE: u32 = 32;
+/// One request, and what one record brings behind it.
+const IN: usize = REQUEST_MAX + OUT_PLAIN_MAX;
+const ROOM: usize = 16 * 1024;
+
+#[derive(Clone, Copy)]
+enum Door {
+    Free,
+    /// Somebody is there and has not said for which website, or there is no place yet. Since when.
+    Waiting(i64),
+    Guest(usize),
+    /// Closed by us: the last bytes are on their way.
+    Closing(i64),
+}
+
+/// An answer on its way.
+struct Out {
+    head: usize,
+    sent: usize,
+    page: Option<Page>,
+    keep: bool,
+}
+
+struct Guest {
+    door: Option<usize>,
+    /// The encryption stands.
+    done: bool,
+    /// Something came that nobody has looked at.
+    news: bool,
+    got: usize,
+    /// When this wait began: for the handshake, for the next request, for the rest of one.
+    since: i64,
+    /// When something of the answer last moved.
+    moved: i64,
+    out: Option<Out>,
+}
+
+struct Doors {
+    socket: [Option<SocketHandle>; DOORS],
+    door: [Door; DOORS],
+    guest: [Guest; GUESTS],
+    site: Option<Website>,
+    tokens: u32,
+    filled: i64,
+}
+
+static mut ALL_DOORS: Doors = Doors {
+    socket: [None; DOORS],
+    door: [Door::Free; DOORS],
+    guest: [const { Guest { door: None, done: false, news: false, got: 0, since: 0, moved: 0, out: None } }; GUESTS],
+    site: None,
+    tokens: BURST,
+    filled: 0,
+};
+static mut RX: [[u8; TCP_RX]; DOORS] = [[0; TCP_RX]; DOORS];
+static mut TX: [[u8; TCP_TX]; DOORS] = [[0; TCP_TX]; DOORS];
+static mut INPUT: [[u8; IN]; GUESTS] = [[0; IN]; GUESTS];
+static mut HEADS: [[u8; ANSWER_MAX]; GUESTS] = [[0; ANSWER_MAX]; GUESTS];
+static mut FRONTS: [u8; FRONT] = [0; FRONT];
+static mut DESK: [u8; ROOM] = [0; ROOM];
+
+/// Core 0 only, and never kept over a call from outside.
+fn all() -> &'static mut Doors {
+    unsafe { &mut *core::ptr::addr_of_mut!(ALL_DOORS) }
+}
+fn desk() -> &'static mut [u8; ROOM] {
+    unsafe { &mut *core::ptr::addr_of_mut!(DESK) }
+}
+
+/// Mission Control was asked for under a name of the website: whoever did that is at the wrong side.
+pub(super) fn is_website(host: &str) -> bool {
+    let name = host.rsplit_once(':').filter(|(_, port)| port.bytes().all(|b| b.is_ascii_digit())).map_or(host, |(name, _)| name);
+    all().site.as_ref().is_some_and(|w| w.is_for(name))
+}
+
+enum Who {
+    /// Not all of the first message is there.
+    NotYet,
+    Visitor,
+    Owner,
+}
+
+fn who(first: &[u8], site: Option<&Website>) -> Who {
+    let Some(site) = site else { return Who::Owner };
+    let whole = first.len() >= 5 && first.len() >= 5 + u16::from_be_bytes([first[3], first[4]]) as usize;
+    match crate::tlshello::client_hello(first) {
+        Some(h) if h.sni_len > 0 => if !h.sni_cut && site.is_for(h.sni_str()) { Who::Visitor } else { Who::Owner },
+        // no name in all of it, not a first message at all, or longer than a door holds
+        _ if whole || first.len() >= TCP_RX || first.first().is_some_and(|b| *b != 22) => Who::Owner,
+        _ => Who::NotYet,
+    }
+}
+
+/// Encrypts `d` and puts it on its way. `false`: the connection is of no use any more.
+fn send(th: &mut tlshost::TlsHost, s: &mut tcp::Socket, g: usize, d: &[u8], secs: u64) -> bool {
+    let r = th.call(CMD_SEND, g, d, secs);
+    r.status == ST_OK && tls_side::flush_tls(th, s, r.tls_len)
+}
+
+impl Doors {
+    fn admit(&mut self, now: i64) -> bool {
+        let more = now.saturating_sub(self.filled).max(0) as u64 * RATE as u64 / 1000;
+        if more > 0 {
+            self.tokens = (self.tokens as u64 + more).min(BURST as u64) as u32;
+            self.filled = now;
+        }
+        let ok = self.tokens > 0;
+        self.tokens -= ok as u32;
+        ok
+    }
+
+    /// The visitor's place is free again; what it read from is given back.
+    fn leave(&mut self, g: usize) {
+        let guest = &mut self.guest[g];
+        if let Some(page) = guest.out.take().and_then(|o| o.page) {
+            if let Some((store, _)) = clouddisk::website() {
+                page.end(store);
+            }
+        }
+        (guest.door, guest.done, guest.news, guest.got) = (None, false, false, 0);
+        unsafe { INPUT[g] = [0; IN] }; // nothing of one visitor is there when the next one comes
+    }
+
+    /// The end with a goodbye.
+    fn bye(&mut self, d: usize, g: usize, s: &mut tcp::Socket, now: i64, secs: u64) {
+        if let Some((th, _)) = tlshost::guests() {
+            let r = th.call(CMD_CLOSE, g, &[], secs);
+            let _ = tls_side::flush_tls(th, s, r.tls_len);
+        }
+        s.close();
+        self.leave(g);
+        self.door[d] = Door::Closing(now);
+    }
+
+    /// The end without one: a visitor who waits for the rest of a page must not take it for whole.
+    fn lost(&mut self, d: usize, g: usize, s: &mut tcp::Socket) {
+        if let Some((th, _)) = tlshost::guests() {
+            let _ = th.call(CMD_CLOSE, g, &[], 0);
+        }
+        s.abort();
+        self.leave(g);
+        self.door[d] = Door::Free;
+    }
+
+    /// One turn for one visitor.
+    fn serve(&mut self, d: usize, g: usize, s: &mut tcp::Socket, now: i64, secs: u64) {
+        let Some((th, _)) = tlshost::guests() else { return self.lost(d, g, s) };
+        let input = unsafe { &mut *core::ptr::addr_of_mut!(INPUT[g]) };
+        let head = unsafe { &mut *core::ptr::addr_of_mut!(HEADS[g]) };
+        let mut cipher = [0u8; 2048];
+        // nothing more is read while an answer goes out, and never more than one request and a little
+        while self.guest[g].out.is_none() && self.guest[g].got < REQUEST_MAX && s.can_recv() {
+            let n = s.recv_slice(&mut cipher).unwrap_or(0);
+            if n == 0 {
+                break;
+            }
+            let r = th.call(CMD_RECV, g, &cipher[..n], secs);
+            let guest = &mut self.guest[g];
+            if r.status != ST_OK || !tls_side::flush_tls(th, s, r.tls_len) || guest.got + r.plain_len > IN {
+                return self.lost(d, g, s);
+            }
+            if r.flags & F_HANDSHAKE_DONE != 0 && !guest.done {
+                (guest.done, guest.since) = (true, now);
+            }
+            if r.plain_len > 0 {
+                if guest.got == 0 {
+                    guest.since = now;
+                }
+                th.read(OUT_PLAIN_OFF, &mut input[guest.got..guest.got + r.plain_len]);
+                guest.got += r.plain_len;
+                guest.news = true;
+            }
+            if r.flags & (F_CLOSED | F_PEER_CLOSED) != 0 {
+                return self.bye(d, g, s, now, secs);
+            }
+        }
+        let Some((store, disk)) = clouddisk::website() else { return self.lost(d, g, s) };
+        let guest = &mut self.guest[g];
+        if guest.out.is_none() && guest.news {
+            let Some(site) = self.site.as_mut() else { return self.lost(d, g, s) };
+            match site.ask(store, &input[..guest.got], head) {
+                Say::NotNow => {}
+                Say::More => guest.news = false,
+                Say::Broken => return self.lost(d, g, s),
+                Say::Send { head, page, keep, used } => {
+                    guest.out = Some(Out { head, sent: 0, page, keep });
+                    input.copy_within(used..guest.got, 0);
+                    guest.got -= used;
+                    (guest.news, guest.moved) = (guest.got > 0, now);
+                }
+            }
+        }
+        while let Some(out) = guest.out.as_mut() {
+            let room = (s.send_capacity() - s.send_queue()).saturating_sub(64);
+            let sent = if out.sent < out.head {
+                let n = (out.head - out.sent).min(room).min(SEND_CHUNK);
+                if n == 0 {
+                    break;
+                }
+                out.sent += n;
+                send(th, s, g, &head[out.sent - n..out.sent], secs)
+            } else if let Some(page) = out.page.as_mut() {
+                if room < 1024 {
+                    break;
+                }
+                match page.next(&disk, room.min(SEND_CHUNK), desk()) {
+                    Ok(Some(piece)) => send(th, s, g, piece, secs),
+                    Ok(None) => {
+                        if let Some(page) = out.page.take() {
+                            page.end(store);
+                        }
+                        continue;
+                    }
+                    Err(why) => {
+                        kprint!(" [SITE] a page was broken off: {:?}\n", why);
+                        false
+                    }
+                }
+            } else {
+                let keep = out.keep;
+                guest.out = None;
+                guest.since = now;
+                if !keep {
+                    return self.bye(d, g, s, now, secs);
+                }
+                break;
+            };
+            if !sent {
+                return self.lost(d, g, s);
+            }
+            guest.moved = now;
+        }
+        // they have gone, or they take too long
+        let gone = s.state() == tcp::State::CloseWait && !s.can_recv();
+        match guest.out {
+            Some(_) if now - guest.moved > STALL_MS => self.lost(d, g, s),
+            Some(_) => {}
+            None if guest.done && guest.got == 0 => if gone || now - guest.since > IDLE_MS { self.bye(d, g, s, now, secs) },
+            None if gone && !guest.news || now - guest.since > HEAD_MS => self.lost(d, g, s),
+            None => {}
+        }
+    }
+
+    /// The website that lies on the data disk, proven from its first byte to its last. One that is not right gives way to the one before it.
+    fn open_site(&mut self) {
+        let front = || unsafe { &mut *core::ptr::addr_of_mut!(FRONTS) };
+        if !crate::sitepages::has_key() {
+            kprint!(" [SITE] this image has no key for pages: no website\n");
+            return; // and nothing on the disk is called wrong for that
+        }
+        #[cfg(feature = "sitegate")]
+        bring_test_site();
+        for _ in 0..3 {
+            let Some((store, disk)) = clouddisk::website() else { return };
+            let found = store.table(&disk).map(|t| store.check(&t));
+            let why = match found {
+                Ok(None) => return kprint!(" [SITE] no website on the data disk yet\n"),
+                Err(why) => crate::visitors::Not::Store(why),
+                Ok(Some(mut check)) => {
+                    let whole = loop {
+                        match check.step(&disk, desk()) {
+                            Ok(Some(c)) => break Ok(c),
+                            Ok(None) => {}
+                            Err(why) => break Err(crate::visitors::Not::Store(why)),
+                        }
+                    };
+                    match whole.and_then(|c| { let v = c.package().version; Website::open(&disk, store, c, front(), desk()).map(|w| (w, v)) }) {
+                        Ok((w, version)) => {
+                            for name in w.names() {
+                                kprint!(" [SITE] {}: generation {}\n", name, version);
+                            }
+                            self.site = Some(w);
+                            if let Some((store, mut disk)) = clouddisk::website_writing() {
+                                let _ = store.worked(&mut disk);
+                            }
+                            return;
+                        }
+                        Err(why) => why,
+                    }
+                }
+            };
+            kprint!(" [SITE] the website on the data disk is not shown: {:?}\n", why);
+            if !why.is_the_package() {
+                return;
+            }
+            match clouddisk::website_writing() {
+                Some((store, mut disk)) if store.failed(&mut disk) == Ok(true) => kprint!(" [SITE] back to the one before it\n"),
+                _ => return,
+            }
+        }
+    }
+}
+
+/// A test build only: an empty data disk gets the small website that was signed for this build, as an owner would bring it.
+#[cfg(feature = "sitegate")]
+fn bring_test_site() {
+    let Some((store, mut disk)) = clouddisk::website_writing() else { return };
+    if store.table(&disk).map_or(true, |t| store.check(&t).is_some()) {
+        return;
+    }
+    let file = crate::sitepages::TEST_SITE;
+    let mut bring = || -> Result<(), hal::pagestore::Refusal> {
+        let mut i = store.begin(&mut disk, 1, file.len() as u64)?;
+        for piece in file.chunks(4096) {
+            i.write(&mut disk, piece)?;
+        }
+        let mut check = i.finish(&mut disk)?;
+        let c = loop {
+            if let Some(c) = check.step(&disk, desk())? {
+                break c;
+            }
+        };
+        store.name(&mut disk, c).map(|_| ())
+    };
+    kprint!(" [SITE] the test website is on the disk: {:?}\n", bring());
+}
+
+impl McNode {
+    /// One turn for all doors, after the turn of Mission Control's own places.
+    pub(super) fn doors_service(&mut self, st: &McState, now: i64) {
+        if self.handles[CONNS].is_none() {
+            return; // no certificate yet
+        }
+        let t = all();
+        if t.socket[0].is_none() {
+            for d in 0..DOORS {
+                // SAFETY: once, core 0; each pair of buffers goes to one socket for good
+                let (rx, tx) = unsafe { (&mut *core::ptr::addr_of_mut!(RX[d]), &mut *core::ptr::addr_of_mut!(TX[d])) };
+                let mut s = tcp::Socket::new(tcp::SocketBuffer::new(&mut rx[..]), tcp::SocketBuffer::new(&mut tx[..]));
+                reap_dead_peers(&mut s);
+                let _ = s.listen(HTTPS_PORT);
+                t.socket[d] = Some(self.sockets.add(s));
+            }
+            t.open_site();
+        }
+        if t.site.is_some() {
+            if let Some((_, true)) = tlshost::guests() {
+                // it began anew, with another certificate: it knows nobody
+                for d in 0..DOORS {
+                    if let (Door::Guest(g), Some(h)) = (t.door[d], t.socket[d]) {
+                        t.lost(d, g, self.sockets.get_mut::<tcp::Socket>(h));
+                    }
+                }
+            }
+        }
+        let secs = st.epoch_at_ms(now as u64) / 1000;
+        for d in 0..DOORS {
+            self.door(t, d, now, secs);
+        }
+        self.give_way(t, now, secs);
+    }
+
+    fn door(&mut self, t: &mut Doors, d: usize, now: i64, secs: u64) {
+        let Some(h) = t.socket[d] else { return };
+        let s = self.sockets.get_mut::<tcp::Socket>(h);
+        if s.state() == tcp::State::TimeWait {
+            s.abort();
+        }
+        if !s.is_open() {
+            if let Door::Guest(g) = t.door[d] {
+                t.lost(d, g, s);
+            }
+            let _ = s.listen(HTTPS_PORT);
+            t.door[d] = Door::Free;
+            return;
+        }
+        match t.door[d] {
+            Door::Free if s.state() == tcp::State::Listen => {}
+            Door::Free => t.door[d] = Door::Waiting(now),
+            Door::Guest(g) => t.serve(d, g, s, now, secs),
+            Door::Closing(since) => if now - since > CLOSE_DRAIN_MS { s.abort() },
+            Door::Waiting(since) if now - since > PATIENCE_MS => s.abort(),
+            Door::Waiting(_) => match s.state() {
+                tcp::State::SynReceived => {}
+                tcp::State::Established => {
+                    let first = &mut desk()[..TCP_RX];
+                    let n = s.peek_slice(first).unwrap_or(0);
+                    match who(&first[..n], t.site.as_ref()) {
+                        _ if n == 0 => {}
+                        Who::NotYet => {}
+                        Who::Owner => self.to_owner(t, d, now),
+                        Who::Visitor => {
+                            let Some(g) = (0..GUESTS).find(|&g| t.guest[g].door.is_none()) else { return };
+                            let Some((th, _)) = tlshost::guests() else { return s.abort() };
+                            if !t.admit(now) || th.call(CMD_OPEN, g, &[], secs).status != ST_OK {
+                                return s.abort();
+                            }
+                            (t.guest[g].door, t.guest[g].since, t.guest[g].moved) = (Some(d), now, now);
+                            t.door[d] = Door::Guest(g);
+                        }
+                    }
+                }
+                _ => s.abort(), // gone before it said who it is
+            },
+        }
+    }
+
+    /// Mission Control takes the connection over: the socket changes places with one that is closed.
+    fn to_owner(&mut self, t: &mut Doors, d: usize, now: i64) {
+        let free = (0..TLS_N).find(|&k| !self.tls_open[k] && self.handles[CONNS + k].is_some_and(|h| self.sockets.get::<tcp::Socket>(h).state() == tcp::State::Closed));
+        let Some(k) = free else { return self.tls_make_room(now) };
+        core::mem::swap(&mut self.handles[CONNS + k], &mut t.socket[d]);
+        end_sign_in(CONNS + k);
+        self.conns[CONNS + k] = Conn::Reading { got: 0, since: 0, served: 0 };
+        self.tls_at[k] = [now; 2];
+        unsafe { tls_side::RXN[k] = 0 };
+        t.door[d] = Door::Free;
+    }
+
+    /// No door is open: the one that has waited longest closes, else the visitor who has asked nothing for longest. And a visitor who
+    /// waits for a place gets that of one who asks nothing.
+    fn give_way(&mut self, t: &mut Doors, now: i64, secs: u64) {
+        let open = self.listens(t);
+        let wanted = t.guest.iter().all(|g| g.door.is_some()) && t.door.iter().any(|d| matches!(d, Door::Waiting(_)));
+        if open && !wanted {
+            return;
+        }
+        let waits = |d: &usize| match t.door[*d] { Door::Waiting(since) if now - since >= GIVE_WAY_MS => Some(since), _ => None };
+        if let Some(d) = (0..DOORS).filter(|d| !open && waits(d).is_some()).min_by_key(|d| waits(d)) {
+            if let Some(h) = t.socket[d] {
+                self.sockets.get_mut::<tcp::Socket>(h).abort();
+            }
+            return;
+        }
+        if t.door.iter().any(|d| matches!(d, Door::Closing(_))) {
+            return; // one is on its way
+        }
+        let idle = |g: &usize| { let g = &t.guest[*g]; g.door.is_some() && g.done && g.out.is_none() && g.got == 0 && now - g.since >= GIVE_WAY_MS };
+        let Some(g) = (0..GUESTS).filter(idle).min_by_key(|g| t.guest[*g].since) else { return };
+        if let Some((d, h)) = t.guest[g].door.and_then(|d| Some((d, t.socket[d]?))) {
+            t.bye(d, g, self.sockets.get_mut::<tcp::Socket>(h), now, secs);
+        }
+    }
+
+    /// Whether a new connection finds a door.
+    pub(super) fn door_open(&self) -> bool {
+        self.listens(all())
+    }
+
+    fn listens(&self, t: &Doors) -> bool {
+        t.socket.iter().flatten().any(|h| self.sockets.get::<tcp::Socket>(*h).state() == tcp::State::Listen)
+    }
+}
