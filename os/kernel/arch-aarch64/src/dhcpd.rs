@@ -98,6 +98,11 @@ impl ApDhcp {
         l.used && (l.expires == 0 || self.now < l.expires.saturating_add(GRACE_SECS))
     }
 
+    /// A lease begins: the only place that writes one (Mission Control's pages rest on `first` being its start).
+    fn start(&mut self, i: usize, mac: &[u8; 6], ip: [u8; 4]) {
+        self.leases[i] = Lease { used: true, mac: *mac, ip, expires: 0, first: self.now, last: self.now, ..LEASE0 };
+    }
+
     /// `alloc_for`, for a client that names the address it had (option 50): after a restart of the device the table is
     /// empty, and a client gets the address it asks for if that lies in the pool and nobody has it. Not an expired
     /// binding of somebody else, who may come back. Without such a wish it is the next free one, as before.
@@ -106,7 +111,7 @@ impl ApDhcp {
         let i = (want[3] as usize).wrapping_sub(pool_base[3] as usize);
         if self.slot(mac).is_none() && want[..3] == pool_base[..3] && i < room && !self.leases[i].used {
             self.nleases = self.nleases.max(i + 1); // the slots passed over are free, and given out when no new one is left
-            self.leases[i] = Lease { used: true, mac: *mac, ip: *want, expires: 0, first: self.now, last: self.now, ..LEASE0 };
+            self.start(i, mac, *want);
             return Some(*want);
         }
         self.alloc_for(mac, pool_base)
@@ -144,7 +149,7 @@ impl ApDhcp {
         };
         let mut ip = *pool_base;
         ip[3] = pool_base[3].wrapping_add(i as u8);
-        self.leases[i] = Lease { used: true, mac: *mac, ip, expires: 0, first: self.now, last: self.now, ..LEASE0 };
+        self.start(i, mac, ip);
         Some(ip)
     }
 
