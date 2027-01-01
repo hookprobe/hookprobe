@@ -1760,3 +1760,15 @@ impl McState {
         }
     }
 }
+
+impl Det {
+    /// The time the evidence log keeps this detection under (see `stored_time`); 0 = not known (no clock yet, or a build
+    /// that does not keep it).
+    #[cfg_attr(not(feature = "netsvc"), allow(dead_code))]
+    pub fn stored_ms(&self) -> u64 {
+        #[cfg(feature = "graphsrv")]
+        return self.stored_ms;
+        #[cfg(not(feature = "graphsrv"))]
+        0
+    }
+}

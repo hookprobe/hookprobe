@@ -1003,15 +1003,17 @@ pub fn siem_export<N: ApNic>(nic: &mut N, ex: &hal::policy::Export, st: &crate::
         let det = crate::siem::Det {
             seq: d.seq, ts_ms: ms, rule_id: crate::rulecat::HEQK_RULE_BAND + d.rule_id as u32, msg: info.msg,
             category: info.category, mitre: info.mitre, severity: info.severity, src: d.src, dst: d.dst,
-            dport: d.dport, action: if d.verdict == 2 { "dropped" } else { "observed" },
+            dport: d.dport, stored_ms: d.stored_ms(), action: if d.verdict == 2 { "dropped" } else { "observed" },
         };
-        let mut msg = [0u8; 700];
+        let mut msg = [0u8; crate::siem::MSG_MAX];
         let n = if ex.json { crate::siem::ocsf_json(&det, "heqk-ap", &mut msg) } else { crate::siem::rfc5424(&det, "heqk-ap", &mut msg) };
-        let mut fr = [0u8; 760];
+        let mut fr = [0u8; crate::siem::MSG_MAX + 60];
         if n > 0 {
             let k = crate::wanntp::udp4(&mut fr, &src_mac, &dmac, src_ip, ex.ip, 40514, ex.port, &msg[..n]);
             let ok = if via_wan { nic.wan_tx(&fr[..k]) } else { nic.mgmt_tx(&fr[..k]) };
             if ok { stats.sent += 1 } else { stats.lost += 1 }
+        } else {
+            stats.lost += 1; // did not fit: counted, never silent
         }
         last = Some(d.seq);
         sent += 1;

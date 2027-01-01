@@ -113,12 +113,14 @@ impl fmt::Write for Pl011 {
 ///
 /// The console is a 115200 baud UART: 11.5 bytes per millisecond. The AP loop's status block is about 5 KB every 5 s,
 /// and written synchronously it held core 0 for about 450 ms each time (`loop max` in `[P11-AP3 prof]`): no packet
-/// moved meanwhile. Between [`begin`] and [`end`] the text goes into a ring instead, and the loop empties the ring
-/// with [`drain`], which never waits: it writes only while the UART's FIFO has room.
+/// moved meanwhile. After [`begin`] the text goes into a ring instead, and the loop empties the ring with [`drain`],
+/// which never waits: it writes only while the UART's FIFO has room. The AP loop calls [`begin`] once, before its first
+/// round: a single line printed directly waits for everything that is in the ring (up to 539 ms after a status block,
+/// metal 2027-01-01), so every line has to go the same way.
 ///
-/// Order is kept and nothing is dropped: any console write outside a `begin`/`end` pair first writes out what the
-/// ring still holds (waiting for the wire, as before), and a full ring is emptied the same way. The paths that end
-/// in a reset (panic, fatal exception, self-heal) call [`end`] and [`flush`] first.
+/// Order is kept and nothing is dropped: a full ring is written out on the spot, waiting for the wire. The paths that
+/// end in a reset (panic, fatal exception, self-heal, every planned restart) call [`end`] and [`flush`] first. Only a
+/// hang that the watchdog ends loses what the ring still held, about the last half second of text at most.
 ///
 /// Core 0 only. Every ring access runs with IRQs masked, so a print from an interrupt handler cannot tear it.
 pub mod defer {

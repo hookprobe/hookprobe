@@ -4880,6 +4880,33 @@ fn ap_returning(sta: &[u8; 6], et: u32, status: u32, reason: u32) {
         }
     }
 }
+/// The same for signs that a control request read and parked: the station logs in again within milliseconds of a
+/// reason 6, and the firmware refuses a saved login it was not told about. Waiting for the serve loop to get to the
+/// parked frames cost one such return 20 s (metal 2027-01-01). Nothing is taken out: the serve loop still gets them all.
+#[cfg(feature = "wpa3")]
+pub fn ap_returning_parked() {
+    if !unsafe { (*core::ptr::addr_of!(RETURNING)).waiting() } {
+        return;
+    }
+    let mut found = [(0u32, 0u32, [0u8; 6]); hal::rsnassoc::FwPmksa::MAX];
+    let mut n = 0;
+    unsafe { &*core::ptr::addr_of!(DEFER) }.each(|rx, ch, doff| {
+        if ch != 1 || n == found.len() {
+            return;
+        }
+        let Some((et, _, sta)) = parse_ap_event(rx, doff) else { return };
+        let ev = doff + 4 + (*rx.get(doff + 3).unwrap_or(&0) as usize) * 4;
+        let rs = rx.get(ev + 36..ev + 40).map_or(0, |b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]));
+        // only what tells at once: the reason 7 ones are counted when the serve loop handles them
+        if (et == WLC_E_AUTH_IND || (et == WLC_E_DEAUTH && rs == 6)) && !found[..n].iter().any(|f| f.2 == sta) {
+            found[n] = (et, rs, sta);
+            n += 1;
+        }
+    });
+    for (et, rs, sta) in &found[..n] {
+        ap_returning(sta, *et, 0, *rs); // a station that was told about already is left alone
+    }
+}
 /// Drop `sta`'s PMKSA from the firmware (the others stay). Done when its SAE 4-way keyed (hypothesis from metal
 /// batches 45/46: a station that did SAE and returns with plain WPA2-PSK is refused at association, status 38, while
 /// the firmware still holds a PMKSA for its MAC) and when it leaves.
@@ -7809,7 +7836,21 @@ pub static mut INJECT_DROP_AUTHORIZE: bool = false;
 pub static mut CTL_SLOW: (u64, u32, [u8; 16], u32) = (0, 0, [0; 16], 0);
 static mut CTL_SLOW_ON: bool = false;
 fn bcdc_dcmd(cmd: u32, flags: u32, payload: &[u8], reply: &mut [u8]) -> (bool, u32) {
+    #[cfg(feature = "wpa3")]
+    ap_returning_parked();
     if !unsafe { CTL_SLOW_ON } {
+        #[cfg(all(feature = "wpa3", feature = "wifi-inject"))]
+        if unsafe { (*core::ptr::addr_of!(RETURNING)).waiting() } {
+            // BENCH: which request holds the loop while stations come back
+            let (t0, after) = (ms_now(), ms_now().saturating_sub(unsafe { PMKID_RESTORED_MS }));
+            let r = bcdc_dcmd_raw(cmd, flags, payload, reply);
+            let (dt, name) = (ms_now().saturating_sub(t0), unsafe { CTL_CUR.1 });
+            if dt >= 3 && after < 4_000 {
+                let nl = name.iter().position(|&b| b == 0).unwrap_or(name.len());
+                crate::_print(format_args!(" [WIFI-HEAL] bench: request {} {} held the loop {} ms, {} ms after the reload\n", cmd, core::str::from_utf8(&name[..nl]).unwrap_or("?"), dt, after));
+            }
+            return r;
+        }
         return bcdc_dcmd_raw(cmd, flags, payload, reply);
     }
     let t0 = ms_now();

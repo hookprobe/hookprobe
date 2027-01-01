@@ -86,6 +86,15 @@ impl<const N: usize, const SZ: usize> DeferRing<N, SZ> {
         Some((ch, n as u16, doff))
     }
 
+    /// Look at every parked frame, oldest first (frame, channel, data offset). Nothing moves, nothing is counted.
+    pub fn each(&self, mut f: impl FnMut(&[u8], u8, usize)) {
+        for k in 0..self.len {
+            let i = (self.head + k) % N;
+            let (ch, n, doff) = self.meta[i];
+            f(&self.buf[i][..(n as usize).min(SZ)], ch, doff);
+        }
+    }
+
     /// Remove the FIRST parked frame `pick(frame, channel, data_offset)` accepts (copied into `rx`)
     /// and return (its result, its data offset); every other parked frame keeps its order.
     pub fn take<R>(&mut self, rx: &mut [u8], mut pick: impl FnMut(&[u8], u8, usize) -> Option<R>) -> Option<(R, usize)> {
@@ -163,7 +172,14 @@ pub fn defer_selftest() -> bool {
         r.push(&mark(k), ch, 32, 4);
     }
     let mut newest = r.diag[2] == 4;
-    for e in [2, 4, 5, 6, 7, 8, 51, 52u8] {
+    // a look sees all of them in order and takes none
+    let (mut at, want) = (0, [2, 4, 5, 6, 7, 8, 51, 52u8]);
+    r.each(|f, ch, _| {
+        newest &= ch == 1 && want.get(at) == Some(&f[20]);
+        at += 1;
+    });
+    newest &= at == want.len();
+    for e in want {
         newest &= r.pop(&mut rx).is_some() && rx[20] == e;
     }
     inert && full_counted && took && order && empty && ignored_ctrl && newest && r.pop(&mut rx).is_none()

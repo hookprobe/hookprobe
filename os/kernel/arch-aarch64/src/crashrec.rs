@@ -351,6 +351,8 @@ fn plan_sum(code: u32) -> u64 {
 
 /// Record why the kernel is about to reset (`code` = `hal::superv::PLANNED_*`). Call right before the reset.
 pub fn write_planned(code: u32) {
+    crate::console_defer::end(); // a restart follows: nothing may be left in the console ring
+    crate::console_defer::flush();
     unsafe { core::ptr::write_volatile(plan(), PlanRec { magic: PLAN_MAGIC, code, sum: plan_sum(code) }) };
     clean_range(plan() as usize, core::mem::size_of::<PlanRec>());
 }
