@@ -1114,7 +1114,7 @@ fn serve_conn<P: Pipe>(i: usize, s: &mut P, c: &mut Conn, st: &McState, now_ms: 
                     r.peer = s.peer(); #[cfg(feature = "apps")] if r.path.starts_with("/app/") { let (hlen, n) = crate::appsweb::page(&r, hal::appweb::dest(&req[..got]), auth(), now_ms, &mut head[..], &mut scratch[..]); *c = Conn::Sending { hlen, hoff: 0, body: Src::Scratch(n), boff: 0, keep: false, carry: 0, served }; return; }
                     // (a page of another site is refused below, and must not use up the owner's tries)
                     if r.post && r.path == "/api/login" && (r.origin.is_empty() || crate::actionapi::origin_ok(r.origin, r.host))
-                        && !auth().before_login(i, r.peer, http::login_key(r.body).as_bytes(), now_ms, rand16) {
+                        && !auth().before_login(i, r.peer, http::login_key(r.body, &mut [0u8; 192]).as_bytes(), now_ms, rand16) {
                         unsafe { SIGNING_IN[i] = true };
                         return;
                     }

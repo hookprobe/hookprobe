@@ -90,6 +90,18 @@ pub fn install_ram(srk: &[u8; 32]) {
     }
 }
 
+/// Self-tests: is a journal installed? And take away the one a request installed when there was none: its records
+/// would count in the journals of later tests.
+pub fn installed() -> bool {
+    unsafe { (*core::ptr::addr_of!(J)).is_some() }
+}
+pub fn uninstall() {
+    unsafe {
+        J = None;
+        DEV = None;
+    }
+}
+
 // ---- refusal ring (RAM) ----
 #[derive(Clone, Copy)]
 struct Refusal {
@@ -1540,11 +1552,25 @@ pub fn rotate_selftest() -> bool {
     };
     let carried = oj::owner_rotation().is_some() && crate::alerthook::get().is_some_and(|h| h.port == 8080);
     let survive = hook_ok && hook_set && churn && compacted && replay_clean && carried;
+    // a key with spaces and signs, as a browser sends it: chosen on one form, it signs in on the other
+    let sess3 = auth.login(new.as_bytes(), 10_000, || Some([0x35; 16])).ok();
+    let signs = sess3.is_some_and(|id| {
+        let (mut hx, mut t3) = ([0u8; 32], [0u8; 32]);
+        session_hex(&id, &mut hx);
+        let s3 = core::str::from_utf8(&hx).unwrap_or("");
+        let _ = crate::mcauth::csrf_token(Some(s3), &mut t3);
+        let c3 = Ctx { session: Some(s3), origin: "https://10.99.0.1", host: "10.99.0.1", csrf: core::str::from_utf8(&t3).unwrap_or(""), now_ms: 10_000 };
+        let q = crate::actions::last_seq(crate::mcauth::session_tag(Some(s3))) + 1;
+        let n = form(&mut buf, "owner_key=new-owner-key-for-rotation-0001&new_owner_key=my+dog+%26+cat+100%25+%2B+1&reason=rotate&permanent=true", q);
+        rotate_owner_key(&c3, &buf[..n], &mut auth, Some(test_salt)).is_ok()
+            && auth.login(crate::http::login_key(b"token=my+dog+%26+cat+100%25+%2B+1", &mut [0; 192]).as_bytes(), 10_100, || Some([0x36; 16])).is_ok()
+            && auth.login(b"my dog & cat 100% + 1", 10_200, || Some([0x37; 16])).is_ok()
+    });
     oj::clear();
-    let pass = bad_reauth && weak && rotated && sessions_ended && old_refused && new_ok && kept && boot_rotated && reflash_wins && survive;
+    let pass = bad_reauth && weak && rotated && sessions_ended && old_refused && new_ok && kept && boot_rotated && reflash_wins && survive && signs;
     arch_aarch64::_print(format_args!(
-        " [P-owner-rotate] {} — G28 owner-key rotation: wrong current key refused={} weak new key refused={} rotated={} every session ended={} old key refused={} new key signs in={} kept in the journal={} next boot uses it={} a re-flashed OWNER.TXT wins={} | alert hook set + both settings survive compaction and replay={}\n",
-        if pass { "PASS" } else { "FAIL" }, bad_reauth, weak, rotated, sessions_ended, old_refused, new_ok, kept, boot_rotated, reflash_wins, survive));
+        " [P-owner-rotate] {} — G28 owner-key rotation: wrong current key refused={} weak new key refused={} rotated={} every session ended={} old key refused={} new key signs in={} kept in the journal={} next boot uses it={} a re-flashed OWNER.TXT wins={} | alert hook set + both settings survive compaction and replay={} a key with spaces and signs signs in={}\n",
+        if pass { "PASS" } else { "FAIL" }, bad_reauth, weak, rotated, sessions_ended, old_refused, new_ok, kept, boot_rotated, reflash_wins, survive, signs));
     pass
 }
 

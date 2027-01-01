@@ -49,6 +49,10 @@ fn action(req: &Req) -> Option<(u16, u32)> {
         return None;
     }
     let (mut kb, mut tb) = ([0u8; 192], [0u8; 192]);
+    // a plan only reads. If the answer says that something was changed all the same, `after` writes the entry
+    if matches!(req.path, "/api/owner-rules" | "/api/owner-rules/revoke-all" | "/api/new-devices") && crate::httpreq::form_get(req.body, "dry_run", &mut kb) == Some("1") {
+        return None;
+    }
     Some(match req.path {
         "/api/logout" => (13, 0),
         "/api/actions" => {
@@ -398,6 +402,12 @@ pub fn selftest() -> bool {
     // a change without the session's token is refused: begun, not done, with its target
     let (b, n) = req("POST /api/actions", "kind=hold_ip&target=10.99.0.66");
     let refused = ask(&b[..n], ME, 1200) == 403 && is(last(false), What::Changed, 2, (1, 0, 1)) && last(false).is_some_and(|e| e.act.target == 0x0a63_0042);
+    // a plan gets no entry, the same request for real does
+    let mut acts = |body: &str| {
+        let (b, n) = req("POST /api/owner-rules", body);
+        crate::http::parse(&b[..n]).ok().and_then(|r| action(&r))
+    };
+    let plan = acts("op=set&kind=shield_block&target=a.example&dry_run=1").is_none() && acts("op=set&kind=shield_block&target=a.example").is_some_and(|a| a.0 == 7);
     // the power goes while an act runs: after the restart it is there, and its outcome is not known
     let (b, n) = req("POST /api/reboot", "");
     let cut = crate::http::parse(&b[..n]).is_ok_and(|mut r| {
@@ -443,9 +453,9 @@ pub fn selftest() -> bool {
         DEV = None;
         PLACE = None;
     }
-    let pass = fresh && signed && quiet && refused && cut && strangers && failing && blind && shown;
+    let pass = fresh && signed && quiet && refused && plan && cut && strangers && failing && blind && shown;
     arch_aarch64::_print(format_args!(
-        " [P-actlog] {} — ADR 0092 D8 who did what, kept across restarts (bench), real requests onto a store in memory: a new store is empty={} | a sign-in is on the store at once={} | reading writes nothing={} | a refused change: begun, not done, with its target={} | the power goes while an act runs: it is there, outcome not known={} | a stranger's three wrong keys: in the other ring, one write a minute={} | the store fails: signing out works, the record says failing, and catches up={} | a block that cannot be read at the start: nothing written, acts run, it goes on later={} | shown by name, no key or cookie={}\n",
-        if pass { "PASS" } else { "FAIL" }, fresh, signed, quiet, refused, cut, strangers, failing, blind, shown));
+        " [P-actlog] {} — ADR 0092 D8 who did what, kept across restarts (bench), real requests onto a store in memory: a new store is empty={} | a sign-in is on the store at once={} | reading writes nothing={} | a refused change: begun, not done, with its target={} | the power goes while an act runs: it is there, outcome not known={} | a stranger's three wrong keys: in the other ring, one write a minute={} | the store fails: signing out works, the record says failing, and catches up={} | a block that cannot be read at the start: nothing written, acts run, it goes on later={} | shown by name, no key or cookie={} | a plan gets no entry={}\n",
+        if pass { "PASS" } else { "FAIL" }, fresh, signed, quiet, refused, cut, strangers, failing, blind, shown, plan));
     pass
 }
