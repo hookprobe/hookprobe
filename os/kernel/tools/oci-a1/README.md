@@ -69,7 +69,7 @@ credits or a resize.
 
 A machine has two disks. The system disk comes from an image and can be replaced at any time; that is how heqk is updated. The data disk holds the key, the certificate and the data.
 
-1. Attach one empty disk of at least 11 GB to the machine, and start it.
+1. With the machine off, attach one empty disk of at least 11 GB. Then start it.
 2. Open its serial console. heqk shows the disk, its size, and the words to type: `new identity <size>`. **If the machine had a data disk before, stop and attach that one.**
 3. The machine starts again and has its key.
 
