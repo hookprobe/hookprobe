@@ -163,7 +163,17 @@ behind them lie a table and two halves of 32 MiB.
 - **The request is read in a process without network, disk and system calls** (`el0-pages`), and no byte that goes to a visitor comes from it. It says six numbers: a status, which page, how far the
   request went. The kernel writes the answer from the front that it has proven. Whoever takes the process over can show other visitors a wrong page of this website, and no word of their own.
 - **Behind a proxy all visitors have the same few addresses.** So there is one limit for new visitors together (64 at once, 32 a second), and none for each.
-- Not built with it: the way a package reaches the machine, and more than 8 visitors at the same time.
+- Not built with it: more than 8 visitors at the same time.
+
+**The owner brings a new website** (software factory and kernel session, 2027-01-01; `kernel/src/siteapi.rs`, `/api/site`). Over Mission Control, without a restart.
+
+- **Who may:** a signed-in owner, from Mission Control's own page, who gives the owner key once more at the beginning. That is not enough to show anything: both signatures have to be right, and no machine
+  has the key for them. So somebody who takes over Mission Control cannot change the website, only fill the half of the disk that nobody sees.
+- **Nothing of it is kept in memory.** Each piece (2 KiB at most, in order) goes to that half. One upload at a time; a new beginning gives the last one up and says so. While one is being checked, none can begin.
+- **The old website stays until the new one is proven,** and for good if anything is wrong with the new one. `GET /api/site` says how the last one ended, in words for people.
+- **A page on its way arrives,** also when the website changes meanwhile. The new website has proved itself when one of its pages has gone out whole.
+- **While the signatures and the pages are checked at the end, the machine answers nobody.** That time grows with the size of the website. How long it is on a real A1 for 32 MiB is not measured.
+- Not built: a page for it in Mission Control, and a right for a program to bring articles (ADR 0095).
 
 **Open, for the kernel session:**
 
@@ -175,7 +185,8 @@ behind them lie a table and two halves of 32 MiB.
 **How it is proven,** on the model, every night (`cloud-image.yml`). `disk-gate.sh`: a new system disk with the same data disk has the same secret; no data disk, two of them, and places for data on
 the system disk give no secret and write nothing; a data disk that comes 1.5 s later is found (QEMU stands still while it is plugged in). `cert-gate.sh`: an empty disk is laid out on the right word only, `sgdisk` finds no fault with the table,
 one that was begun is finished, and after a new system disk HTTPS answers with the same key and certificate. With `SITE=1`: the website and Mission Control
-each answer under their own name only, and neither 8 visitors who ask nothing nor 40 silent connections keep the owner out. Host tests in `hal`: a cut after every write and in every order that the
+each answer under their own name only, and neither 8 visitors who ask nothing nor 40 silent connections keep the owner out. The owner brings the next website over HTTPS and it is shown without a restart; one signed with another key, one with another number
+and one with a changed letter are refused and the old one stays; after a restart the new one is there. Not shown there: doors for a second address, because the emulator gives every connection the same one. Host tests in `hal`: a cut after every write and in every order that the
 disk may choose. **The data disk of another machine is not noticed:** it brings that machine's identity with it, which is what makes moving possible (D4).
 
 **On a real A1** (2027-01-01, with the operator's yes; image of commit `e7f91e1f3`, then of `611e4e5ac`). An empty disk of 50 GB was refused on a wrong size and laid out on the right one. The machine
