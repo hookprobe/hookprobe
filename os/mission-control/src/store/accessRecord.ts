@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 /** accessRecord — `GET /api/access` (heqk `access.rs`): sign-ins, wrong keys, refusals and changes since the last start. */
 import { fetchJson } from './api';
+import { csvFile } from './csv';
 import { isUnsynced } from './story';
 
 export interface AccessRow {
   what: string;
+  user: string | null;
+  session: string | null;
   src_ip: string | null;
+  src_mac: string | null;
   op: string;
   why: string;
   /** Epoch seconds; small when the device's clock was not set. */
@@ -51,4 +55,14 @@ export function whenText(first: number, last: number): string {
   const a = when(first);
   const b = when(last);
   return a === b ? a : `first ${a}, last ${b}`;
+}
+
+/** The rows as a file. What the device does not know stays an empty cell, and a kind without words keeps the device's name. */
+export function recordFile(rows: AccessRow[]): string {
+  const utc = (s: number) => (s === undefined || isUnsynced(s) ? '' : new Date(s * 1000).toISOString());
+  const head = ['what', 'request', 'reason', 'signed in as', 'session', 'address', 'hardware address', 'first time (UTC)', 'last time (UTC)', 'count'];
+  return csvFile(head, rows.map((r) => [
+    Object.hasOwn(WHAT, r.what) ? WHAT[r.what] : r.what, r.op ?? '', r.why ?? '', r.user ?? '', r.session ?? '',
+    r.src_ip ?? '', r.src_mac ?? '', utc(r.first), utc(r.last), String(r.count ?? ''),
+  ]));
 }
