@@ -5,8 +5,8 @@ import { allAnswers, answersCsv, answersOf, byRule } from '../../src/store/owner
 
 const det = (rule_id: number, rule_msg: string, label?: unknown, ts = 1795000000) =>
   ({ id: 'det:heqk:1', ts, rule_id, rule_msg, category: '', severity: 2, mitre: '', src_ip: '10.0.0.7', dst_ip: '203.0.113.9', dst_port: 1, confidence: 0.8, label });
-const inc = (title: string, device_ip: string) =>
-  ({ id: `inc:heqk:${device_ip}`, ts: 1795000000, title, device_ip, priority: '', status: '', threat_score: 0, label: { verdict: 'right', reason: 'other', at: 5, clock: false } });
+const inc = (title: string, device_ip: string, label: unknown = { verdict: 'right', reason: 'other', at: 5, clock: false }) =>
+  ({ id: `inc:heqk:${device_ip}`, ts: 1795000000, title, device_ip, priority: '', status: '', threat_score: 0, label });
 const wrong = { verdict: 'wrong', reason: 'own_device', at: 1795000300 };
 
 test('only stored answers from the closed lists count, and the end of the text goes', () => {
@@ -52,4 +52,14 @@ test('with the number of the detection, two answers that look the same are told 
   const d = { ...det(1200007, 'Scan', wrong), id: 'det:heqk:5' };
   assert.equal(allAnswers([d], [], [{ ...k, id: 'det:heqk:5' }]).length, 1);
   assert.equal(allAnswers([d], [], [{ ...k, id: 'det:heqk:5' }, { ...k, id: null }]).length, 2);
+});
+
+test('the list as the kernel writes it (render_answers, #3521)', () => {
+  // word for word the text that the kernel's own self-test expects; the incident's has the clock
+  const text = '{"kept":"the newest 64 across restarts","answers":[{"about":"detection","id":"det:heqk:2","rule":113,"seen":1800000001,"verdict":"right","reason":"other","at":1,"clock":false},{"about":"incident","id":null,"rule":null,"seen":null,"verdict":"right","reason":"other","at":1800000300,"clock":true}]}';
+  const { answers } = JSON.parse(text);
+  const d = { ...det(1200113, 'Port scan', { verdict: 'right', reason: 'other', at: 1, clock: false }, 1800000001.25), id: 'det:heqk:2' };
+  const i = inc('Port scan', '10.0.0.7', { verdict: 'right', reason: 'other', at: 1800000300, clock: true });
+  assert.deepEqual(allAnswers([d], [i], answers).map((a) => [a.about, a.rule]), [['detection', 1200113], ['incident', null]], 'both are listed: once each');
+  assert.deepEqual(allAnswers([], [], [{ ...answers[0], id: null }]).map((a) => [a.rule, a.what]), [[1200113, '']], 'no longer listed: the rule stays');
 });
