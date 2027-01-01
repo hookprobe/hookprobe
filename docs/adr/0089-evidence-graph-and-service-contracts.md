@@ -888,8 +888,8 @@ It is the graph as described here, observe only; no new kinds of edges, and not 
 
 | Open | What it means until then | Whose |
 |---|---|---|
-| The test of D10 that a walk with `Inferred` edges raises no alert and changes no verdict | **The sources are checked in CI since 2026-12-30** (below). A row in QEMU, with a real walk, the alert ring and the verdicts before and after, is still missing | HomePods |
-| The sweep of a full table, `explain` on a full table, reuse of a device's slot, many clients at once: on the CM5 | On a host and in QEMU only. The sweep needs a bench image with `graphtab` | HomePods |
+| The test of D10 that a walk with `Inferred` edges raises no alert and changes no verdict | The sources are checked in CI since 2026-12-30 (below). **The alert half passes in QEMU** (HomePods, 2027-01-01): `[P-graph]` walks, explains and looks up an `Inferred` edge, and the ring that every detection passes through has neither gained nor lost an entry. It is not on `main` yet. Verdicts are covered by the check of the sources only | HomePods, with the next kernel pull request |
+| Reuse of a device's slot, and many clients at once, on the CM5 | On a host and in QEMU only. The full table is measured (below) | HomePods, when more clients are at hand |
 | The QUIC tap is not in the shipping image | A name over HTTP/3 is `Inferred` from the DNS answer, never said by the connection | HomePods, with check 3 |
 | Wired devices are not in the feed; `explain` takes IPv4 destinations only | For them "Network history" says that nothing is kept | HomePods |
 | `CMD_OUTCOME` has no sender (A3) | The learning record holds the owner's answers and not what happened after an action | HomePods |
@@ -900,6 +900,19 @@ It is the graph as described here, observe only; no new kinds of edges, and not 
 - **"Which devices used this address?"** (`GET /api/graph/users`): the page named the device that had started the connection.
 - **"Erase its network history"** (`POST /api/graph/forget`): the page said "Erased", the other device kept its history, and the next connection of the erased one began a new history.
 - Protocol and source port of a detection (K2) are on `main` with the same pull request (#3441); the trace page uses them (#3452).
+
+**The times on a full table, on a CM5** (HomePods, 2027-01-01, #1815; `GET /api/graph/fullcost`, five readings over the network that agree within 2 µs but for the filling). The table held 40,957 of 40,960 edges, 7,559 addresses and 1,000 names:
+
+| | One call to the server, worst | Whole answer |
+|---|---|---|
+| `explain`, the largest answer (2,004 records, 4 pages) | 257 µs | 1,063 µs |
+| `explain`, another device on the same address (1,004 records) | 240 µs | 497 µs |
+| Sweep, nothing old enough | 78 µs | |
+| Sweep, 19,565 edges removed | 410 µs | |
+| Sweep, the other 21,392 removed | 384 µs | |
+| Filling the table, 59,856 events | | 19 ms |
+
+A call may take 5,000 µs; the worst one takes 8 % of that. No fault and no timeout. *Not in it:* a real week. The clock was moved, the code is the one that a week would run. The image was `main` with open kernel changes and the bench feature `graphtab`, not the shipping image.
 
 **Closed by K-NIR on 2026-12-30:**
 - **"Only observes" is checked on every pull request** (`tools/ci/graph_observe_check.py`, gate g0, under a second). It holds two lists against the kernel's sources: what the graph's
