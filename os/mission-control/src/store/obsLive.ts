@@ -15,8 +15,9 @@
  * rendered as a real ip/mac/last-seen list instead of a fabricated OS breakdown) ARE wired here.
  */
 
-import { createSignal } from 'solid-js';
+import { createEffect, createSignal } from 'solid-js';
 import { fetchJson, formatTime, type FlowRow, type FlowsResponse, type DeviceRow, type DevicesResponse } from './api';
+import { atMostEvery } from './timing';
 
 export type LiveStatus = 'loading' | 'live' | 'error';
 
@@ -66,6 +67,24 @@ export async function readDevices(): Promise<void> {
   } catch (e) {
     console.debug('[hookprobe] /api/devices fetch failed:', e);
   }
+}
+
+const DEVICES_MS = 30_000;
+/**
+ * For a page that names its records by the device list. A name is only as good as the list: an address that went to another
+ * device after the list was read would carry the old name on a newer record. So the list is read again when a newer record has
+ * come (`newest` answers something else), at most every 30 s, and not for the first records, which the page reads next to
+ * its first list. Call it where an effect can be made: in a component or in a root.
+ */
+export function devicesFollow(newest: () => string | undefined, live: () => boolean): void {
+  const again = atMostEvery(DEVICES_MS, () => void readDevices());
+  let listed = false, held: string | undefined;
+  createEffect(() => {
+    const id = newest();
+    if (!live()) return;
+    if (listed && id !== held) again();
+    listed = true; held = id;
+  });
 }
 
 export { formatTime };

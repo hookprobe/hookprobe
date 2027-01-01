@@ -1,6 +1,6 @@
 # Follow the packet: audit, gaps and proposal
 
-- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: twenty passes are in `main` (#3312, #3316, #3325, #3337, #3346, #3351, #3354, #3357, #3362, #3369, #3375, #3378, #3388, #3401, #3404, #3418, #3422, #3433, #3443, #3452), and the twenty-first is the pass of 2027-01-01 on the device's name beside an address on Detect and on the incident page. Nothing in `os/kernel` or `os/neuro` is changed.
+- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: twenty-one passes are in `main` (#3312, #3316, #3325, #3337, #3346, #3351, #3354, #3357, #3362, #3369, #3375, #3378, #3388, #3401, #3404, #3418, #3422, #3433, #3443, #3452, #3463), and the twenty-second is the second pass of 2027-01-01: the device's name in the lists that lead to Detect and to an incident, and a part of the live spec for a device that has clients. Nothing in `os/kernel` or `os/neuro` is changed.
 - **Date:** 2026-12-29. Written against `main` at `e76ad0221`.
 - **Governs:** the "Follow the packet" page (`/investigate/trace`). It extends [ADR 0089](../adr/0089-evidence-graph-and-service-contracts.md) and does not replace any part of it.
 - **Kernel work:** asked for separately in [follow-the-packet-kernel-request.md](follow-the-packet-kernel-request.md).
@@ -614,6 +614,51 @@ What it does not do. The incident queue, Home, the timeline and Observe's list o
 Shield has a function of its own with the same words, left as it is. A device that uses IPv6 only is still "Device" and its
 hardware address. Not tried on a device.
 
+**Twenty-second pass, 2027-01-01:** the lists that lead to Detect and to an incident name a device by the same rule, and the
+live spec has a part for a device that has clients. Read in `mcstate.rs` first: a row of the incident list has no number of
+its detections as a field. heqk writes it at the end of the title, "… from 10.99.0.7 (3 detections)", into 96 bytes
+(`render_incidents`), so a long rule text can cut it off.
+
+| Where | Before | Now |
+|---|---|---|
+| The incident queue, a row and the opened incident | `10.99.0.7 · open` | `laptop · 10.99.0.7 · open`, only when the lease of the address covers the oldest detection of the incident |
+| The timeline and Home, the line of an incident | `10.99.0.7 · Medium priority · open` | The same rule, by the incident's oldest detection |
+| The timeline and Home, the line of a detection | `10.99.0.7 → 203.0.113.9:23` | `laptop · 10.99.0.7 → 203.0.113.9:23` when the device had the address at the time of that detection |
+| Observe, a detection | `10.99.0.7` | `laptop · 10.99.0.7`, by the time of that detection |
+| A title without the number, or fewer detections held than it counts | | A lease names nobody. A row that is no lease is read as before |
+| The field of the queue and of the timeline | Found an incident by title or address | Finds it by the name that the row shows too |
+
+One function decides it for a row of the list (`incidentRowSource`), from the detections that the page holds and the number
+in the title. The opened incident has the number as a field (`evidence`), as the incident page does. The timeline and Home
+take their lines from one store (`story.ts`), so one change covers both, and the timeline's export has the name in its
+detail column.
+
+What it costs a device. The queue did not read the device list or hold the detections before. Now it reads the device list
+once when it opens, and the detections once when the queue has an incident. Both are read again only when the queue has
+changed (a title changes with every new detection), the device list at most every 30 s. A queue that is read again with
+nothing new in it causes no other request. Home, the landing page and the timeline held the device list and the detections
+already; they now read the device list again when a newer detection has come, at most every 30 s, as Detect does, so that a
+newer record does not get the name of a device that had the address before. The rule is one function now
+(`obsLive.devicesFollow`), which Detect, the story and the queue use. Observe reads its lists every 10 s as before.
+
+The live spec (`tests/ui/specs/live/follow-the-packet.mjs`) has a last part, `withClients`, which the kernel side asked for:
+it has the CM5 and runs the spec there. The part checks the page against the answers that the device gave to the page's own
+requests, and it only reads:
+
+- a detection whose frame names a protocol and a source port is joined to the listed connection of that port, and the join
+  is marked as the page's own conclusion;
+- a detection from an address whose device has a name: Detect, the trace page and the incident page show the name only as
+  far as the lease of the address covers the record;
+- the newest listed connection opens with its steps and how it ended, and the newest refused one ends at the decision with
+  two recorded steps.
+
+Where the device has nothing of a kind, the line says "not on this device" and checks that the page shows none either. That
+is every part in QEMU, which gives out no leases, lists no connections and refuses none.
+
+What it does not do. Mission Control's landing page (`/mission`) shows an incident by the title that the device wrote, with
+the address alone. Observe's rows of connections and of name lookups show the address alone. The live part has run here
+against made-up answers only: five made-up devices, among them one like QEMU. Not tried on a device.
+
 **Changed outside the new files:** `obsLive.refetch` takes an optional row limit (default as before) and
 `detectLive` exports its read. Since the thirteenth pass `detectLive` reads the list for the stream only when the stream names something
 new, for every page that uses it, and `timing.ts` has the function that tells. Since the fourteenth pass the Observe page writes no port
@@ -622,7 +667,9 @@ for a ping and keeps its rows through a reading. Since the fifteenth the Detect 
 seventeenth My Network, Observe, the story and Protect's card of refused connections take the name of a device from
 `store/deviceNames.ts`, that card counts packets and links to the journey, and `store/routes.ts` holds the id of a refusal. Since the
 twenty-first Detect and the incident page read `/api/devices` (`obsLive.readDevices`, the list alone) and take a device's name from
-`store/deviceNames.ts`, and the Case card takes its asset from the page. No API, ontology, kernel or `os/neuro` change.
+`store/deviceNames.ts`, and the Case card takes its asset from the page. Since the twenty-second the incident queue, the story
+(Home and the timeline) and Observe's detections take it from there too, the queue reads `/api/devices` and `/api/detections`
+as said above, and Detect's rule for reading the device list again is `obsLive.devicesFollow`. No API, ontology, kernel or `os/neuro` change.
 
 **Checks run on 2026-12-29 and 2026-12-30**
 
@@ -683,18 +730,26 @@ new ones read lines of the kernel side's change (#3441). The new spec `follow-th
 TCP and no port was joined all the same, and the record's protocol and port were not shown. Alone the spec passed 8 times of
 8, four at once.
 
-Twenty-first pass, on the build host before its pull request: 1,010 browser checks passed; 10 more need a Python package that is
-missing there and run in CI. 162 unit tests passed. The new spec `device-names-on-records.mjs` has 18 checks. Against the code
-before, 10 of the 18 fail: no card and no incident had a name, the device list was not read, the incident's time was called
-"opened", and nothing was said about a new lease. Alone the spec passed 8 times of 8, four at once.
+Twenty-first pass (#3463): 1,022 browser checks and 25 live checks passed in CI, on the first run. 162 unit tests passed. The
+new spec `device-names-on-records.mjs` has 18 checks. Against the code before, 10 of the 18 fail: no card and no incident had
+a name, the device list was not read, the incident's time was called "opened", and nothing was said about a new lease. Alone
+the spec passed 8 times of 8, four at once.
+
+Twenty-second pass, on the build host before its pull request: 1,131 browser checks passed; 10 more need a Python package
+that is missing there and run in CI. 166 unit tests passed; the new one reads three lines of `mcstate.rs`. The new spec
+`device-names-in-lists.mjs` has 22 checks. Against the code before, 13 of the 22 fail: no row of the queue, no line of the timeline or of Home and no detection on Observe had a name, no field found one, and the queue read neither list. Alone the spec passed 8 times of 8, four at once. The
+live spec's new part cannot run here, because the build host has no heqk to sign in to. It ran against made-up answers of
+five devices: an access point with clients (7 lines checked against the answers), one like QEMU (5 lines, four of them "not on
+this device"), a lease newer than the detection, a lease between two detections of one incident, and an incident with more
+detections than the page holds. All passed. In CI the whole live spec runs against heqk in QEMU.
 
 The live spec passes, 10 of 10, on a stand-in that answers and speaks like the kernel source; CI runs it against heqk on a pull request. No check here or in
 CI has a graph that holds a connection or a question: QEMU feeds it none. So the rows of the sixth, seventh and eighth pass, and the reading of
 `feed.since_s`, are tested with mocked answers only. That `/api/graph` carries `feed.since_s` on heqk is checked by the kernel's own test
 (`mc-e2e.sh`). The two readers of the ninth pass are tested against answers written from the kernel side's description, not against its code.
 
-The first four passes together add 29,196 bytes to the embedded page, compressed; the fourth is 2,730 of them, the fifth adds 80, the sixth 117, the seventh 426, the eighth 162, the ninth 73 and the tenth 187. The eleventh and the twelfth change no page code; the thirteenth adds 103, the fourteenth 221, the fifteenth 241, the sixteenth 1,137, the seventeenth 451, the eighteenth 162, the nineteenth 381, the twentieth 392 and the twenty-first 395. The size of the shipping image with them has not been
-measured here; the kernel build in CI checks it against its limit. **The trace page has not been tried on a CM5.** The network
+The first four passes together add 29,196 bytes to the embedded page, compressed; the fourth is 2,730 of them, the fifth adds 80, the sixth 117, the seventh 426, the eighth 162, the ninth 73 and the tenth 187. The eleventh and the twelfth change no page code; the thirteenth adds 103, the fourteenth 221, the fifteenth 241, the sixteenth 1,137, the seventeenth 451, the eighteenth 162, the nineteenth 381, the twentieth 392 and the twenty-first 395. The twenty-second makes it 97 bytes smaller: the code is 566 bytes longer before compression, and Detect's rule moved into the store that three pages share. The size of the shipping image with them has not been
+measured here; the kernel build in CI checks it against its limit. **The trace page has not been tried on a CM5.** The kernel side has the CM5 and runs the live spec there (its answer of 2027-01-01); its lines are not in yet. The network
 history card has, on the incident page, by HomePods: it answered on five of five incidents (#3343).
 
 **Open**
@@ -702,8 +757,10 @@ history card has, on the incident page, by HomePods: it answered on five of five
 1. The kernel request: K1, K3, K4 and K5 wait for one speed test on a CM5, with no date, and parts 1, 2 and 4 of K8 need a design on the
    kernel side. K2, `truncated`, `now_s` and part 3 of K8 are built there (#3441) and read by the twentieth pass. K7,
    `GET /api/graph/users`, is built there too, and the network history card reads it (#3449).
-2. The trace page on a CM5, with the operator.
-3. The incident queue, Home, the timeline and Observe's list of detections show an address without the device's name.
+2. The trace page on a CM5: by the kernel side, in its own checks, with the live spec's part for a device with clients. Its
+   lines from a CM5 are not in yet.
+3. Mission Control's landing page shows an incident by the title that the device wrote, and Observe's rows of connections
+   and of name lookups show an address, without the device's name.
 
 Decided by the brand rules, and open to change by the operator: a block is grey (the request asked for red), and demo data
 carries both "DEMO DATA" and "simulated data".
