@@ -128,3 +128,12 @@ fn no_hour_makes_a_number_overflow() {
         }
     }
 }
+
+/// Without a clock no hour closes. The two counts of queries then stop at their end; they do not stop the server.
+#[test]
+fn the_counts_of_queries_stop_at_their_end() {
+    let (mem, mut agg) = (Dna::new(), HourAgg::new());
+    (agg.q_total, agg.q_nx) = (u32::MAX, u32::MAX);
+    agg.add_dns(&mem, 7, true);
+    assert_eq!((agg.q_total, agg.q_nx, agg.nx_q16()), (u32::MAX, u32::MAX, 65536));
+}
