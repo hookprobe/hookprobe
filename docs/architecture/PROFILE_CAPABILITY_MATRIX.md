@@ -118,7 +118,7 @@ needs.
 | G2 | Detection rules, incidents and the score are compiled into the kernel with no feature gate | The line between "HEQK" and "HookProbe services" does not exist in the build; `heqk-only` would still contain them | kernel owner; needs an operator decision on where the line is |
 | G3 | No deployment-profile manifest exists; optional parts are chosen at build time only | DEC-01 asks for signed, versioned capability manifests | draft `two-profiles` |
 | G4 | The shipping image has about 34 KiB of room in HBoot's window | One image carrying every optional plane may not fit | measure; kernel owner |
-| G5 | No gate builds or boots a `heqk-only` feature list | Isolation is not enforced by CI | verification |
+| G5 | Narrowed 2027-01-01: the shipped-flavour step of `build-heqk.yml` builds, checks and boots the `heqk-only` list in QEMU (section 8.1). No metal gate does | On a CM5 the isolation is not shown | verification |
 | G6 | `/api/capabilities` reports grants from build and run-time facts, not from a signed profile | The interface cannot yet say "not in this profile" with a reason | kernel owner |
 
 ## 6. The manifest (proposal; details in draft `two-profiles`)
@@ -197,6 +197,47 @@ What this shows, and what it does not:
 
 To repeat with the repository's toolchain: `cd os/kernel && cargo build -p kernel --features <list>` with
 `HEQK_UI_DIST` pointing at a built bundle, then the `qemu-system-aarch64` line from `validate.sh`.
+
+### 8.1 Second check, 2027-01-01, with the pinned toolchain (backlog P-1 and P-2, QEMU only)
+
+The feature list is now in the tree: `os/kernel/profiles/heqk-only.txt` = `mcserve,securechannel`. The seeded test entropy of
+list B (`securechannel-selftest`) is not needed to boot and is left out. `os/kernel/tools/profile-check.py` builds the list
+and fails when the active kernel features, the source files or the embedded EL0 servers are not the ones it names, or when
+the kernel has a symbol of a crate of `os/rf`, `os/neuro` or `os/conductor`. The table of symbols above did not see the EL0
+servers: they are embedded without symbols, so `el0-neuro` would have passed a symbol check.
+
+- **Rule I1 holds for this list** (release and debug build). Five lists with one or more planes fail it: `neuro`,
+  `ridtap`, `kr3` and `httplens` each alone, and list C. That `kr3` fails follows today's table in section 4; it is not
+  an answer to open decision 5.
+- **It boots to 11 core markers** and serves on a DHCP lease, when started as the gate starts it (with `-semihosting`). On a busy machine
+  `[P-el0srv-keyer]` can fail: see the limits below. "Serves" means that the port answers: without
+  an HTTPS certificate on the device it refuses every request, and this is also why list B reported `ready=false`.
+
+| Release build, QEMU `virt`, 512 MiB | `heqk-only` | List C (`neuro,graphsrv,svcdeps,httplens` added) | Difference |
+|---|---|---|---|
+| Image payload | 1,025,720 B | 2,192,480 B | 1,166,760 B |
+| Loaded image with `.bss`, stack guard and boot stack | 18,350,080 B | 20,447,232 B | 2,097,152 B |
+| Page frames in use | 2,895,872 B | 4,087,808 B | 1,191,936 B |
+| **Memory in use** (the last two rows) | **21,245,952 B** | **24,535,040 B** | **3,289,088 B** |
+
+Method: payload = the loadable bytes of the ELF (the same number as `objcopy -O binary`). Memory = the kernel's own counters
+(`FRAME_NEXT`, `FRAMES_FREED`, the heap offset), read out of the guest through QEMU 20 s after it serves; the same after
+60 s. 2 MiB of it is the boot stack of the QEMU build (512 KiB on the CM5), and 2 MiB is the unmapped guard under that stack,
+which starts on a 2 MiB boundary: the loaded image grows in steps of 2 MiB, so its difference is rounded. The kernel heap is
+inside `.bss`. The figures are of main at f1165fcbb; the day before, without the guard, memory in use was 17,812,896 B and 20,774,160 B.
+
+What the figures do not show:
+
+- **Not the CM5 and not the shipping image.** Neither list has a CM5 driver, Wi-Fi firmware or HBoot, so neither number may be
+  set beside the shipping image or HBoot's window (gap G4).
+- **Not the Mission Control bundle:** a one-file placeholder was embedded in both.
+- **Not under load:** idle, no client, no forwarding, no update. Rules I2 (forwarding, healing, updating) and I3 are not tested.
+- **Not free of HookProbe functions:** gaps G1 and G2 are unchanged. The detection rules and the score are in the kernel.
+- On 2026-12-31 one of eight release boots of list C failed `[P-graph]` (its timeout and sweep steps) while the development
+  machine was heavily overloaded; the seven others passed. The cause was not established. The marker is not part of `heqk-only`.
+- `[P-el0srv-keyer]`, which is part of it, expects a refused call within 50 ms of real time after a fault. On an overloaded
+  machine it fails for that reason alone: 11 of 36 debug and 1 of 36 release boots with six at once, none of 30 release
+  boots one after the other. The check does not repeat a failed boot.
 
 ## 9. Open decisions
 
