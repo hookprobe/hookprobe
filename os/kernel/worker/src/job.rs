@@ -309,7 +309,7 @@ mod tests {
     #[test]
     fn gemv_reference() {
         let w: [i8; 32] = core::array::from_fn(|i| (i as i8).wrapping_mul(37).wrapping_sub(64));
-        let x: [i8; 16] = core::array::from_fn(|i| 127 - (i as i8) * 15);
+        let x: [i8; 16] = core::array::from_fn(|i| 127i8.wrapping_sub((i as i8).wrapping_mul(15)));
         let mut y = [0i32; 2];
         assert!(gemv_i8_scalar(&w, &x, 2, 16, &mut y));
         let want0: i32 = (0..16).map(|c| i32::from(w[c]) * i32::from(x[c])).sum();

@@ -3299,10 +3299,13 @@ fn cm5_p9_rx() {
     rtl8111::mac_start();
     let (led_por, led_new, physt) = rtl8111::led_diag();
     let spd = if physt & 0x10 != 0 { "1000" } else if physt & 0x08 != 0 { "100" } else if physt & 0x04 != 0 { "10" } else { "?" };
-    kprint!(" [P9] MAC started; PHY link={}; polling RX ~5s -> kernel IDS\n",
-        if rtl8111::link_up() { "UP" } else { "down" });
+    kprint!(" [P9] MAC started; PHY link={}{}\n",
+        if rtl8111::link_up() { "UP" } else { "down" }, if FIRST_LIGHT { "; listening for frames -> kernel IDS" } else { "" });
     kprint!(" [P9-led] LED_CTRL por={:#06x} -> set {:#06x} (LED1=any-link/green, LED0/LED2=1000-link+act/amber); PHYstatus={:#04x} link={} speed={}Mbps fdx={}\n",
         led_por, led_new, physt, (physt >> 1) & 1, spd, physt & 1);
+    if !FIRST_LIGHT {
+        return; // the LAN role starts the port again and reads it ([M-NAT0 lan])
+    }
     struct Pool([u8; packet::FRAME_SZ * 8]);
     static mut RXPOOL: Pool = Pool([0; packet::FRAME_SZ * 8]);
     let pool = core::ptr::addr_of_mut!(RXPOOL) as usize;
@@ -3947,7 +3950,16 @@ fn cm5_p10_probe() {
                             kprint!(" [M-NAT0 lan] eth1 (RTL8111H) LAN port: started={} link={} mac={:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}\n",
                                 lan_started, lan_link, lan_mac[0], lan_mac[1], lan_mac[2], lan_mac[3], lan_mac[4], lan_mac[5]);
                             kprint!(" [M-NAT0] end0 (RP1 GEM) WAN uplink — DHCP, ARP gw, ping gw + 8.8.8.8 over the GEM TX ring\n");
+                            // before the first message from outside: the provider's answers (DHCP, RA, DHCPv6, PPPoE) and the
+                            // LAN's DHCP requests are read in el0-lansvc from here on (ADR 0050 D4 steps 2b and 3)
+                            #[cfg(feature = "mcserve")]
+                            crate::lansvc::install_dhcp();
                             uplink::bringup_with(Nic::End0, &[8, 8, 8, 8], &wan_mode, &mut up);
+                            #[cfg(feature = "mcserve")]
+                            {
+                                let (at, calls, faults, _, here) = crate::lansvc::stats();
+                                kprint!(" [WAN] messages of the first connection read outside the kernel: {} ({}), in the kernel: {}, faults: {}\n", calls, at, here, faults);
+                            }
                             if let Some((ph, why, sid, ac, ip, peer, d1, d2, auth, st)) = uplink::pppoe_info() {
                                 kprint!(" [WAN] PPPoE: phase={:?} why={:?} sid={:#06x} AC {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} | ip {}.{}.{}.{} peer {}.{}.{}.{} dns {}.{}.{}.{} / {}.{}.{}.{} auth={} | padi={} pado={} padr={} pads={} lcp tx/rx={}/{} nak/rej={} auth_tx={} ipcp_tx={} proto_rej={} stale_padt={}\n",
                                     ph, why, sid, ac[0], ac[1], ac[2], ac[3], ac[4], ac[5], ip[0], ip[1], ip[2], ip[3], peer[0], peer[1], peer[2], peer[3],
@@ -4654,7 +4666,6 @@ fn cm5_p10_probe() {
                                 kprint!(" [AP-MC] owner: {}\n", if owner.is_some() { "CLAIMED — sign-in required" } else { "UNCLAIMED — protected routes refuse" });
                                 #[cfg(feature = "mctls")]
                                 crate::tlshost::bring_up(Some(&dev));
-                                crate::lansvc::install_dhcp(); // D4 step 2b: the DHCP server parses client frames in el0-lansvc
                                 #[cfg(feature = "mctls")]
                                 let el0_keys_ok = crate::el0srv::keyer::install(); // ADR 0065 step 4g: the bus server + el0-wpa (every Wi-Fi key)
                                 // M3.5d: from here the bus server works the SDIO bus from a core of its own
@@ -7922,6 +7933,11 @@ fn cm5_gem_rx_irq_probe() {
 /// P8: RP1 GEM Ethernet polled-RX first light. Probe reachability + link, arm an
 /// RX ring, poll for real frames, and run each through the Packet Engine for an
 /// IDS verdict — the north-star: a real packet judged on the microkernel.
+///
+/// A product image (`mcserve`) starts the port and does not listen: on a quiet line the two windows (this one and
+/// [P9-rx]) took 20 of the 48 seconds of every start (CM5, 13 starts, 2027-01-01), and nothing uses what they saw.
+#[cfg(feature = "cm5")]
+const FIRST_LIGHT: bool = !cfg!(feature = "mcserve");
 #[cfg(feature = "cm5")]
 fn cm5_gem_rx_demo() {
     kprint!(" [P8] RP1 GEM Ethernet — polled RX first light\n");
@@ -7938,8 +7954,8 @@ fn cm5_gem_rx_demo() {
     kprint!(" [P8] PHY id@0={:#010x} auxstat={:#06x} speed_code={} (7=1G/full 5=100/full)\n",
         ((arch_aarch64::gem::phy_read(0, 2) as u32) << 16) | arch_aarch64::gem::phy_read(0, 3) as u32,
         auxstat, sc);
-    kprint!(" [P8] eth_cfg.STATUS={:#x}; RX ring @ {:#x}; RE + gigabit={} on; polling ~5 s\n",
-        ethst, ring, sc >= 6);
+    kprint!(" [P8] eth_cfg.STATUS={:#x}; RX ring @ {:#x}; RE + gigabit={} on{}\n",
+        ethst, ring, sc >= 6, if FIRST_LIGHT { "; listening for frames" } else { "" });
     // phy0 (BCM54210PE) LED config — green(nLED3)=link, amber(nLED2)=activity, matching
     // phy1 and the schematic. Writes LED-Selector-1 shadow 0x0D = 0x030.
     let (led_b, led_a, phy1reg) = arch_aarch64::gem::phy0_led_config(0);
@@ -7963,7 +7979,7 @@ fn cm5_gem_rx_demo() {
 
     let mut buf = [0u8; 1600];
     let mut got = 0u32;
-    for tick in 0..500u32 {
+    for tick in 0..if FIRST_LIGHT { 500u32 } else { 0 } {
         // L-13/XC-16: poll_rx now reports len=0 when the descriptor gives no length,
         // instead of fabricating a full-buffer frame. Skip those — they are not real
         // frames and must not be fed to the IDS as detections.
@@ -7992,7 +8008,8 @@ fn cm5_gem_rx_demo() {
                 arch_aarch64::gem::rsr());
         }
     }
-    if got == 0 {
+    if !FIRST_LIGHT {
+    } else if got == 0 {
         // AUDIT (2026-08-20 metal): this asserted "suspects: PHY reset/link, or RC inbound
         // ATU (BNA)" UNCONDITIONALLY, which misdirected diagnosis — on that run the link
         // was fine (PHY speed_code=7 = 1G/full) and the prod sensor went on to receive
@@ -8043,7 +8060,10 @@ fn cm5_gem_rx_demo() {
         } else {
             packet::DROP
         };
-        if verdict == packet::PASS {
+        if verdict == packet::PASS && !FIRST_LIGHT {
+            // end0 is the WAN: no test frame on a customer's line
+            kprint!(" [P8] IPS enforce: {} -> PASS (not sent: this port is the internet line)\n", label);
+        } else if verdict == packet::PASS {
             match arch_aarch64::gem::tx_frame(frame) {
                 Some(ctrl) => kprint!(
                     " [P8] IPS enforce: {} -> PASS -> FORWARDED on the wire (tx_ctrl={:#010x})\n",

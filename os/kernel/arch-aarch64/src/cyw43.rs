@@ -1079,8 +1079,10 @@ fn backplane_write(mut addr: u32, data: &[u8]) -> bool {
 fn backplane_write_kernel(mut addr: u32, data: &[u8]) -> bool {
     let mut off = 0usize;
     while off < data.len() {
-        set_backplane_window(addr);
         let win_off = (addr & 0x7FFF) as usize;
+        if off == 0 || win_off == 0 {
+            set_backplane_window(addr);
+        }
         let space = 0x8000 - win_off; // to the 32 KiB window edge
         let avail = (data.len() - off).min(space);
         let fbs = F1_BLOCK_SIZE as usize;
@@ -3701,7 +3703,7 @@ static mut AP_DRAIN_DRY_MS: u32 = 1500;
 const AP_DRAIN_DRY_MS_LATER: u32 = 100;
 
 pub fn ap_start(ssid: &[u8], channel: u32, chanspec: u16, open: bool, out: &mut ApResult) {
-    let (to0, ot0, k0, ks0) = unsafe { (CTL_TIMEOUTS, CTL_OTHER, CTL_KICKS, CTL_KICK_SAVED) };
+    let (to0, ot0, k0, ks0, e0) = unsafe { (CTL_TIMEOUTS, CTL_OTHER, CTL_KICKS, CTL_KICK_SAVED, CTL_EARLY) };
     unsafe { CTL_SLOWEST = (0, 0, [0; 16]) };
     ap_start_inner(ssid, channel, chanspec, open, out);
     let n = unsafe { CTL_TIMEOUTS }.wrapping_sub(to0);
@@ -3710,8 +3712,8 @@ pub fn ap_start(ssid: &[u8], channel: u32, chanspec: u16, open: bool, out: &mut 
         core::str::from_utf8(b).unwrap_or("?").trim_end_matches('\0')
     }
     let tl = unsafe { CTL_TO_LAST };
-    crate::_print(format_args!(" [AP-START] slowest control reply {} ms (cmd {} \"{}\"); no reply within the budget: {}; other control frames seen: {}; no-reply kicks: {} (reply came after it: {})\n",
-        sl, sc, name(&sn), n, unsafe { CTL_OTHER }.wrapping_sub(ot0), unsafe { CTL_KICKS }.wrapping_sub(k0), unsafe { CTL_KICK_SAVED }.wrapping_sub(ks0)));
+    crate::_print(format_args!(" [AP-START] slowest control reply {} ms (cmd {} \"{}\"); no reply within the budget: {}; other control frames seen: {}; no-reply kicks: {} (reply came after it: {}); reads that ended early: {}\n",
+        sl, sc, name(&sn), n, unsafe { CTL_OTHER }.wrapping_sub(ot0), unsafe { CTL_KICKS }.wrapping_sub(k0), unsafe { CTL_KICK_SAVED }.wrapping_sub(ks0), unsafe { CTL_EARLY }.wrapping_sub(e0)));
     if n > 0 {
         let (er, vl, df, gr, gc) = unsafe { CTL_OTHER_LAST };
         let (pid, pc, pn, pok) = unsafe { CTL_PREV_AT_OTHER };
@@ -4016,8 +4018,8 @@ fn ap_start_inner(ssid: &[u8], channel: u32, chanspec: u16, open: bool, out: &mu
                 delay(50_000);
             }
             why = wpa3_read_beacon_ies();
-            if why == BcnRead::Ok {
-                break;
+            if why != BcnRead::NoReply {
+                break; // an answer that cannot be used is the same 50 ms later (39 of 40 starts on a CM5)
             }
         }
         if why != BcnRead::Ok {
@@ -4031,7 +4033,10 @@ fn ap_start_inner(ssid: &[u8], channel: u32, chanspec: u16, open: bool, out: &mu
 
     // Read back AP state + our BSSID for the verdict.
     let mut apb = [0u8; 4];
-    let (gok, _gs) = bcdc_dcmd(WLC_GET_AP, 0, &[], &mut apb);
+    let (mut gok, _gs) = bcdc_dcmd(WLC_GET_AP, 0, &[], &mut apb);
+    if !gok {
+        gok = bcdc_dcmd(WLC_GET_AP, 0, &[], &mut apb).0; // asked once more: without a reply this start counts as failed
+    }
     out.get_ap_ok = gok;
     out.get_ap = u32::from_le_bytes(apb);
     // Verify the fw's BSSID against the MAC we source from (informative: this firmware's
@@ -7955,6 +7960,18 @@ const CTL_KICK_MS: u64 = 20;
 /// Kicks written; replies that came after a kick.
 pub static mut CTL_KICKS: u32 = 0;
 pub static mut CTL_KICK_SAVED: u32 = 0;
+/// Reads that ended long before their time was up (a frame that had to be terminated, a broken superframe): not a silence.
+pub static mut CTL_EARLY: u32 = 0;
+/// BENCH (`wifi-inject`): the next "is it an access point?" (WLC_GET_AP) has such a read before its reply.
+#[cfg(feature = "wifi-inject")]
+pub static mut INJECT_EARLY: bool = false;
+fn inject_early() -> bool {
+    #[cfg(feature = "wifi-inject")]
+    if unsafe { CTL_CUR.0 == WLC_GET_AP && core::mem::replace(&mut *core::ptr::addr_of_mut!(INJECT_EARLY), false) } {
+        return true;
+    }
+    false
+}
 
 /// One harmless control frame (GET "ver", its own request id, never waited for): the firmware sometimes releases a
 /// held reply only when the host writes another frame. Same write path and credit gate as `bcdc_dcmd`.
@@ -8071,7 +8088,8 @@ fn bcdc_wait(rid: u16, reply: &mut [u8], want_diag: bool) -> (bool, u32) {
             break 'frames;
         }
         let dry = if kicked || budget <= CTL_KICK_MS { budget - spent } else { CTL_KICK_MS.saturating_sub(spent).max(1) };
-        let Some((channel, hw_len, doffset)) = read_sdpcm_frame_dry(&mut rx, dry as u32) else {
+        let got = if inject_early() { None } else { read_sdpcm_frame_dry(&mut rx, dry as u32) };
+        let Some((channel, hw_len, doffset)) = got else {
             let now = ticks().wrapping_sub(t_start) / (f / 1000).max(1);
             if !kicked && budget > CTL_KICK_MS && now >= CTL_KICK_MS && now < budget {
                 kicked = true;
@@ -8080,7 +8098,14 @@ fn bcdc_wait(rid: u16, reply: &mut [u8], want_diag: bool) -> (bool, u32) {
                 }
                 continue 'frames;
             }
-            break 'frames; // dry (or a frame that had to be terminated)
+            // One bad frame does not end the wait for our reply. It did: the reply then came during the next request, and so
+            // on, five in a row; the radio read as "not an access point" and the device restarted (metal 2027-01-01, 1 of 39).
+            if now + 1 < budget {
+                unsafe { CTL_EARLY = CTL_EARLY.wrapping_add(1) };
+                delay(1_000);
+                continue 'frames;
+            }
+            break 'frames; // dry
         };
         any_rx = true;
         last_cksum_ok = true;

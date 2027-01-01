@@ -33,14 +33,21 @@ impl<const N: usize, const SZ: usize> DeferRing<N, SZ> {
         self.len = 0;
     }
 
-    /// Park a station frame (channel 1 = event, 2 = data). Inert when off; full = counted drop.
+    /// Park a station frame (channel 1 = event, 2 = data). Inert when off; full = counted drop: of the newcomer when it is
+    /// data, else of the oldest data frame, else of the oldest event. The last events say how things are now: a radio
+    /// restart filled the ring with goodbyes, and the join of a station that was already back was lost behind them (it
+    /// waited 10 s for its keys, metal 2027-01-01).
     pub fn push(&mut self, rx: &[u8], ch: u8, len: u16, doff: usize) {
         if !self.on || !(ch == 1 || ch == 2) {
             return;
         }
         if self.len == N {
             self.diag[2] += 1;
-            return;
+            if ch == 2 || N == 0 {
+                return;
+            }
+            let old = (0..N).find(|k| self.meta[(self.head + k) % N].0 == 2).unwrap_or(0);
+            self.remove(old);
         }
         let i = (self.head + self.len) % N;
         let n = (len as usize).min(rx.len()).min(SZ);
@@ -48,6 +55,20 @@ impl<const N: usize, const SZ: usize> DeferRing<N, SZ> {
         self.meta[i] = (ch, n as u16, doff);
         self.len += 1;
         self.diag[0] += 1;
+    }
+
+    /// Drop the `k`-th parked frame; the others keep their order.
+    fn remove(&mut self, k: usize) {
+        if k == 0 {
+            self.head = (self.head + 1) % N;
+        } else {
+            for j in k..self.len - 1 {
+                let (dst, src) = ((self.head + j) % N, (self.head + j + 1) % N);
+                self.buf[dst] = self.buf[src];
+                self.meta[dst] = self.meta[src];
+            }
+        }
+        self.len -= 1;
     }
 
     /// The oldest parked frame, copied into `rx`.
@@ -74,13 +95,7 @@ impl<const N: usize, const SZ: usize> DeferRing<N, SZ> {
             let n = (n as usize).min(rx.len());
             let Some(r) = pick(&self.buf[i][..n], ch, doff) else { continue };
             rx[..n].copy_from_slice(&self.buf[i][..n]);
-            for j in k..self.len - 1 {
-                let dst = (self.head + j) % N;
-                let src = (self.head + j + 1) % N;
-                self.buf[dst] = self.buf[src];
-                self.meta[dst] = self.meta[src];
-            }
-            self.len -= 1;
+            self.remove(k);
             self.diag[1] += 1;
             return Some((r, doff));
         }
@@ -88,7 +103,7 @@ impl<const N: usize, const SZ: usize> DeferRing<N, SZ> {
     }
 }
 
-/// `[P11-defer]` — inert when off, FIFO across wrap-around, a full ring counts the drop, and
+/// `[P11-defer]` — inert when off, FIFO across wrap-around, a full ring counts the drop and keeps the newest events, and
 /// `take` removes ONLY the matching entry while the rest keep their order.
 pub fn defer_selftest() -> bool {
     const N: usize = 8;
@@ -138,5 +153,26 @@ pub fn defer_selftest() -> bool {
         r.push(&mark(1), 0, 32, 4); // control channel: never parked
         r.pop(&mut rx).is_none()
     };
-    inert && full_counted && took && order && empty && ignored_ctrl
+    // full: an event takes the place of the oldest data frame, then of the oldest event; data never takes one
+    r.set(true);
+    r.push(&mark(1), 1, 32, 4);
+    for k in 2..=N as u8 {
+        r.push(&mark(k), if k == 3 { 2 } else { 1 }, 32, 4);
+    }
+    for (k, ch) in [(50, 2), (51, 1), (52, 1)] {
+        r.push(&mark(k), ch, 32, 4);
+    }
+    let mut newest = r.diag[2] == 4;
+    for e in [2, 4, 5, 6, 7, 8, 51, 52u8] {
+        newest &= r.pop(&mut rx).is_some() && rx[20] == e;
+    }
+    inert && full_counted && took && order && empty && ignored_ctrl && newest && r.pop(&mut rx).is_none()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn selftest() {
+        assert!(super::defer_selftest());
+    }
 }

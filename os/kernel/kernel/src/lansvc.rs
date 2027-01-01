@@ -919,8 +919,9 @@ pub fn excursion_cost(iters: u32) -> Option<[u64; 3]> {
     }
 }
 
-/// Route the DHCP server's parse (step 2b) and the WAN control parsers (step 3) through `el0-lansvc` (called once
-/// at boot, before any client is served or the uplink comes up).
+/// Route the DHCP server's parse (step 2b) and the WAN control parsers (step 3) through `el0-lansvc`. Called once at
+/// boot, before the uplink comes up and before any client is served: until 2027-01-01 it ran after the uplink, so the
+/// provider's first answers were read in the kernel, and `in_kernel_messages` did not count them.
 pub fn install_dhcp() {
     #[cfg(feature = "mctls")]
     unsafe {

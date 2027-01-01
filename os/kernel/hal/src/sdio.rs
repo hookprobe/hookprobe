@@ -469,15 +469,16 @@ impl<M: Mmio> Bus<M> {
 
     /// Write `data` to backplane address `addr` through the F1 window (firmware / NVRAM download): one 64-B block per
     /// CMD53 for the bulk (the multi-block PIO flow stalls on this card: DAT_INHIBIT held, no second BUF_WR_RDY), a
-    /// byte-mode CMD53 for a tail under one block, the window re-pointed at every 32 KiB edge. Shared by the kernel
+    /// byte-mode CMD53 for a tail under one block, the window pointed at the start and at every 32 KiB edge (until 2027-01-01
+    /// before every block: 28,000 commands of an upload that lasted 518 ms). Shared by the kernel
     /// and `el0-wifi` (ADR 0065 step 4e: the download's bus writes run in the server when it is loaded).
     pub fn backplane_write(&mut self, mut addr: u32, data: &[u8], fbs: usize) -> bool {
         let mut off = 0usize;
         while off < data.len() {
-            if !self.set_backplane_window(addr) {
+            let win_off = (addr & 0x7FFF) as usize;
+            if (off == 0 || win_off == 0) && !self.set_backplane_window(addr) {
                 return false;
             }
-            let win_off = (addr & 0x7FFF) as usize;
             let avail = (data.len() - off).min(0x8000 - win_off);
             let n = if avail >= fbs { fbs } else { avail };
             let ok = if avail >= fbs {
@@ -1206,9 +1207,9 @@ mod tests {
         assert!(b.backplane_write(0x0001_7FC0, &data, 64));
         let out: Vec<u8> = b.m.data_out.borrow().iter().flat_map(|w| w.to_le_bytes()).collect();
         assert_eq!(&out[..data.len()], &data[..]);
-        // the window was pointed once per CMD53 (3 writes x 3 CMD52 bytes), the last at the next 32 KiB window
+        // the window was pointed at the start and once more at the 32 KiB edge, not for every block
         let win: Vec<u32> = b.m.writes.borrow().iter().filter(|w| w.0 == ARG1 && (w.1 >> 28) & 7 == 1 && (w.1 >> 31) == 1 && ((w.1 >> 9) & 0x1FFFF) == SB_ADDR_MID).map(|w| w.1 & 0xFF).collect();
-        assert_eq!(win.len(), 3);
+        assert_eq!(win.len(), 2);
         assert_eq!(*win.last().unwrap(), 0x01);
         // a failing bus stops the download
         let mut f = Bus::new(Fake::new());
