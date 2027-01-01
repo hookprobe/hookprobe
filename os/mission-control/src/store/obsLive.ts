@@ -56,4 +56,16 @@ export async function refetch(flowLimit = FLOW_LIMIT): Promise<void> {
   }
 }
 
+/** The device list alone, for a page that only names devices by it: one request, and the flows are left as they are.
+ *  A list that could not be read leaves the one held: a name is not taken away because one answer was lost. */
+export async function readDevices(): Promise<void> {
+  try {
+    setDevices((await fetchJson<DevicesResponse>(`/api/devices?limit=${DEVICE_LIMIT}`)).devices ?? []);
+    setDevicesStatus('live');
+    setDevicesError(null);
+  } catch (e) {
+    console.debug('[hookprobe] /api/devices fetch failed:', e);
+  }
+}
+
 export { formatTime };

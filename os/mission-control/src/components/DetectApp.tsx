@@ -7,10 +7,10 @@
  *                rules ship as signed packs (Administration → upload), not edited in the browser
  *   ATT&CK       tactic heatmap from the loaded detections; a cell filters the feed
  *
- * Live: /api/detections (+ /api/stream), /api/engines, /api/incidents. With no device answering,
+ * Live: /api/detections (+ /api/stream), /api/engines, /api/incidents, /api/devices (for the name beside an address). With no device answering,
  * the labelled sample feed renders. `.det-title` carries the rule message (the browser gate reads it).
  */
-import { type Component, For, Show, createMemo, createSignal, onMount } from 'solid-js';
+import { type Component, For, Show, createEffect, createMemo, createSignal, onMount } from 'solid-js';
 import { substrate } from '../store/mock';
 import { CAMERA, SAMPLE_AT, SAMPLE_NOW } from '../store/sampleClock';
 import { healthChecked } from '../store/health';
@@ -18,7 +18,9 @@ import { severityLabel, formatTime, mitreLabel, mitreTactic, type DetectionRow }
 import { startDetectLive, detections, detectStatus, detectError, engines } from '../store/detectLive';
 import { incidents, startInvestigateLive } from '../store/investigateLive';
 import { incidentHref, traceHref } from '../store/routes';
-import { sourceText } from '../store/sourceName';
+import { detectionSource } from '../store/deviceNames';
+import { devices, readDevices } from '../store/obsLive';
+import { atMostEvery } from '../store/timing';
 import { byKey, sameJson } from '../store/rowKeys';
 import OwnerLabel from './OwnerLabel';
 import AppShell from './AppShell';
@@ -46,12 +48,24 @@ const SAMPLE_ENGINES = [
 ];
 
 const pct = (c: number) => Math.round(c <= 1 ? c * 100 : c);
+/** The device list is read again at most this often. */
+const DEVICES_MS = 30_000;
 
 const DetectApp: Component = () => {
   const [tab, setTab] = createSignal<Tab>('feed');
   const [sev, setSev] = createSignal<Sev>('all');
   const [tactic, setTactic] = createSignal<string | null>(null);
-  onMount(() => { startDetectLive(); startInvestigateLive(); });
+  onMount(() => { startDetectLive(); startInvestigateLive(); void readDevices(); });
+  // A device that joined after the page was opened has no row yet. The list is read again when a newer detection has
+  // come, and at most every half minute, however many come. The first list the page gets is no reason: it was read with it.
+  const devicesAgain = atMostEvery(DEVICES_MS, () => void readDevices());
+  let listed = false, newest: string | undefined;
+  createEffect(() => {
+    const id = detections()[0]?.id;
+    if (detectStatus() !== 'live') return;
+    if (listed && id !== newest) devicesAgain();
+    listed = true; newest = id;
+  });
 
   const sample = () => healthChecked() && !substrate();
   const rows = (): DetectionRow[] => (sample() ? SAMPLE : detections());
@@ -128,7 +142,7 @@ const DetectApp: Component = () => {
                         </span>
                         <span class="det-title story-title" style={{ 'white-space': 'normal', 'font-size': '14px' }}>{d().rule_msg}</span>
                         <span class="pcard-note">
-                          {sample() ? `Asset: ${d().src_ip}` : `${sourceText(d().src_ip, d().src_device) || '—'} → ${d().dst_ip ? `${d().dst_ip}${d().dst_port ? `:${d().dst_port}` : ''}` : '—'}`}
+                          {sample() ? `Asset: ${d().src_ip}` : `${detectionSource(devices(), d()) || '—'} → ${d().dst_ip ? `${d().dst_ip}${d().dst_port ? `:${d().dst_port}` : ''}` : '—'}`}
                           {` · confidence ${pct(d().confidence)}%`}
                         </span>
                         <span class="l0-card-foot">
