@@ -402,6 +402,10 @@ impl Returning {
         e.told = !e.told;
         Some(if e.told { Do::Tell(e.pmkid) } else { Do::SendAway })
     }
+    /// Is there a station left that the firmware was not told about?
+    pub fn waiting(&self) -> bool {
+        self.e[..self.n].iter().any(|e| !e.told)
+    }
     /// This station is back, or handled another way: it logs in anew, or its login was revoked.
     pub fn drop(&mut self, sta: &[u8; 6]) {
         if let Some(i) = self.e[..self.n].iter().position(|e| e.sta == *sta) {
@@ -783,8 +787,10 @@ fn pmksa_list_selftest() -> bool {
     ok &= r.sign(&y, Sign::SentAway(7), 4210 + IGNORED_MS) == Some(Do::SendAway) && r.sign(&y, Sign::Login, 5600) == ty && r.sign(&y, Sign::Login, 5601).is_none();
     let mut r = Returning::after_reload(&k, 1000);
     ok &= r.sign(&y, Sign::SentAway(3), 1001).is_none() && r.sign(&y, Sign::Login, 1002) == ty && r.sign(&z, Sign::Login, 1003).is_none();
+    // x was not told about yet; once it is back or told about, and so is y, nobody is waited for
+    ok &= r.waiting();
     r.drop(&x);
-    ok &= r.sign(&x, Sign::Login, 1004).is_none();
+    ok &= !r.waiting() && r.sign(&x, Sign::Login, 1004).is_none();
     let mut r = Returning::after_reload(&k, 1000);
     ok &= r.sign(&x, Sign::Login, 1000 + RELOAD_LEAVE_MS).is_none() && Returning::none().sign(&x, Sign::Login, 0).is_none();
     // 201's argument: reason LE32, the MAC, 2 bytes of tail padding

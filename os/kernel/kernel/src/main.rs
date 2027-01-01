@@ -6519,7 +6519,7 @@ fn cm5_p10_probe() {
                                             kprint!("   [CONSOLE] deferred: {} B through the ring since boot, ring full {}x (each a wait, should stay 0)\n", bytes, full);
                                         }
                                         {
-                                            beat_n += 1; #[cfg(feature = "wlstat")] wlstat::tick(now() / freq);
+                                            beat_n += 1; #[cfg(feature = "wpa3")] cyw43::ap_returning_parked(); #[cfg(feature = "wlstat")] wlstat::tick(now() / freq);
                                             // HookProbe Neuro: release timed-out DNS queries, close the UTC hour when it is over
                                             #[cfg(feature = "neuro")]
                                             {
