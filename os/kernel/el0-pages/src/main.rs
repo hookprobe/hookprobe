@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
-//! A public website's page server, isolated: it sees requests and the front of the package, writes the head of an answer and
-//! says which bytes of the package follow. It has no other memory, no network and no system call but the end of its call.
+//! A public website's page server, isolated: it sees requests and the front of the package, and says in
+//! a few numbers which page the answer is. The kernel writes the answer. It has no other memory, no network and no system call but the end of its call.
 //!
 //! Everything it decides is in `heqk_site`, which is safe code with its own tests. Here is only the way in and out.
 #![no_std]
@@ -8,7 +8,7 @@
 
 use core::ptr::{addr_of_mut, read_volatile, write_volatile};
 use hal::appabi::*;
-use heqk_site::exchange::{Server, ANSWER_MAX, REQUEST_MAX};
+use heqk_site::exchange::{Server, REQUEST_MAX, SAID};
 
 #[cfg(feature = "cm5")]
 const BASE: usize = BASE_CM5;
@@ -19,7 +19,7 @@ const IO: usize = BASE + IO_AT;
 /// The pages of exchange memory that the package must ask for.
 const PAGES: usize = 5;
 const _: () = match Io::new(PAGES) {
-    Some(io) => assert!(io.in_max() >= REQUEST_MAX && io.out_max() >= ANSWER_MAX),
+    Some(io) => assert!(io.in_max() >= REQUEST_MAX && io.out_max() >= SAID),
     None => panic!(),
 };
 

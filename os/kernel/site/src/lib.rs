@@ -41,7 +41,7 @@ pub mod exchange;
 mod http;
 pub mod sending;
 pub mod signed;
-pub use http::{answer, answer_from, host, Answer, HEAD_MAX, MISDIRECTED, OUT};
+pub use http::{answer, answer_from, head, host, say, Answer, Said, HEAD_MAX, MISDIRECTED, OUT};
 
 use sha2::{Digest, Sha256};
 
@@ -333,12 +333,17 @@ impl<'a> Site<'a> {
 
     /// The page with exactly this path.
     pub fn find(&self, path: &str) -> Option<Page<'a>> {
+        self.place(path).map(|(_, page)| page)
+    }
+
+    /// The same, and its number.
+    fn place(&self, path: &str) -> Option<(usize, Page<'a>)> {
         let (mut low, mut high) = (0usize, self.len());
         while low < high {
             let middle = low.midpoint(high);
             let page = self.page(middle)?;
             match page.path.cmp(path) {
-                core::cmp::Ordering::Equal => return Some(page),
+                core::cmp::Ordering::Equal => return Some((middle, page)),
                 core::cmp::Ordering::Less => low = middle.checked_add(1)?,
                 core::cmp::Ordering::Greater => high = middle,
             }
@@ -437,8 +442,18 @@ impl<'a> Served<'a> {
 
     /// The page with exactly this path, from the second package first.
     pub fn find(&self, path: &str) -> Option<Page<'a>> {
-        let added = self.added.and_then(|a| a.find(path)).map(|p| Page { added: true, ..p });
-        added.or_else(|| self.site.find(path))
+        self.place(path).map(|(_, page)| page)
+    }
+
+    /// The same, and its number in the package that it is in.
+    pub(crate) fn place(&self, path: &str) -> Option<(usize, Page<'a>)> {
+        let added = self.added.and_then(|a| a.place(path)).map(|(n, p)| (n, Page { added: true, ..p }));
+        added.or_else(|| self.site.place(path))
+    }
+
+    /// The page with this number, in the second package or in the signed one.
+    pub(crate) fn page(&self, n: usize, added: bool) -> Option<Page<'a>> {
+        if added { self.added?.page(n).map(|p| Page { added: true, ..p }) } else { self.site.page(n) }
     }
 
     pub(crate) fn lines(&self) -> &'a str {

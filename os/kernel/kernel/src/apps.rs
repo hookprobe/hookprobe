@@ -231,14 +231,17 @@ pub fn load(package: &'static [u8], front: &[u8]) -> Result<Program, Why> {
     begin(app.package.elf, m.mem_max, m.budget_us, &app.rights, front)
 }
 
-/// Start a program that is part of this kernel's own image (`visitors`): nobody installed it, so its package is the image, which the boot
-/// has checked. It gets exchange memory and a data package, no other right, and is watched like any other.
+/// Start the page server (`visitors`), the one program that is part of this kernel's own image: nobody installed it, so its package is the
+/// image, which the boot has checked. It gets exchange memory and a data package, no other right, and is watched like any other.
 #[cfg(feature = "visitors")]
-pub fn built_in(elf: &'static [u8], front: &[u8], io_pages: u32) -> Result<Program, Why> {
+pub fn page_server(front: &[u8]) -> Result<Program, Why> {
+    static PROGRAM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/el0_pages.elf"));
+    /// Room for the longest request.
+    const IO_PAGES: u32 = 5;
     if front.len() > abi::FRONT_MAX {
         return Err(Why::Memory);
     }
-    begin(elf, abi::IMAGE_MAX as u64, BUDGET_US, &Rights { io_pages, front_kib: MOST.front_kib, web_kib: 0, store_kib: 0, timer_s: 0, memory_kib: 0 }, front)
+    begin(PROGRAM, abi::IMAGE_MAX as u64, BUDGET_US, &Rights { io_pages: IO_PAGES, front_kib: MOST.front_kib, web_kib: 0, store_kib: 0, timer_s: 0, memory_kib: 0 }, front)
 }
 
 fn begin(elf: &'static [u8], mem_max: u64, budget_us: u32, rights: &Rights, front: &[u8]) -> Result<Program, Why> {
@@ -849,8 +852,10 @@ pub fn site_selftest() -> bool {
     // the answer to a request: what the program says, checked, and the page
     fn ask(p: &mut Program, request: &[u8], front: usize, out: &mut [u8; 8192]) -> Option<(u16, bool, usize, &'static [u8])> {
         let Answer::Out { more: false, .. } = p.call(abi::CMD_PAGE, request) else { return None };
-        let n = p.output(0, out);
-        let t = heqk_site::exchange::take(&out[..n], request.len(), front, SITE.len())?;
+        let mut said = [0; heqk_site::exchange::SAID + 1];
+        let n = p.output(0, &mut said);
+        let site = heqk_site::Site::open(&SITE[..front]).ok()?;
+        let t = heqk_site::exchange::take(&said[..n], &site.into(), request, out.first_chunk_mut()?)?;
         Some((t.status, t.keep, t.used, SITE.get(t.from..t.from + t.bytes)?))
     }
     let mut is = |p: &mut Program, request: &[u8], status: u16, keep: bool, page: &[u8]| ask(p, request, front, out).is_some_and(|(s, k, used, b)| s == status && k == keep && b == page && (!keep || used == request.len()));

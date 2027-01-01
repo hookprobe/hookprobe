@@ -907,3 +907,35 @@ pub fn bring_up<D: hal::BlockDev>(dev: Option<&D>) {
         kprint!(" [MC-TLS] HTTPS OFF — no certificate provisioned (MCTLS.CRT empty); certify the key above with the factory CA (mctls-provision.py). Until then nobody can sign in: Mission Control is not served without encryption\n");
     }
 }
+
+/// The visitors' TLS server (ADR 0097 A1, feature `visitors`): a second process from the same image, with a heap and places of its own, so that
+/// nothing visitors do takes a place, a handshake or a restart from Mission Control. It has the owner's key and certificate, and a new
+/// certificate reaches it here. True: it has just begun anew, and every session of it is gone.
+#[cfg(feature = "visitors")]
+#[cfg_attr(not(feature = "mcserve"), allow(dead_code))]
+pub fn guests() -> Option<(&'static mut TlsHost, bool)> {
+    static mut GUESTS: crate::slot::Slot<TlsHost> = crate::slot::Slot::empty();
+    static mut FAILED: bool = false;
+    host().filter(|h| h.ready)?;
+    // SAFETY: core 0, as `host`
+    let (slot, failed) = unsafe { (&mut *core::ptr::addr_of_mut!(GUESTS), &mut *core::ptr::addr_of_mut!(FAILED)) };
+    if slot.as_ref().is_none() {
+        if *failed {
+            return None;
+        }
+        // `load` puts what it starts where the owner's server is, so the two change places for as long as it runs.
+        // SAFETY: core 0, and nobody holds a reference to either
+        unsafe { core::ptr::swap(core::ptr::addr_of_mut!(HOST), slot) };
+        *failed = TlsHost::load(&[0; 32], &[]).is_none(); // not enough memory: trying again each time would take the rest of it
+        // SAFETY: the same
+        unsafe { core::ptr::swap(core::ptr::addr_of_mut!(HOST), slot) };
+    }
+    let (g, owner) = (slot.as_mut()?, host()?);
+    let certificate = |h: &TlsHost| (h.init_len, h.init_blob);
+    let fresh = certificate(g) != certificate(owner);
+    if fresh {
+        (g.init_len, g.init_blob) = certificate(owner);
+        g.init();
+    }
+    g.ready.then_some((g, fresh))
+}

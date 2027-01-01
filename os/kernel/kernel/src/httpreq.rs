@@ -100,7 +100,7 @@ pub fn parse(buf: &[u8]) -> Result<Req<'_>, ParseErr> {
         }
     }
     // ADR 0056: upload chunks carry raw bytes (still inside the 4 KiB request buffer)
-    let cap = if path == "/api/upload/chunk" || cfg!(feature = "apps") && path == "/api/apps/chunk" { UPLOAD_CHUNK_MAX } else { MAX_BODY };
+    let cap = if path == "/api/upload/chunk" || cfg!(feature = "apps") && path == "/api/apps/chunk" || cfg!(feature = "visitors") && path == "/api/site/chunk" { UPLOAD_CHUNK_MAX } else { MAX_BODY };
     if clen > cap {
         return Err(ParseErr::Bad);
     }
