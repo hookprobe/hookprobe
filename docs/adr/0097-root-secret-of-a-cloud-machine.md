@@ -3,6 +3,7 @@
 
 **Status:** 🟡 **Proposed 2026-12-29.** The operator decided the place of the secret (D1) and the way of the first certificate (D5) the same day. The rest is the
 kernel session's proposal. Built the same night and tested in QEMU (below); not yet run on a real A1.
+**Amended 2027-01-01** (A1, operator): what a machine has to keep lies on a second disk. Not built yet. Until it is, D2 describes what the code does.
 **Extends:** [0051](0051-mission-control-https.md) D3 (the TLS key comes from the device's root secret and is never stored) and
 [0068](0068-heqk-x86-64-port-boot-trust-entropy-isolation.md) D3 (a cloud machine without a vTPM). **Keeps:** no account and no cloud service is needed.
 
@@ -75,8 +76,9 @@ device serial input stays out of the image.
 
 ## Consequences
 
-- One machine has one disk with its own secret. Two machines never share a disk.
+- One machine has one disk with its own secret (from A1 on: one data disk). Two machines never share a disk.
 - Replacing the boot disk with a new image loses the secret. An update that keeps it needs two boot slots on a cloud machine, as on a CM5; that is not in this record.
+  **Changed by A1:** the secret is no longer on that disk.
 - The disk (`tools/oci-a1/mkdisk.sh`): boot 256 MiB, secret 1 MiB, programs 2 GiB, records 8 GiB (Conductor, #1815). An empty disk is an image file of 5.5 MB with the loader in it.
 - `efiboot` names the partition it started from, so that a second disk with the same layout is not taken for the first. A copy of the same disk attached as a second volume has the
   same numbers and cannot be told apart: do not attach one.
@@ -100,3 +102,30 @@ client that trusts only that authority, before and after a restart. 4 is open.
    machine that was restored from a backup, until its owner empties the partition. As proposed, this is not built now; D4 says what to do after a copy.
 3. **What goes into an image, and how a running machine is changed** (operator, 2026-12-30): an image never holds a secret. Daily changes go through `hsh` or Mission
    Control. Typing on the serial console exists on the cloud machine only, for its set-up and for recovery.
+
+## A1. What a machine has to keep lies on a second disk (operator, 2027-01-01)
+
+**Why.** With one disk, a new image replaces the secret, the certificate and all data. Then a machine cannot be updated or made again without losing what only it has.
+
+**Decided:**
+
+1. **The system disk holds only what is in an image.** It can be replaced at any time.
+2. **The data disk holds the rest:** secret and certificate, programs with their data, records. An update never touches it, and it can move to a new machine. D1 and D3 to D5
+   stay as they are; in D4, "the disk" is now the data disk.
+3. **It is known by partition types that an image never contains.** `mkdisk.sh` refuses to build an image that has one. heqk stops, and says why, when it finds two sets, or one
+   on the system disk and one beside it.
+4. **Without a data disk there is no HTTPS,** and the console and port 80 say "no data disk". The secret is never put on the system disk instead: the next image would throw it
+   away without a word. No machine in use has the old layout, so nothing has to be carried over.
+5. **heqk is updated by replacing the system disk, for the start.** That takes a stop, and a person with rights in the cloud account. Two system slots with a trial start, and a
+   loader that checks the signature of what it starts, come later. `efiboot` checks none today, so the rights in the cloud account are what protects the system disk.
+6. **The order:** data disk, a store with two places for each package, public pages, system slots.
+
+**Open, for the kernel session:**
+
+1. **Who lays out a new data disk?** A cloud gives an empty one, and D2 says that heqk never writes a partition table. Proposed by the software factory: heqk does it once, only on
+   the owner's word at the serial console, in the same visit as the first certificate, and only when the disk is empty at its beginning and its end. Not by itself: an empty
+   disk that was attached by mistake would otherwise get a new secret, and the machine a new identity.
+2. **What ends a trial start that hangs?** The loader stops the firmware's timer. Whether the A1 names a watchdog in its tables is not known. Needed for system slots only.
+
+**How it will be proven,** on the model first, every night: a new system disk with the same data disk, and the data disk at another machine, each with the same key and certificate; no data
+disk; two; that of another machine; one that appears later than the system disk; a power cut while a new one is laid out. Then once on a real A1, with the operator's yes.
