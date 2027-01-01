@@ -92,6 +92,15 @@ export function shieldRuleIdle(kind: string, before: string): string {
   return '';
 }
 
+/** The device's reason why a rule has no effect (`shadowed_by` in ownerapi.rs), in words that stand after "no effect:". */
+const NO_EFFECT: Record<string, string> = {
+  'signed DEVICES.TXT line (pinned)': 'the signed device list (DEVICES.TXT) fixes this device',
+  "Shield decides this name before the owner's rules": 'Shield decides this name before it reads your rules',
+  'signed allow list, or a temporary exception': 'the signed allow list or a temporary exception lets this name pass',
+  'confirmed malicious (threat-intel IOC or malware / phishing list)': 'the name is on a list of malware, phishing or known attackers',
+};
+export const noEffect = (why: string | null | undefined): string => (why ? NO_EFFECT[why] ?? why : 'the signed settings come first');
+
 /** Dry run: what the device WOULD do. Throws with the device's refusal. */
 export async function previewOwnerChange(c: OwnerChange): Promise<{ lines: DiffLine[]; warnings: string[] }> {
   const o = await post<Outcome>('/api/owner-rules', { ...fields(c, 'preview from Mission Control'), dry_run: '1' });
@@ -109,7 +118,7 @@ export async function previewOwnerChange(c: OwnerChange): Promise<{ lines: DiffL
     const means = lockout(c.target, o.asker);
     if (means) warnings.push(means);
   }
-  if (o.shadowed_by && !idle) warnings.push(`This would be recorded but not take effect: ${o.shadowed_by} wins.`);
+  if (o.shadowed_by && !idle) warnings.push(`This would be recorded but not take effect: ${noEffect(o.shadowed_by)}.`);
   if (ownerRules() && !ownerRules()!.persistent) warnings.push('This device has no persistent journal: the rule lasts until the next restart.');
   return { lines, warnings };
 }
@@ -144,7 +153,7 @@ export function verifyOwnerChange(c: OwnerChange, onVerified?: () => void) {
           return;
         }
         if (c.op === 'set' && r) {
-          if (!r.effective) { update({ state: 'failed', detail: `Recorded, but ${r.shadowed_by ?? 'the signed baseline'} still wins.` }); return; }
+          if (!r.effective) { update({ state: 'failed', detail: `Recorded, but it does not take effect: ${noEffect(r.shadowed_by)}.` }); return; }
           onVerified?.();
           if (!v!.persistent) update({ state: 'volatile', detail: `In effect now. ${volatileNote}` });
           else update({ state: 'verified', detail: c.kind === 'device_policy' || c.kind === 'shield_profile' ? `${KIND_LABEL[c.kind]} is now ${r.value.replace('_', ' ')}.` : c.kind === 'device_label' ? `The device is now called "${r.value}".` : 'The rule is in effect.' });
