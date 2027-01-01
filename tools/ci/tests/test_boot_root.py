@@ -18,7 +18,8 @@ spec.loader.exec_module(BR)
 
 RELEASE_RS = "os/kernel/boot-abi/src/release_root.rs"
 FILES = (RELEASE_RS, "os/kernel/boot-abi/src/verify.rs", "os/kernel/hboot/src/attest_keys.rs", "os/build/heqk_boot_root.py",
-         "os/build/heqk-boot-key-check.sh", "os/build/heqk-dev-key-fingerprints.txt")
+         "os/build/heqk-boot-key-check.sh", "os/build/heqk-dev-key-fingerprints.txt",
+         "os/kernel/kernel/src/trustkeys.rs")
 PAIR = (bytes(range(32)), bytes(range(100, 132)))
 
 
@@ -87,6 +88,14 @@ class BootRoot(unittest.TestCase):
         self.assertEqual(rc, 1, "a pair that is not on the list of production keys is refused")
         self.assertIn("NOT a production key: RELEASE_ED25519_PUBKEY", out)
         self.list_as_production(PAIR)
+        # the keys of signed packages, as they are in the source: read, and refused until they are on the list as well
+        rc, out = self.gate()
+        self.assertEqual(rc, 1)
+        slots = re.findall(r"Option<Pair> = Some\(Pair \{ ed: \[(.*?)\], slh: \[(.*?)\]", (self.tree / "os/kernel/kernel/src/trustkeys.rs").read_text(), re.S)
+        self.assertEqual(len(slots), 2)
+        for name in ("WORKLOAD.ed", "WORKLOAD.slh", "MODEL.ed", "MODEL.slh"):
+            self.assertIn("NOT a production key: " + name, out)
+        self.list_as_production(bytes(int(x, 16) for x in re.findall(r"0x\w+", half)) for pair in slots for half in pair)
         rc, out = self.gate()
         self.assertNotIn("PUBKEY", out, "neither root key is a listed development key")
         self.assertNotIn("is empty", out)

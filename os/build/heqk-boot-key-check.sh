@@ -14,7 +14,9 @@
 #   * any public key is not on the production allow-list (os/build/heqk-prod-key-fingerprints.txt: one line per key,
 #     <sha256 of the public key bytes>  # <constant name>; no such file = an empty list);
 #     an all-zero AK_*_PK means "no software AK" and needs no entry;
-#   * any key matches the known-dev block-list (os/build/heqk-dev-key-fingerprints.txt).
+#   * any key matches the known-dev block-list (os/build/heqk-dev-key-fingerprints.txt);
+#   * a key for signed packages (kernel/src/trustkeys.rs: WORKLOAD, MODEL) is missing, is not on the production
+#     allow-list, or is a key that something else uses too. An empty slot would verify under the boot root.
 #
 # Mirrors the house pattern of base/scripts/rbac-os-check.sh (known-dev-credential release gate).
 #
@@ -51,10 +53,11 @@ fi
 [ -f "$REG" ] || { echo "FATAL: dev-key registry missing: $REG" >&2; exit 1; }
 command -v python3 >/dev/null || { echo "FATAL: python3 required for heqk-boot-key-check" >&2; exit 1; }
 
-python3 -I - "$REG" "$ALLOW" "$MODE" "$BOOT_ROOT" "${KEYFILES[@]}" <<'PY'
+PACKAGES="$ROOT/os/kernel/kernel/src/trustkeys.rs"
+python3 -I - "$REG" "$ALLOW" "$MODE" "$BOOT_ROOT" "$PACKAGES" "${KEYFILES[@]}" <<'PY'
 import sys, re, hashlib, pathlib
-reg_path, allow_path, mode, root = sys.argv[1:5]
-keyfiles = sys.argv[5:]
+reg_path, allow_path, mode, root, packages = sys.argv[1:6]
+keyfiles = sys.argv[6:]
 
 # What the boot chain of this root compiles in. Each must be found, with this length.
 EXPECTED = {"RELEASE_ED25519_PUBKEY": 32, "RELEASE_SLHDSA_PUBKEY": 32} if root == "release" else {
@@ -83,6 +86,7 @@ def key_bytes(body, n):
 
 reg, allow = fingerprints(reg_path), fingerprints(allow_path) if pathlib.Path(allow_path).exists() else {}
 hits, secrets, unknown, missing, empty, unread, seen = [], [], [], [], [], [], set()
+used, twice, no_slot = {}, [], []  # fingerprint -> the use that has it
 DECL = r"\b(?:const|static(?:\s+mut)?)\s+"  # wherever it stands on the line: a `#[cfg(..)]` can be before it
 for f in keyfiles:
     p = pathlib.Path(f)
@@ -101,6 +105,7 @@ for f in keyfiles:
             continue
         read.add(name)
         fp = hashlib.sha256(b).hexdigest()
+        used.setdefault(fp, name)
         if fp in reg:
             hits.append((p.name, name, fp))
         if name.endswith("_SK"):
@@ -110,6 +115,29 @@ for f in keyfiles:
             unknown.append((p.name, name, fp))
     seen |= read
     unread += [(p.name, name) for name in sorted(declared - read)]
+
+# The keys of signed packages. Each slot is declared once, in this one form; anything else cannot be checked.
+pk = pathlib.Path(packages)
+code = re.sub(r"//[^\n]*|/\*.*?\*/", "", pk.read_text() if pk.exists() else "", flags=re.S)
+for use in ("WORKLOAD", "MODEL"):
+    found = re.findall(DECL + use + r"\s*:\s*Option<Pair>\s*=\s*(.*?);", code, re.S | re.M)
+    if len(found) == 1 and found[0].strip() == "None":
+        no_slot.append(use)
+        continue
+    m = re.fullmatch(r"\s*Some\(Pair\s*\{\s*ed:\s*\[([^\]]*)\]\s*,\s*slh:\s*\[([^\]]*)\]\s*,?\s*\}\)\s*", found[0]) if len(found) == 1 else None
+    halves = [key_bytes(h, 32) for h in m.groups()] if m else [None]
+    if None in halves:
+        unread.append((pk.name, use))
+        continue
+    for half, b in zip(("ed", "slh"), halves):
+        name, fp = f"{use}.{half}", hashlib.sha256(b).hexdigest()
+        if fp in reg:
+            hits.append((pk.name, name, fp))
+        if fp not in allow or not any(b):
+            unknown.append((pk.name, name, fp))
+        if used.setdefault(fp, name) != name:
+            twice.append((name, used[fp]))
+
 missing = [name for name in EXPECTED if name not in seen and name not in empty and name not in [n for _, n in unread]]
 
 for fn, name, fp in hits:
@@ -118,6 +146,10 @@ for fn, name in secrets:
     print(f"  software-AK PRIVATE key compiled in: {name} ({fn})")
 for fn, name, fp in unknown:
     print(f"  NOT a production key: {name}  ({fn})  sha256={fp[:16]}…")
+for use in no_slot:
+    print(f"  NO KEY: {use} ({pk.name}): its packages would be checked with the boot root")
+for name, other in twice:
+    print(f"  ONE KEY FOR TWO USES: {name} is also {other}")
 for name in missing:
     print(f"  CANNOT CHECK: {name} not found")
 
@@ -141,8 +173,13 @@ if unknown:
     problems.append(f"{len(unknown)} public key(s) not on the production allow-list"
                     + ("" if allow else " (the list is empty)"))
 
+if no_slot:
+    problems.append(f"{len(no_slot)} kind(s) of signed package without a key")
+if twice:
+    problems.append(f"{len(twice)} key(s) with two uses")
+
 if not problems:
-    print("OK: every key compiled into the boot chain is a listed production key.")
+    print("OK: every key compiled into the boot chain or used for signed packages is a listed production key.")
 elif mode == "debug":
     print(f"OK (debug): {'; '.join(problems)} — allowed only because MODE=debug.")
 else:
