@@ -2,17 +2,24 @@
  * TimelineApp — Timeline & Export (`/observe/events`), the Layer 0 pillar "It's my data"
  * (wireframe "Timeline & Export"; ObserveApp's story mode). Everything that happened, in plain
  * words, grouped by day; every row opens its evidence. Export is real: CSV / JSON files built from
- * exactly the rows shown, or a printable report. The raw telemetry table is Pro Observe
- * (`/observe/live`).
+ * exactly the rows shown, or a printable report. STIX 2.1 is the format for handing incidents and
+ * detections to somebody else (store/stix.ts, docs/design/stix-export.md): it holds the records that
+ * the rows shown stand for, with addresses only. The raw telemetry table is Pro Observe (`/observe/live`).
  */
 import { type Component, For, Show, createMemo, createSignal, onMount } from 'solid-js';
 import { deviceStats, substrate } from '../store/mock';
 import { startStory, storyEvents, storySource, dayKey, dayLabel, hhmm, isUnsynced, type StoryCat, type StoryEvent } from '../store/story';
 import { csvFile } from '../store/csv';
+import { stixBundle } from '../store/stix';
+import { mitreName } from '../store/api';
+import { incidents } from '../store/investigateLive';
+import { detections } from '../store/detectLive';
 import AppShell from './AppShell';
 import PageHeader from './PageHeader';
 
-type Format = 'CSV' | 'JSON' | 'Print / PDF';
+type Format = 'CSV' | 'JSON' | 'STIX 2.1' | 'Print / PDF';
+const FORMATS: Format[] = ['CSV', 'JSON', 'STIX 2.1', 'Print / PDF'];
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 type Period = 'today' | '7d' | 'all';
 
 function download(name: string, mime: string, body: string): void {
@@ -60,9 +67,33 @@ const TimelineApp: Component = () => {
     return `This device keeps its newest ${d.detectionsCap} detections${d.sealedCap > 0 ? `, the newest ${d.sealedCap} sealed across restarts` : ', in memory until restart'}. Send them to your own system to keep more.`;
   };
 
+  /** What the rows shown stand for, as the device holds it: an incident, and every held detection of a line's rule and source
+   *  or of an incident's source. The timeline shows one line for a rule and a source; the file holds each record. */
+  const security = createMemo(() => {
+    const ids = new Set(shown().map((e) => e.id));
+    const chosen = incidents().filter((i) => ids.has(`inc-${i.id}`));
+    const lines = detections().filter((d) => ids.has(`det-${d.id}`));
+    const held = detections().filter((d) => chosen.some((i) => i.device_ip === d.src_ip) || lines.some((l) => l.rule_id === d.rule_id && l.src_ip === d.src_ip));
+    return { incidents: chosen, detections: held, lines: chosen.length + lines.length };
+  });
+  const stix = () => format() === 'STIX 2.1';
+  const ready = () => (stix() ? storySource() === 'live' && security().lines > 0 : shown().length > 0);
+
+  const exportStix = (stamp: string) => {
+    const { bundle, counts } = stixBundle({
+      incidents: security().incidents, detections: security().detections, now: Date.now() / 1000, unsynced: isUnsynced,
+      random: (n) => crypto.getRandomValues(new Uint8Array(n)), techniqueName: mitreName,
+    });
+    const out = [counts.noTime ? `${counts.noTime} from before the device's clock was set` : '', counts.noAddress ? `${counts.noAddress} without an address` : ''].filter(Boolean).join(', ');
+    if (counts.incidents + counts.detections === 0) { setDone(`Nothing to write as STIX 2.1: ${out}.`); return; }
+    download(`hookprobe-timeline-${stamp}-stix.json`, 'application/stix+json;version=2.1', JSON.stringify(bundle, null, 2));
+    setDone(`Downloaded ${plural(counts.incidents, 'incident')} and ${plural(counts.detections, 'detection')} as STIX 2.1.${out ? ` Not in the file: ${out}.` : ''}`);
+  };
+
   const doExport = () => {
     const rows = shown();
     const stamp = new Date().toISOString().slice(0, 10);
+    if (stix()) { exportStix(stamp); return; }
     const when = (e: StoryEvent) => (isUnsynced(e.ts) ? `since-boot ${hhmm(e.ts)}` : new Date(e.ts * 1000).toISOString());
     if (format() === 'CSV') {
       download(`hookprobe-timeline-${stamp}.csv`, 'text/csv',
@@ -131,18 +162,23 @@ const TimelineApp: Component = () => {
               <h2 style={{ margin: 0, 'font-size': '16px' }}>Export</h2>
               <p class="l0-label">Format</p>
               <div class="l0-chips" role="group" aria-label="Format">
-                <For each={['CSV', 'JSON', 'Print / PDF'] as Format[]}>{(f) => (
+                <For each={FORMATS}>{(f) => (
                   <button class={`l0-chip${format() === f ? ' is-on' : ''}`} aria-pressed={format() === f} onClick={() => { setFormat(f); setDone(''); }}>{f}</button>
                 )}</For>
               </div>
+              <Show when={stix()}>
+                <p class="l0-card-sub" data-stix-note>{storySource() === 'sample'
+                  ? 'Sample data is not written as STIX.'
+                  : 'For handing incidents and detections to somebody else. It holds their addresses and no device names. Other events are not in it.'}</p>
+              </Show>
               <p class="l0-label">Period</p>
               <div class="l0-chips" role="group" aria-label="Period">
                 <For each={[['today', 'Today'], ['7d', 'Last 7 days'], ['all', 'Everything kept']] as [Period, string][]}>{([p, label]) => (
                   <button class={`l0-chip${period() === p ? ' is-on' : ''}`} aria-pressed={period() === p} onClick={() => { setPeriod(p); setDone(''); }}>{label}</button>
                 )}</For>
               </div>
-              <button class="hp-btn hp-btn--primary" onClick={doExport} disabled={shown().length === 0}>
-                Export {shown().length} event{shown().length === 1 ? '' : 's'} · {format()}
+              <button class="hp-btn hp-btn--primary" onClick={doExport} disabled={!ready()}>
+                Export {stix() ? plural(security().lines, 'security event') : plural(shown().length, 'event')} · {format()}
               </button>
               <p class="l0-card-sub" role="status" aria-live="polite">{done()}</p>
               <p class="l0-card-sub">{retention()}</p>
