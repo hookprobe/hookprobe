@@ -203,6 +203,8 @@ const ShieldLive: Component<{ d: DnsLive }> = (props) => {
   const c = () => props.d.counters;
   const queries = () => Object.entries(c()).filter(([k]) => k !== 'unparsable').reduce((s, [, v]) => s + v, 0);
   const blocked = () => (c()['blocked'] ?? 0) + (c()['blocked-cname'] ?? 0) + (c()['tcp53-refused'] ?? 0);
+  /** shield.rs `stat_unparsable`: passed unread (ADR 0023), and in none of the other counters. */
+  const unread = () => c()['unparsable'] ?? 0;
   const bypassers = () => props.d.clients.filter((x) => x.bypass > 0);
   const l = () => props.d.lists;
   return (
@@ -215,6 +217,11 @@ const ShieldLive: Component<{ d: DnsLive }> = (props) => {
       <Panel title="Lists and policy">
         <div class="shield-hero-stat">
             <div class="shield-statline">{blocked().toLocaleString()} blocked of {queries().toLocaleString()} lookups since start-up.</div>
+            <Show when={unread() > 0}>
+              <div class="shield-statline">
+                Shield could not read {unread() === 1 ? '1 more message' : `${unread().toLocaleString()} more messages`} that devices sent as lookups, and let {unread() === 1 ? 'it' : 'them'} pass unfiltered, so that a fault never cuts your internet.
+              </div>
+            </Show>
             <div class="shield-statline">
               {l().blocked_domains.toLocaleString()} blocked + {l().allowed_domains.toLocaleString()} allowed domains
               {' · '}lists {l().block_file === 'loaded' ? (l().signed ? `signed by your operator key (generation ${l().generation})` : 'unsigned (standalone)') : l().block_file === 'refused' ? `REFUSED (${l().refused}) — not loaded` : 'none loaded'}
