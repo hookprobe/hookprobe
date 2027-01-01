@@ -16,7 +16,7 @@ const WifiCalibration: Component = () => {
   const run = async () => {
     const a = await approve({
       title: 'Check the Wi-Fi channel now?',
-      body: 'The device listens on a few other channels for under a second. If one is clearly better, it moves there; devices reconnect within seconds. It skips the check while devices are busy.',
+      body: 'The device listens on a few other channels for under a second. If one is clearly better, it moves there at once, also while devices are in use: they leave the Wi-Fi and join again by themselves. It moves at most once a day.',
       confirm: 'Check now',
       reason: { default: 'check the Wi-Fi channel' },
     });
