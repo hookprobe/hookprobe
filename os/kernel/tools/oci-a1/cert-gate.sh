@@ -277,6 +277,8 @@ class Owner:
         self.writes = self.writes[-16:] + [time.time()] * 2
         if len(self.writes) == 18:
             time.sleep(max(0, self.writes[0] + 61 - time.time()))
+            self.t.close()   # by now it may have been closed there, with nothing said for so long
+            self.t = reach(self.name)
             self.writes[-2:] = [time.time()] * 2
         u = self.post("/api/site/begin", f"size={len(b)}&generation={generation}&owner_key={self.key}")
         if not u["ok"]:
@@ -368,7 +370,7 @@ def changes(m):
             time.sleep(5)   # a slow visitor of the last test still reads the website before this one
         assert said is None, (n, said)
         if time.time() - began > 10:
-            print(f"[cert-gate] website {n} had to wait {time.time() - began:.0f} s for visitors of an older one", flush=True)
+            print(f"[cert-gate] website {n} had to wait {time.time() - began:.0f} s: an older one was still read, or 20 writes a minute were reached", flush=True)
         seen.append(m.until(line).groups())
         with reach("site.example.org") as t:
             assert ask(t, "/", "site.example.org")[0] == 200, n
