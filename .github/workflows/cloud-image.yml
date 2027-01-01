@@ -7,6 +7,8 @@
 name: cloud-image
 on:
   workflow_dispatch: {}
+  schedule:
+    - cron: "41 2 * * *"   # every night on main: most changes of the kernel touch none of the paths below, and can break this image all the same
   pull_request:
     paths:
       - ".github/workflows/cloud-image.yml"
@@ -91,6 +93,9 @@ jobs:
       - name: The disk of that machine, written and found again after a restart (a test build, not the image above)
         shell: bash   # with pipefail, so that a failure is not lost in the pipe
         run: os/kernel/tools/oci-a1/disk-gate.sh "$PWD/target/cloud-disk" | tee out/cloud/disk-gate.log
+      - name: The first certificate of that machine, asked for and pasted over its console (a test build too)
+        shell: bash
+        run: os/kernel/tools/oci-a1/cert-gate.sh "$PWD/target/cloud-cert" | tee out/cloud/cert-gate.log
       - if: always()
         run: |   # and the test build's disk, never started: for the same test on a real machine
           cp target/cloud-disk/*.log out/cloud/ 2>/dev/null || true
