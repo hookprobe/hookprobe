@@ -452,7 +452,7 @@ pub fn load_text(text: &[u8]) -> u32 {
     }
     unsafe {
         let t = &mut (&mut *core::ptr::addr_of_mut!(T))[..N];
-        t.sort_by_key(|a| a.mac); // stable: a later duplicate stays after the earlier one
+        hal::coldsort::stable_by(t, |a, b| a.mac < b.mac); // stable: a later duplicate stays after the earlier one
         // duplicates: the LAST line for a MAC wins
         let mut w = 0usize;
         for r in 0..t.len() {

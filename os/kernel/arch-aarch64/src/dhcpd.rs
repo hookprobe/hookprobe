@@ -98,6 +98,25 @@ impl ApDhcp {
         l.used && (l.expires == 0 || self.now < l.expires.saturating_add(GRACE_SECS))
     }
 
+    /// A lease begins: the only place that writes one (Mission Control's pages rest on `first` being its start).
+    fn start(&mut self, i: usize, mac: &[u8; 6], ip: [u8; 4]) {
+        self.leases[i] = Lease { used: true, mac: *mac, ip, expires: 0, first: self.now, last: self.now, ..LEASE0 };
+    }
+
+    /// `alloc_for`, for a client that names the address it had (option 50): after a restart of the device the table is
+    /// empty, and a client gets the address it asks for if that lies in the pool and nobody has it. Not an expired
+    /// binding of somebody else, who may come back. Without such a wish it is the next free one, as before.
+    pub fn alloc_asked(&mut self, mac: &[u8; 6], pool_base: &[u8; 4], want: &[u8; 4]) -> Option<[u8; 4]> {
+        let room = (255usize.saturating_sub(pool_base[3] as usize)).min(LEASES);
+        let i = (want[3] as usize).wrapping_sub(pool_base[3] as usize);
+        if self.slot(mac).is_none() && want[..3] == pool_base[..3] && i < room && !self.leases[i].used {
+            self.nleases = self.nleases.max(i + 1); // the slots passed over are free, and given out when no new one is left
+            self.start(i, mac, *want);
+            return Some(*want);
+        }
+        self.alloc_for(mac, pool_base)
+    }
+
     /// The address for `mac`: its binding; else a never-used slot; else the expired slot that has been
     /// idle longest (reclaimed). None = every slot holds a live lease.
     pub fn alloc_for(&mut self, mac: &[u8; 6], pool_base: &[u8; 4]) -> Option<[u8; 4]> {
@@ -130,7 +149,7 @@ impl ApDhcp {
         };
         let mut ip = *pool_base;
         ip[3] = pool_base[3].wrapping_add(i as u8);
-        self.leases[i] = Lease { used: true, mac: *mac, ip, expires: 0, first: self.now, last: self.now, ..LEASE0 };
+        self.start(i, mac, ip);
         Some(ip)
     }
 
@@ -300,6 +319,24 @@ pub fn selftest() -> bool {
         }
     }
     let nowrap = last == Some([10, 0, 0, 254]) && h.pool_full > 0;
+    // after a restart: the address a client names is its own again if it is free, whoever joins first
+    let mut k = ApDhcp::new();
+    k.now = 20;
+    let asks = |k: &mut ApDhcp, m: u8, want: u8| k.alloc_asked(&mac(m), &base, &[10, 99, 0, want]).map(|a| a[3]);
+    let mut kept = asks(&mut k, 2, 11) == Some(11) && asks(&mut k, 1, 10) == Some(10) && asks(&mut k, 1, 40) == Some(10); // a binding stays
+    kept &= asks(&mut k, 3, 11) == Some(12) && asks(&mut k, 4, 9) == Some(13) && asks(&mut k, 5, 138) == Some(14); // taken, below, above the pool
+    kept &= k.alloc_asked(&mac(6), &base, &[192, 168, 1, 20]) == Some([10, 99, 0, 15]) && k.alloc_asked(&mac(7), &base, &[0; 4]) == Some([10, 99, 0, 16]);
+    kept &= asks(&mut k, 8, 137) == Some(137) && k.nleases == LEASES; // the last one: every slot passed over is still given out
+    for i in 9..=LEASES as u8 {
+        kept &= k.alloc_for(&mac(i), &base).is_some();
+    }
+    kept &= k.alloc_for(&[0x02, 1, 1, 1, 1, 1], &base).is_none() && (0..LEASES).all(|i| k.leases[i].used && k.leases[i].ip[3] as usize == 10 + i)
+        && (0..LEASES).all(|i| (0..i).all(|j| k.leases[i].mac != k.leases[j].mac));
+    k.commit(&mac(2));
+    k.now += LEASE_SECS + GRACE_SECS + 1; // expired: still not for somebody who asks for it by name
+    k.leases[1].last = k.now; // not the one that is idle longest, which any newcomer may get
+    k.release(&mac(1));
+    kept &= asks(&mut k, 201, 10) == Some(10) && asks(&mut k, 200, 11) == Some(12);
     // identity options parse + sanitise; OS guess
     let mut f = [0u8; 400];
     f[12] = 0x08;
@@ -317,10 +354,10 @@ pub fn selftest() -> bool {
     let guess = os_guess(b"android-dhcp-14", &[]) == "Android" && os_guess(b"MSFT 5.0", &[]) == "Windows" && os_guess(b"", &[9, 9]).is_empty();
     let trunc = (0..282 + opts.len()).all(|l| client_identity(&f[..l]).hlen <= 32);
     let private = mac_is_private(&[0x02, 0, 0, 0, 0, 1]) && !mac_is_private(&[0x00, 0x1b, 0x63, 0, 0, 1]);
-    let pass = stable && bind && active2 && full && reclaim && expired_bind && released && nowrap && ident && guess && trunc && private;
+    let pass = stable && bind && active2 && full && reclaim && expired_bind && released && nowrap && ident && guess && trunc && private && kept;
     crate::_print(format_args!(
-        " [P-dhcpd] {} — DHCP server lease table (parity G1/G2): stable per-MAC address={} binding check={} active count={} full pool refuses (no theft of live leases)={} expired lease reclaimed oldest-idle-first={} expired binding fails the NAT check={} RELEASE frees={} pool never wraps past .254={} | client identity (hostname sanitised, PRL)={} OS guess={} every truncation safe={} private-MAC detect={}\n",
-        if pass { "PASS" } else { "FAIL" }, stable, bind, active2, full, reclaim, expired_bind, released, nowrap, ident, guess, trunc, private
+        " [P-dhcpd] {} — DHCP server lease table (parity G1/G2): stable per-MAC address={} binding check={} active count={} full pool refuses (no theft of live leases)={} expired lease reclaimed oldest-idle-first={} expired binding fails the NAT check={} RELEASE frees={} pool never wraps past .254={} | client identity (hostname sanitised, PRL)={} OS guess={} every truncation safe={} private-MAC detect={} the address a client had is its own again after a restart={}\n",
+        if pass { "PASS" } else { "FAIL" }, stable, bind, active2, full, reclaim, expired_bind, released, nowrap, ident, guess, trunc, private, kept
     ));
     pass
 }

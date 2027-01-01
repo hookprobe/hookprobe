@@ -297,7 +297,8 @@ pub fn render(st: &McState, query: &str, now_ms: u64, w: &mut JsonBuf) -> Result
     let n = if head.is_some() { n } else { 0 };
     // a session's records side by side, its sign-in first; the refused sign-ins (session 0) before them all
     let recs = &mut recs[..n];
-    recs.sort_unstable_by_key(|r| (r.session, r.kind, r.first, r.target, r.act));
+    let key = |r: &at::Acc| (r.session, r.kind, r.first, r.target, r.act);
+    hal::coldsort::sort_by(recs, |a, b| key(a) < key(b));
     let refused = recs.iter().take_while(|r| r.session == 0).count();
     let recs = &*recs;
     let of = |i: usize| &recs[i..i + recs[i..].iter().take_while(|r| r.session == recs[i].session).count()];
@@ -315,7 +316,7 @@ pub fn render(st: &McState, query: &str, now_ms: u64, w: &mut JsonBuf) -> Result
         }
         i += s.len();
     }
-    order[..sessions].sort_unstable_by(|a, b| b.cmp(a));
+    hal::coldsort::sort_by(&mut order[..sessions], |a, b| a > b);
 
     // the graph counts seconds since start; so does an answer without a clock, and says so
     let now = crate::graphfeed::now_s();
