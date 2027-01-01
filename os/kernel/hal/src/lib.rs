@@ -92,6 +92,11 @@ pub trait BlockDev {
     fn write_block(&mut self, _lba: u64, _buf: &[u8; 512]) -> Result<(), BlockErr> {
         Err(BlockErr::WriteRefused)
     }
+    /// Everything written before is on the medium for good. Between two writes whose order matters. Default: there is no
+    /// write cache, so nothing to do. A driver of a disk with one answers for it, and a wrapper passes the call on.
+    fn flush(&mut self) -> Result<(), BlockErr> {
+        Ok(())
+    }
     /// OTA: admit the INACTIVE A/B slot file for writing, derived by the driver from the medium
     /// itself (`abslot::inactive_slot_run`) — (lo, hi, file size). Default: no OS-image updates.
     fn admit_inactive_slot(&mut self) -> Option<(u64, u64, u32)> {

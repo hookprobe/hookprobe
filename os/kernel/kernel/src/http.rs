@@ -754,7 +754,7 @@ pub fn handle(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: imp
         return json(scratch, |w| w.raw("{\"error\":\"method not allowed\"}")).with_status(405);
     }
     let limit = |dflt: u32, max: u32| query_u32(req.query, "limit").unwrap_or(dflt).clamp(1, max) as usize;
-    match req.path { #[cfg(feature = "graphsrv")] p if graph_shows_labels(p) => graph_labelled(req, st, scratch), #[cfg(feature = "graphsrv")] "/api/graph/answers" => json(scratch, |w| crate::graphlabel::render_answers(w)), #[cfg(feature = "apps")] "/api/apps" => json(scratch, crate::appsapi::render), #[cfg(all(feature = "visitors", feature = "mcserve"))] "/api/site" => json(scratch, crate::siteapi::render),
+    match req.path { #[cfg(feature = "graphsrv")] p if graph_shows_labels(p) => graph_labelled(req, st, scratch), #[cfg(feature = "graphsrv")] "/api/graph/answers" => json(scratch, |w| crate::graphlabel::render_answers(st, w)), #[cfg(feature = "apps")] "/api/apps" => json(scratch, crate::appsapi::render), #[cfg(all(feature = "visitors", feature = "mcserve"))] "/api/site" => json(scratch, crate::siteapi::render),
         "/api/detections" => json(scratch, |w| st.render_detections(limit(200, 500), w)),
         "/api/incidents" => json(scratch, |w| st.render_incidents(limit(50, 500), w)),
         "/api/qsecbit" => json(scratch, |w| st.render_qsecbit(limit(20, 1000), w)),

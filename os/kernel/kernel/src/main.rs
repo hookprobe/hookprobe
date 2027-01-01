@@ -5362,7 +5362,7 @@ fn cm5_p10_probe() {
                                         }
                                         if let Some(d) = aridrv::drv() {
                                             d.seed(&seed[..n]);
-                                            d.tz_offset_s = aridrv::regulatory().utc_offset_min.map_or(0, |m| m as i32 * 60); d.operator_dfs = Some(false); // G63 interim (operator 2026-12-02): ARI never chooses DFS until the rollback / operating-channel fix is green on metal
+                                            d.tz_offset_s = aridrv::regulatory().utc_offset_min.map_or(0, |m| m as i32 * 60); d.operator_dfs = Some(false); d.fixed_chan = wifi_chan as u8; // G63 interim (operator 2026-12-02): ARI never chooses DFS until the rollback / operating-channel fix is green on metal
                                             // G56: the calibration history survives reboots in the AriLog region (#1763)
                                             #[cfg(feature = "hboot")]
                                             if let Some(srk) = seal_srk() {
