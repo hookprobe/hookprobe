@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { INCIDENT_NEW_LEASE, countInTitle, detectionSource, incidentRowSource, incidentSource, whoAt } from '../../src/store/deviceNames.ts';
+import { INCIDENT_NEW_LEASE, countInTitle, detectionSource, incidentRowSource, incidentSource, targetText, whoAt } from '../../src/store/deviceNames.ts';
 
 const T = 1_800_000_000;
 // As heqk writes a lease row: the lease of this laptop started ten minutes before T.
@@ -24,6 +24,15 @@ test('a record has the device\'s name beside its address only when that device h
   assert.equal(whoAt(rows, '10.99.0.8', T - 7200), 'printer · 10.99.0.8', 'a row that is no lease is read as before');
   // The address never goes: any device can send any name.
   assert.equal(whoAt([{ ...lease, hostname: 'router' }], '10.99.0.7', T), 'router · 10.99.0.7');
+});
+
+test('what an action is about: the name beside a hardware address or an address, and everything else as the device sent it', () => {
+  assert.equal(targetText(rows, '02:00:00:00:00:51'), 'laptop · 02:00:00:00:00:51');
+  assert.equal(targetText([{ ...lease, mac: '02:00:00:00:00:AB' }], '02:00:00:00:00:ab', true), 'laptop · 02:00:00:00:00:ab', 'capital letters make no difference');
+  assert.equal(targetText(rows, '10.99.0.7'), 'laptop · 10.99.0.7', 'an address that is held now: who has it now');
+  assert.equal(targetText(rows, '10.99.0.7', true), '10.99.0.7', 'in the record of actions nobody knows who had it then');
+  assert.equal(targetText(rows, '02:00:00:00:00:51', true), 'laptop · 02:00:00:00:00:51', 'a hardware address is the same device then and now');
+  for (const other of ['ads.example', 'inc:heqk:10.99.0.7', '203.0.113.9', '']) assert.equal(targetText(rows, other), other);
 });
 
 test('a detection in a list: a source that is no address of this network is said as before', () => {

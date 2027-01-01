@@ -55,7 +55,7 @@ const NewDevicesChange: Component<{ nameOf: (mac: string) => string | undefined;
         <fieldset style={{ border: 0, margin: 0, padding: 0 }}>
           <legend class="l0-card-sub">A device that has never been here gets:</legend>
           <For each={CHOICES}>{(c) => (
-            <label class="approve-check">
+            <label class="approve-check" style={{ 'align-items': 'flex-start' }}>
               <input type="radio" name="new-devices" value={c.value} checked={(want() ?? newDevices()?.setting) === c.value}
                 onChange={() => { if (c.value === newDevices()?.setting) { asked++; setAsking(false); setWant(undefined); setKnown(undefined); setError(''); } else choose(c.value); }} />
               <span>{c.label}{c.value === newDevices()?.setting ? ' (now)' : ''}<br /><span class="l0-card-sub">{c.means}</span></span>
