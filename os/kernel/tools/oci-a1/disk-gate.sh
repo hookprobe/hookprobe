@@ -139,10 +139,16 @@ s = socket.socket(socket.AF_UNIX)
 s.connect(path)
 f = s.makefile("rw")
 f.readline()
-for c in ({"execute": "qmp_capabilities"}, {"execute": "device_add", "arguments": {"driver": "scsi-hd", "drive": "late-data", "bus": "scsi0.0", "lun": 1}}):
+# the machine stands still meanwhile: QEMU 8.2 does not come back from device_add while the controller has a request
+# (seen 2027-01-01: no answer to device_add, and heqk's request ran into its 20 s)
+plug = {"driver": "scsi-hd", "drive": "late-data", "bus": "scsi0.0", "lun": 1}
+for c in ({"execute": "qmp_capabilities"}, {"execute": "stop"}, {"execute": "device_add", "arguments": plug}, {"execute": "cont"}):
     f.write(json.dumps(c) + "\n")
     f.flush()
-    print("[late]", f.readline().strip())
+    answer = {}
+    while "return" not in answer and "error" not in answer:
+        answer = json.loads(f.readline())
+    print("[late]", c["execute"], answer, flush=True)
 PY
   rm -f "$OUT/late.qmp" "$OUT/late.log"; : >"$OUT/late.log"
   start late 0 '[P-root]' -drive "if=none,id=late-data,format=raw,file=$OUT/late-data.img" -qmp "unix:$OUT/late.qmp,server=on,wait=off"
