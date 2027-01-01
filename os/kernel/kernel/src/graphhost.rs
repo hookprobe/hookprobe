@@ -651,6 +651,15 @@ pub fn selftest() -> bool {
         let t = core::str::from_utf8(jw.bytes()).unwrap_or("");
         t.contains("\"kind\":\"answered\",\"class\":\"inferred\",\"confidence_permille\":850") && t.matches("\"class\":\"observed\"").count() == 1
     };
+    // 3d. reading an Inferred edge raises no alert (ADR 0089 C9): walked, explained and looked up, and the ring every
+    // detection goes through gains no entry and loses none
+    let raised = || (crate::events::pending(), crate::events::overruns());
+    let before = raised();
+    let (mut inferred, mut explained) = (0u32, 0u32);
+    let read = walk(2, |r| inferred += (r.edge.class == neuro_core::graphtab::CLASS_INFERRED) as u32).is_some()
+        && explain(2, addr2, |r| explained += (r.edge.class == neuro_core::graphtab::CLASS_INFERRED) as u32).is_some()
+        && users(false, addr2, |_| ()).is_some();
+    let silent = read && inferred == 1 && explained == 1 && raised() == before;
     let served = served && joined;
     // 4. a bad record among good ones: the good one applied, the bad one counted, ST_BAD_INPUT
     let mut bad = [0u8; 2 * gs::EV_SIZE];
@@ -684,10 +693,10 @@ pub fn selftest() -> bool {
     let swept = stats().is_some_and(|s| s.edges == 4) && sweep(101 + 7 * 86_400 + 1) == Some(gs::ST_OK) && stats().is_some_and(|s| s.edges == 0 && s.sweeps >= 1);
     let _ = events(&b);
     let forgot = forget() == Some(gs::ST_OK) && stats().is_some_and(|s| s.edges == 0);
-    let pass = identity && applied && walked && served && skipped && paged && recovered && timed_out && swept && forgot;
+    let pass = identity && applied && walked && served && silent && skipped && paged && recovered && timed_out && swept && forgot;
     arch_aarch64::_print(format_args!(
-        " [P-graph] {} — ADR 0089 D4 el0-graph hosted (ids only, observe-only): INFO gives A2's table={} | four events applied={} | served with class and confidence, whole and in parts (KN-5), a said name observed at 950 and a joined one inferred at 850 (format 0.4)={} | the walk from device 1: 2 own edges + 1 asked name={} | a bad record skipped and counted, the good one applied={} | a 700-edge walk in pages={} | a fault resets it to an empty table and it answers again={} | a timeout is stopped and reset={} | a sweep past the window empties it={} | RESET forgets={} | worst excursion {} us (QEMU)\n",
-        if pass { "PASS" } else { "FAIL" }, identity, applied, served, walked, skipped, paged, recovered, timed_out, swept, forgot, counts().worst_ticks.saturating_mul(1_000_000) / crate::clock::freq().max(1)
+        " [P-graph] {} — ADR 0089 D4 el0-graph hosted (ids only, observe-only): INFO gives A2's table={} | four events applied={} | served with class and confidence, whole and in parts (KN-5), a said name observed at 950 and a joined one inferred at 850 (format 0.4)={} | an inferred edge walked, explained and looked up raises no alert={} | the walk from device 1: 2 own edges + 1 asked name={} | a bad record skipped and counted, the good one applied={} | a 700-edge walk in pages={} | a fault resets it to an empty table and it answers again={} | a timeout is stopped and reset={} | a sweep past the window empties it={} | RESET forgets={} | worst excursion {} us (QEMU)\n",
+        if pass { "PASS" } else { "FAIL" }, identity, applied, served, silent, walked, skipped, paged, recovered, timed_out, swept, forgot, counts().worst_ticks.saturating_mul(1_000_000) / crate::clock::freq().max(1)
     ));
     pass
 }

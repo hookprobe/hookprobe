@@ -168,7 +168,7 @@ pub fn selftest() -> bool {
 
     crate::actions::reset();
     let token: &[u8] = b"owner-key-for-the-page-test";
-    let mut auth = Auth::new(Some(Owner { salt: [9; 16], verifier: verifier_for(&[9; 16], token) }));
+    let mut auth = Auth::new(Some(Owner::plain([9; 16], verifier_for(&[9; 16], token))));
     let mut sign_in = |random: u8| {
         let (mut id, mut tok) = ([0u8; 32], [0u8; 32]);
         session_hex(&auth.login(token, 1_000, || Some([random; 16])).ok()?, &mut id);
