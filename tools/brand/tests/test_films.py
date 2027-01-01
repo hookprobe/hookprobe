@@ -722,9 +722,9 @@ class Pages(unittest.TestCase):
         f = FILMS["camera-access"]
         states = [{"at": 0, "file": "state-000.png"}, {"at": 1.82, "file": "state-001.png", "hand": {"at": 1.7, "to": [195, 300], "press": True}}]
         with tempfile.TemporaryDirectory() as folder:
-            for s in states:
+            for shade, s in enumerate(states):
                 with open(os.path.join(folder, s["file"]), "wb") as fh:
-                    row = b"\0" + b"\x20\x20\x20" * 8
+                    row = b"\0" + bytes([0x20 + shade] * 3) * 8
                     piece = lambda kind, body: struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
                     fh.write(b"\x89PNG\r\n\x1a\n" + piece(b"IHDR", struct.pack(">2I5B", 8, 8, 8, 2, 0, 0, 0)) + piece(b"IDAT", zlib.compress(row * 8)) + piece(b"IEND", b""))
             dest = os.path.join(folder, "guide")
@@ -737,6 +737,16 @@ class Pages(unittest.TestCase):
             self.assertEqual(sorted(os.listdir(dest)), ["0.webp", "1.webp", "guide.json"])
             with open(os.path.join(dest, "1.webp"), "rb") as fh:
                 self.assertEqual(fh.read(12)[8:], b"WEBP")
+
+    def test_a_step_does_not_show_an_earlier_screen_again(self):
+        f = {**copy.deepcopy(FILMS["camera-access"]), "guide": [{"see": 1}, {"see": 2}, {"see": 4}]}
+        states = [{"at": 0, "file": "list"}, {"at": 1.5, "file": "window"}, {"at": 3, "file": "list-again"}]
+        with tempfile.TemporaryDirectory() as folder:
+            for name, look in (("list", b"list"), ("window", b"window"), ("list-again", b"list")):
+                with open(os.path.join(folder, name), "wb") as fh:
+                    fh.write(look)
+            with self.assertRaisesRegex(SystemExit, "step 3 of the guide shows the same screen as step 1"):
+                film.guide(ROOT, f, states, folder, os.path.join(folder, "guide"))
 
     def test_the_stage_shows_the_mark_below_the_page_and_never_over_it(self):
         value = {"answer": 1, "press": 1, "look": 1, "easeIn": "linear", "standard": "linear"}

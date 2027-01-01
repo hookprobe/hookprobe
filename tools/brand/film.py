@@ -454,6 +454,13 @@ def make(a):
 def guide(root, film, states, work, dest):
     """The same steps as single small pictures with their times, for a page where the reader plays, stops or chooses a step."""
     page, files = film["page"], [f"{i}.webp" for i in range(len(states))]
+    first = {}                                                               # a picture -> the step that showed it, and the moment it was taken
+    for n, step in enumerate(film["guide"], 1):
+        at = max((i for i, s in enumerate(states) if s["at"] <= step["see"]), default=0)
+        with open(os.path.join(work, states[at]["file"]), "rb") as fh:
+            earlier, moment = first.setdefault(fh.read(), (n, at))
+        if moment != at:                                                     # the screen went back: the window of this step is closed again
+            raise SystemExit(f"step {n} of the guide shows the same screen as step {earlier}: `see` is too late or too early")
     shutil.rmtree(dest, ignore_errors=True)
     os.makedirs(dest)
     job = os.path.join(work, "guide.json")
