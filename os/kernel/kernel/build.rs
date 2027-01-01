@@ -1149,6 +1149,7 @@ fn gen_signed_pages(kdir: &str, out_dir: &str) {
     };
     let signer = || tool("../../build/heqk-sign", "heqksign-target");
     for key in ["key", "otherkey"].map(|k| dir.join(k)).iter().filter(|k| !k.join("trusted_keys.rs").exists()) {
+        let _ = std::fs::remove_dir_all(key); // from a build that was stopped halfway: keygen writes over nothing
         assert!(signer().arg("keygen").arg(key).status().is_ok_and(|s| s.success()), "heqk-sign keygen FAILED");
     }
     for (name, generation, key) in [("one", "1", "key"), ("two", "2", "key"), ("other", "3", "otherkey")] {

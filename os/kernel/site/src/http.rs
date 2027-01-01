@@ -28,6 +28,7 @@ struct Request<'r> {
     head_only: bool,
     path: &'r str,
     query: Option<&'r str>,
+    host: Option<&'r str>,
     keep: bool,
     known: Option<&'r str>,
     gzip: bool,
@@ -85,6 +86,18 @@ pub fn answer_from(site: &Served<'_>, input: &[u8], out: &mut [u8; OUT]) -> Opti
     Some(answer)
 }
 
+/// For a connection that was made for one website and asks for another.
+pub const MISDIRECTED: &[u8] = b"HTTP/1.1 421 Misdirected Request\r\nContent-Length: 0\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
+
+/// Which website the first request in `input` asks for: its `Host`, without the port. `None` if the head is not complete, if
+/// [`answer`] refuses it anyway, or if it names none. Compare it without regard to capital letters.
+pub fn host(input: &[u8]) -> Option<&str> {
+    let window = input.get(..HEAD_MAX).unwrap_or(input);
+    let end = window.windows(4).position(|w| w == b"\r\n\r\n")?;
+    let host = parse(window.get(..end)?).ok()?.host?;
+    Some(host.rsplit_once(':').filter(|(_, port)| port.bytes().all(|b| b.is_ascii_digit())).map_or(host, |(name, _)| name))
+}
+
 /// A method in capital letters, as far as it is there.
 fn could_become_one(start: &[u8]) -> bool {
     let letters = start.iter().take_while(|b| b.is_ascii_uppercase()).count();
@@ -131,7 +144,7 @@ fn parse(head: &[u8]) -> Result<Request<'_>, u16> {
     if !path.starts_with('/') || target.contains('#') {
         return Err(400);
     }
-    let mut r = Request { head_only, path, query, keep: new, known: None, gzip: true };
+    let mut r = Request { head_only, path, query, host: None, keep: new, known: None, gzip: true };
     let mut hosts = 0u8;
     for line in lines {
         let colon = line.iter().position(|b| *b == b':').ok_or(400u16)?;
@@ -144,6 +157,7 @@ fn parse(head: &[u8]) -> Result<Request<'_>, u16> {
         let is = |n: &str| name.eq_ignore_ascii_case(n);
         if is("host") {
             hosts = hosts.saturating_add(1);
+            r.host = core::str::from_utf8(value).ok();
         } else if is("transfer-encoding") {
             return Err(400);
         } else if is("content-length") {

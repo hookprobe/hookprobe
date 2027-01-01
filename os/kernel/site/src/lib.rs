@@ -13,7 +13,7 @@
 //! **For the caller:** once, after loading: [`Site::open`], the signature over [`Site::message`], and the pages with [`Site::pages`], in
 //! pieces as they come from the store. `open` and `pages` read everything, so keep the [`Site`] and never do it for each request.
 //! Refuse a `generation` lower than the last one. If [`answer`] runs in an isolated server, read what it says with
-//! [`exchange::take_from`]. Limit connections and time; nothing here knows about either. After an answer with `keep` = false, close.
+//! [`exchange::take_from`], and send the page with [`sending::Sending`]. Limit connections and time; nothing here knows about either. After an answer with `keep` = false, close.
 //!
 //! **New pages without a new signature:** a program on the device may make a second, small package in the same format. The signed one
 //! says in a list what the second may bring, as a type and a path: `text/html /blog/*`. [`Served::add`] refuses the whole second package
@@ -39,8 +39,9 @@
 
 pub mod exchange;
 mod http;
+pub mod sending;
 pub mod signed;
-pub use http::{answer, answer_from, Answer, HEAD_MAX, OUT};
+pub use http::{answer, answer_from, host, Answer, HEAD_MAX, MISDIRECTED, OUT};
 
 use sha2::{Digest, Sha256};
 
