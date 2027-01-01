@@ -103,6 +103,21 @@ const InvestigateApp: Component = () => {
   const [relatedMitre, setRelatedMitre] = createSignal<RelatedMitre[]>([]);
   const [graphInput, setGraphInput] = createSignal('');
 
+  // The queue filter. '' is every priority. It narrows the rows only, never the selection.
+  const [priority, setPriority] = createSignal('');
+  const [find, setFind] = createSignal('');
+  const PRIORITY_ORDER = ['Critical', 'High', 'Medium', 'Low'];
+  /** The priorities in the queue, and the chosen one even when it has none left, so its button stays to show it is on. */
+  const priorities = () => ['', ...[...new Set([...incidents().map((i) => i.priority), priority()])]
+    .filter((p) => p !== '')
+    .sort((a, b) => PRIORITY_ORDER.indexOf(a) - PRIORITY_ORDER.indexOf(b))];
+  const countOf = (p: string) => incidents().filter((i) => p === '' || i.priority === p).length;
+  const shown = () => {
+    const text = find().toLowerCase();
+    return incidents().filter((i) => (priority() === '' || i.priority === priority())
+      && [i.title, i.device_ip, sourceText(i.device_ip)].some((v) => v.toLowerCase().includes(text)));
+  };
+
   onMount(() => {
     startInvestigateLive();
   });
@@ -288,7 +303,21 @@ const InvestigateApp: Component = () => {
               <Show when={queueStatus() !== 'loading'} fallback={<LiveState kind="loading" label="Loading incidents…" />}>
                 <Show when={queueStatus() !== 'error' || queueKnown()} fallback={<LiveState kind="error" label="Incident queue unavailable" reason={queueError() ?? undefined} />}>
                   <Show when={incidents().length > 0} fallback={<LiveState kind="empty" label="No incidents yet" reason="Nothing has correlated into an incident on this device yet." />}>
-                    <For each={incidents()}>
+                    <div class="l0-chips" role="group" aria-label="Priority">
+                      <For each={priorities()}>{(p) => (
+                        <button class={`l0-chip${priority() === p ? ' is-on' : ''}`} aria-pressed={priority() === p} onClick={() => setPriority(p)}>
+                          {p || 'All'} · {countOf(p)}
+                        </button>
+                      )}</For>
+                    </div>
+                    <div>
+                      <label class="l0-label" for="incident-find">Find in title or address</label>
+                      <div class="shield-add-row">
+                        <input id="incident-find" class="shield-add-input" type="search" value={find()} autocomplete="off" spellcheck={false}
+                          onInput={(e) => setFind(e.currentTarget.value)} />
+                      </div>
+                    </div>
+                    <For each={shown()} fallback={<p class="pcard-note">No incident matches.</p>}>
                       {(i) => (
                         <button
                           class={`inv-q-item${selectedId() === i.id ? ' inv-q-item--active' : ''}`}
