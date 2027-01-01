@@ -26,7 +26,7 @@ import ForgetDevice from './ForgetDevice';
 import { ownerRules, refreshOwnerRules, checkLabel } from '../store/ownerRules';
 import { named, NAME_BASIS } from '../store/deviceNames';
 import { traceHref } from '../store/routes';
-import { csvCell } from '../store/csv';
+import { csvFile } from '../store/csv';
 import { download } from '../store/signing';
 import { isUnsynced } from '../store/story';
 
@@ -88,15 +88,16 @@ const matches = (d: DeviceRow, text: string) =>
  *  in front says UTF-8: without it Excel garbles a name such as "Frigider Ștefan". */
 function saveList(list: DeviceRow[]): void {
   const utc = (ts: number) => (isUnsynced(ts) ? '' : new Date(ts * 1000).toISOString());
-  const lines = ['name,what the name rests on,address,hardware address,maker,kind,zone,first seen (UTC),last seen (UTC),status', ...list.map((d) => {
+  const head = ['name', 'what the name rests on', 'address', 'hardware address', 'maker', 'kind', 'zone', 'first seen (UTC)', 'last seen (UTC)', 'status'];
+  const rows = list.map((d) => {
     const n = named(d);
     return [
       n?.name ?? '', n ? NAME_BASIS[n.basis] : '', d.ip, d.mac ?? '', d.vendor ?? '', d.category ?? '',
       ZONES.find((z) => z.key === d.policy)?.label ?? '', utc(d.first_seen), utc(d.last_seen),
       d.active === undefined ? '' : statusOf(d),
-    ].map(csvCell).join(',');
-  })];
-  download(`hookprobe-devices-${new Date().toISOString().slice(0, 10)}.csv`, '\ufeff' + lines.join('\n') + '\n', 'text/csv');
+    ];
+  });
+  download(`hookprobe-devices-${new Date().toISOString().slice(0, 10)}.csv`, csvFile(head, rows), 'text/csv');
 }
 
 type View = 'zones' | 'map' | 'list';
