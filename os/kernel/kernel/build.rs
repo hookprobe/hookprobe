@@ -406,6 +406,7 @@ fn build_el0_tlshost(kernel_manifest_dir: &str, out_dir: &str) {
     let mut feat = Vec::new();
     feat.extend(if on("CARGO_FEATURE_CM5") { Some("cm5") } else { on("CARGO_FEATURE_CLOUD").then_some("vmcert") });
     feat.extend(on("CARGO_FEATURE_APPS").then_some("apps")); // over HTTPS this server reads the request, not the kernel
+    feat.extend(on("CARGO_FEATURE_VISITORS").then_some("visitors"));
     let feat = feat.join(",");
     build_el0_crate(kernel_manifest_dir, out_dir, "el0-tlshost", "el0tls-target", (!feat.is_empty()).then_some(feat.as_str()), "el0_tlshost.elf");
     // its provider + shared ABI are sources of the image too
