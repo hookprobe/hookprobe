@@ -351,7 +351,7 @@
  "light": {
   "about": "How a film is lit when it has to look real. Learned from films that look real: none of them lights its subject from the front, and none of them is evenly bright. Every lamp has one job, and the job stands beside its numbers. `tools/brand/film_light.py` reads every number from here. Lengths are steps of the dot grid in `night`, and millimetres of the device in `bench`. A film may be cut from one light into another: then both have the same size, view, samples, noise, bounces, clamp, white and air",
   "state": "proposed",
-  "seen": "The operator saw one still of `night` on 2026-12-30, said that it fits the brief, and asked for it to be built in. The operator then saw the test film `one-light-at-night` and said that it fits. No film that is drawn with it is approved: that is a decision of its own. The operator saw one still of `bench` on 2026-12-30, said that it fits, and asked for it to be built in, then saw the test film `device-at-night` and said that it fits. Nothing is approved by that either. On 2026-12-31 the operator saw six stills of the three cuts of `map-to-table`, a film that goes from `night` into `bench`, said that they fit, and asked for it to be built in, then saw the test film and said that it fits. Nothing is approved by that either. The same day the operator saw the last picture of that film three ways, as it was, with a taller far wall, and with a taller far wall and the camera higher, and chose the third",
+  "seen": "The operator saw one still of `night` on 2026-12-30, said that it fits the brief, and asked for it to be built in. The operator then saw the test film `one-light-at-night` and said that it fits. No film that is drawn with it is approved: that is a decision of its own. The operator saw one still of `bench` on 2026-12-30, said that it fits, and asked for it to be built in, then saw the test film `device-at-night` and said that it fits. Nothing is approved by that either. On 2026-12-31 the operator saw six stills of the three cuts of `map-to-table`, a film that goes from `night` into `bench`, said that they fit, and asked for it to be built in, then saw the test film and said that it fits. Nothing is approved by that either. The same day the operator saw the last picture of that film three ways, as it was, with a taller far wall, and with a taller far wall and the camera higher, and chose the third. On 2027-01-01 the operator said that the pictures of the device still look like a draft and have a teal-blue tint, and saw four stills of `device-at-night`: as it was; with almost white light from the right and behind, a larger lamp behind and a grey card; the same with a second light on the small parts of the board; and the same with faint lights far behind. The operator chose the third. Nothing is approved by that either. The two films of the device were then drawn in that light, and the operator saw stills of them and of a trial of the dot field with the same white light, and asked for the field in white light too. Nothing is approved by that either",
   "rules": [
    {
     "id": "behind",
@@ -359,7 +359,7 @@
    },
    {
     "id": "dark",
-    "says": "Most of the picture is dark, and the dark has the colour of our ground. Never grey, never black"
+    "says": "Most of the picture is dark, and the dark of the room has the colour of our ground: never grey, never black. The light on a thing is white or nearly white, so metal is grey as metal is and a dot is grey, and no picture has one tint all over"
    },
    {
     "id": "warm",
@@ -401,7 +401,7 @@
    "lamps": [
     {
      "id": "behind",
-     "job": "An edge of light on every dot, while its side to the camera stays dark. The cone is narrow, so the far field stays dark",
+     "job": "An edge of light on every dot, while its side to the camera stays dark. The cone is narrow, so the far field stays dark. Its light is nearly white, as on the device: the edge of a dot is grey, and only the ground and the dark are navy",
      "on": "things",
      "at": [
       10,
@@ -416,7 +416,7 @@
      "size": 32,
      "watts": 4400,
      "cone": 38,
-     "cool": 0.7
+     "cool": 0.25
     },
     {
      "id": "floor",
@@ -491,7 +491,7 @@
    "lamps": [
     {
      "id": "behind",
-     "job": "An edge of light on every part, and a soft sheen on the lid of the processor. It stands exactly behind the device as the camera sees it, and higher than the angle at which the lid would mirror it into the lens: lower, and the lid is white",
+     "job": "An edge of light on every part, and a soft sheen on the lid of the processor. It stands exactly behind the device as the camera sees it, and higher than the angle at which the lid would mirror it into the lens: lower, and the lid is white. It is large, so its mirror image on the step of the lid is a soft patch and no point of white",
      "on": "things",
      "at": [
       150,
@@ -503,10 +503,62 @@
       20,
       0
      ],
-     "size": 90,
+     "size": 200,
      "watts": 17300,
      "cone": 60,
-     "cool": 0.7
+     "cool": 0.25
+    },
+    {
+     "id": "side",
+     "kind": "spot",
+     "job": "The shapes of the lid. Almost white light from the right and behind, near and narrow: it is strongest on the lid and falls off around it. Its flag keeps it off the housings behind the lid, so they stay dark and the lid stands out",
+     "on": "things",
+     "off": [
+      "network ports",
+      "USB ports"
+     ],
+     "at": [
+      136.1,
+      -0.6,
+      58.5
+     ],
+     "to": [
+      32.0,
+      19.0,
+      2.2
+     ],
+     "size": 9,
+     "watts": 253000,
+     "cone": 30,
+     "blend": 1.0,
+     "cool": 0.05
+    },
+    {
+     "id": "left",
+     "kind": "spot",
+     "job": "The setting. The small parts of the board get a lit side, so they read as parts and not as one dark field. From the left and behind, weaker than the lamp `side`, and its flag keeps it off the lid and the housings",
+     "on": "things",
+     "off": [
+      "network ports",
+      "USB ports",
+      "processor",
+      "rim of the processor"
+     ],
+     "at": [
+      -41.4,
+      104.4,
+      59.1
+     ],
+     "to": [
+      48.0,
+      13.0,
+      2.2
+     ],
+     "size": 8,
+     "watts": 107000,
+     "cone": 50,
+     "blend": 1.0,
+     "cool": 0.3
     }
    ],
    "horizon": {
@@ -518,11 +570,12 @@
     "tall": 700
    },
    "card": {
-    "job": "A navy card behind the camera. It is no lamp and lights nothing: only what mirrors shows it. Without it, metal that faces the camera mirrors the black behind us, and no lamp changes that",
+    "job": "A grey card behind the camera. It is no lamp and lights nothing: only what mirrors shows it. Without it, metal that faces the camera mirrors the black behind us, and no lamp changes that. It is our grey and not our ground: metal that mirrors a navy card is blue, and the picture has one tint all over",
+    "colour": "grey",
     "away": 900,
     "width": 6000,
     "height": 700,
-    "level": 1.52
+    "level": 0.054
    },
    "ground": {
     "job": "The table under the device. It mirrors the far wall, so the device does not hang in black",
@@ -557,7 +610,7 @@
   "about": "What makes a film look real, as numbers that a program checks. Learned from fifteen lessons on cinematic pictures, which were read as text and not watched, and from our own light: docs/research/motion-design-library-2026-12.md. The operator saw the thirteen rules as a proposal on 2026-12-31 and asked for them as checks. `tools/brand/film_look.py` measures, `tools/brand/film_craft.py` says what is right, and `library.py review` asks every film that is drawn in a light of `light`. Such a film is recorded as tested only when no rule is broken. Where a lesson and the brand disagree, the brand wins: the lessons want a background of pure black, and our dark has the colour of our ground. A film that the operator approved stays as it is until the operator decides again. The operator saw a sheet of stills on 2026-12-31 and chose picture 3 of it: surfaces that are not even, soft dark corners and grain, and no glow. `surfaces` and `finishing` hold the numbers of that picture, and `tools/brand/film_light.py` reads them",
   "every": 10,
   "surfaces": {
-   "job": "No surface of a real thing is even. Its shine changes softly across it, as a hand or a cloth leaves it. Rolled sheet has fine lines along one direction, a moulded part and a satin lid have a fine grain, and an edge is round and never a knife. Lengths are millimetres of the real thing. `smudge` and `lines` say how far the roughness swings, `relief` and `grain` how strongly the lines or the grain stand out, `edge` is the radius of an edge",
+   "job": "No surface of a real thing is even. Its shine changes softly across it, as a hand or a cloth leaves it. Rolled sheet has fine lines along one direction, a moulded part and a satin lid have a fine grain, and an edge is round and never a knife. Lengths are millimetres of the real thing. `smudge` and `lines` say how far the roughness swings, `relief` and `grain` how strongly the lines or the grain stand out, `edge` is the radius of an edge. A sheet is never flat: `wave` says how strongly it bends what it mirrors, in waves that are `wide` across and `swell` deep",
    "across": 7.7,
    "share": [
     0.55,
@@ -573,10 +626,13 @@
    ],
    "fine": 0.07,
    "deep": 0.06,
+   "wide": 9.0,
+   "swell": 0.6,
    "skins": {
     "lid": {
      "is": "The lid of the processor: satin, with no direction",
      "smudge": 0.1,
+     "wave": 0.05,
      "grain": 0.07,
      "fine": 0.045,
      "edge": 0.1
@@ -584,6 +640,7 @@
     "metal": {
      "is": "Pressed sheet: the housing of the USB ports, the plates of the buttons",
      "smudge": 0.12,
+     "wave": 0.18,
      "lines": 0.07,
      "relief": 0.02,
      "edge": 0.1
@@ -591,6 +648,7 @@
     "tin": {
      "is": "Tinned sheet: the housing of the network ports, and the pins",
      "smudge": 0.12,
+     "wave": 0.18,
      "lines": 0.06,
      "relief": 0.015,
      "edge": 0.05

@@ -252,19 +252,32 @@ class OurOwn(unittest.TestCase):
             self.assertTrue(look["lamps"], name)
             for lamp in look["lamps"]:
                 self.assertTrue(lamp["job"].strip() and lamp["on"] in ("things", "ground"), (name, lamp["id"]))
-                self.assertGreater(lamp["at"][1], lamp["to"][1], (name, lamp["id"]))  # it stands behind what it lights: the camera looks along +y
-                self.assertGreater(lamp["at"][2], 0, (name, lamp["id"]))              # and above it
+                self.assertGreater(lamp["at"][2], lamp["to"][2], (name, lamp["id"]))  # it stands above what it lights
+                if lamp.get("kind") != "spot":                                        # a large lamp stands behind what it lights: the camera looks along +y.
+                    self.assertGreater(lamp["at"][1], lamp["to"][1], (name, lamp["id"]))      # Where a spot stands, the rule `side` reads from the scene of every film
             for part in ("horizon", "ground", "things", "lit"):
                 self.assertTrue(look[part]["job"].strip(), (name, part))
         self.assertIn("lights nothing", looks["bench"]["card"]["job"])                # the card behind the camera is no lamp: only a mirror shows it
         self.assertNotIn("card", looks["night"])                                      # the field has no metal that faces the camera
-        self.assertEqual([lamp["id"] for lamp in looks["bench"]["lamps"]], ["behind"])      # a second lamp changed nothing in that picture, so it is not there
+        bench = {lamp["id"]: lamp for lamp in looks["bench"]["lamps"]}
+        self.assertEqual(list(bench), ["behind", "side", "left"])                     # the operator chose this picture on 2027-01-01: one lamp left dark outlines without form
+        self.assertEqual([k for k, lamp in bench.items() if lamp.get("kind") == "spot"], ["side", "left"])
+        self.assertFalse([lamp["id"] for lamp in looks["night"]["lamps"] if lamp.get("kind") or lamp.get("off")])      # the field has its two lamps, no spot and no flag
+        for name in looks:                                                            # light on a thing is white or nearly, on the device and on the dots: light that
+            for lamp in looks[name]["lamps"]:                                         # went towards our ground gave the whole picture one tint. A pool of light on
+                self.assertLessEqual(lamp["cool"], 0.3 if lamp["on"] == "things" else 1.0, (name, lamp["id"]))      # the ground may have the ground's colour
+        self.assertGreater(bench["side"]["watts"], bench["left"]["watts"])            # one lamp leads, and the other shows the setting
+        self.assertLess(set(bench["side"]["off"]), set(bench["left"]["off"]))         # a flag keeps both off the housings behind the lid, and the second off the lid too
+        self.assertEqual(looks["bench"]["card"]["colour"], "grey")                    # metal mirrors our grey: a navy card made it blue
         self.assertEqual({r["id"] for r in light["rules"]}, {"behind", "dark", "warm", "mirror", "depth", "answer", "job"})
         code, lib = lint.read(ROOT, "tools/brand/film_light.py"), lint.read(ROOT, "tools/brand/library.py")
         made = code.split("class Night(Stage):")[1].split("\ndef one_light")[0]
         self.assertEqual(re.findall(r"(?:energy|size|spread|samples|adaptive_threshold|sample_clamp_indirect) = \d", made), [])      # no number of the light is written into the code
         self.assertIn("visible_glossy = False", made)                                 # a mirror image is never brighter than the thing
         self.assertIn("light_linking.receiver_collection", made)                      # the ground mirrors: the lamp behind lights the things only
+        self.assertIn('lamp.get("off")', made)                                        # what a lamp does not light is data, like its strength
+        self.assertIn('{"ground": s.GROUND, "grey": s.GREY}', lint.read(ROOT, "tools/brand/film_board.py"))      # the card has one of our colours, and none of its own
+        self.assertIn('o.data.type in ("AREA", "SPOT")', lint.read(ROOT, "tools/brand/film_look.py"))            # the rule `side` asks a spot where it stands, like a large lamp
         self.assertIn('d.use = d.type != "CPU"', made)                                # others share the computer
         self.assertIn('print("SCENE done"', code)                                     # film.py takes any other last word for a break, and draws the last picture for ever
         for kept in ("film_kit.py", "film_examples.py", "film_journey.py", "techniques.py"):
@@ -393,6 +406,8 @@ class OurOwn(unittest.TestCase):
         for name, skin in skins.items():
             self.assertGreater(skin["smudge"], 0, name)                               # no surface has one even shine
             self.assertFalse(skin.get("lines") and skin.get("grain"), name)           # a sheet has lines, a moulded part a grain
+        self.assertEqual({k for k, skin in skins.items() if skin.get("wave")}, {"lid", "metal", "tin"})      # metal bends what it mirrors a little; a moulded part mirrors nothing
+        self.assertLess(skins["lid"]["wave"], skins["metal"]["wave"])                 # the lid is a thick plate, a housing is thin sheet
         self.assertLessEqual(finishing["corners"]["less"], 0.2)
         self.assertLessEqual(finishing["grain"]["swing"], 0.1)
         light, board = lint.read(ROOT, "tools/brand/film_light.py"), lint.read(ROOT, "tools/brand/film_board.py")
@@ -400,9 +415,10 @@ class OurOwn(unittest.TestCase):
         self.assertIn("self.finish()", stage.split("def cool")[0])                    # every film in a light is finished, and the review can read it
         self.assertIn('craft.look()["finishing"]', stage)
         self.assertIn('craft.look()["surfaces"]', stage)
+        self.assertIn('skin.get("wave")', stage)
         self.assertNotIn("Glare", light)                                              # nothing of ours has a halo
         self.assertEqual(sorted(set(re.findall(r'step\("([a-z ]+)"', stage))), ["corners", "grain", "grain of the dark"])
-        self.assertIn("m.materials.append(tin)", board.split('bpy.data.meshes.new("pins")')[1])      # the pins in tin: gold turns olive under a navy light
+        self.assertIn("m.materials.append(tin)", board.split('bpy.data.meshes.new("pins")')[1])      # the pins in tin: a row of gold is warm, and a film has one warm thing
         self.assertIn("s.worn(m, m.name)", board)
         for name in ("lid", "metal", "tin", "gold", "chip", "solder mask", "part", "inside of the port", "copper under the mask", "a dot"):
             self.assertIn(name, skins)                                                # every surface of the board and of the field has its numbers
@@ -471,12 +487,13 @@ class OurOwn(unittest.TestCase):
                 w.setnchannels(2), w.setsampwidth(2), w.setframerate(48000)
                 w.writeframes(b"".join(int(v).to_bytes(2, "little", signed=True) for v in (0, 0, 16384, -100, -8192, 50)))
             self.assertEqual(library.loud(os.path.join(tmp, "s.wav")), -6.02)
-        films = te.load(ROOT)                                                         # one film meets every rule that a program can ask. Two open in the dark, and say so
-        self.assertEqual({n: (films[n]["state"], "tested" in films[n]) for n in ("one-light-at-night", "device-at-night", "map-to-table")},
-                         {"one-light-at-night": ("proposed", False), "device-at-night": ("proposed", False), "map-to-table": ("tested", True)})
-        for name in ("one-light-at-night", "device-at-night"):
+        films = te.load(ROOT)                                                         # none of the three meets every rule that a program can ask, and each says so:
+        self.assertEqual({n: (films[n]["state"], "tested" in films[n], "preview" in films[n]) for n in ("one-light-at-night", "device-at-night", "map-to-table")},      # one opens in the dark, and the
+                         {n: ("proposed", False, False) for n in ("one-light-at-night", "device-at-night", "map-to-table")})                                            # two of the device break two rules
+        for name in ("one-light-at-night", "device-at-night", "map-to-table"):        # in the white light that the operator chose on 2027-01-01
             self.assertIn("It is proposed and not tested", films[name]["checks"][-1], name)
-        self.assertIn("Nobody has watched it as a film", films["map-to-table"]["tested"]["seen"])
+        for name in ("device-at-night", "map-to-table"):
+            self.assertIn("`subject`", films[name]["checks"][-1], name)               # the rule that the chosen picture breaks is named
         for name in ("one-light-at-night", "device-at-night", "map-to-table"):        # what a checksum does not hold is said where a reader looks
             self.assertTrue(any("checksum" in c and "brand/motion.json" in c for c in films[name]["checks"]), name)
 

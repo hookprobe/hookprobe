@@ -1,0 +1,15 @@
+{
+  "id": "blender-guru-light-basics",
+  "state": "found",
+  "title": "The basics of lighting in Blender",
+  "creator": "Blender Guru",
+  "link": "https://www.youtube.com/watch?v=ENnEYoUpFfU",
+  "shows": "One object on a nearly black ground, lit step by step: where a lamp stands, how large it is, how fast its light falls off, what colour it has",
+  "works": "A light is set for one camera. Where a lamp stands comes first, because a shadow shows a form. A large lamp is soft, a near one falls off fast. A second, weaker light keeps detail on the dark side. A narrow lamp leaves out what does not matter. One lamp is changed at a time, and two versions are laid side by side",
+  "adapt": "The device keeps its large lamp behind and gets a near, narrow one from the side for the form of the lid, and a weaker one for the small parts. Each was set alone, and every trial was laid beside the picture before it",
+  "ours": "Yes: `light.bench` of brand/motion.json",
+  "needs": [],
+  "licence": "YouTube's standard licence: watch it and learn from it. No picture, sound, file or layout of it may be used",
+  "read": "Its spoken text in full, on 2027-01-01. Nobody watched or heard it, and nobody has measured it with `library.py study`",
+  "checked": "2027-01-01"
+}
