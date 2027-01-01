@@ -406,6 +406,92 @@
       "api": [{"path": "/api/incidents", "file": "os/kernel/kernel/src/mcstate.rs", "keys": ["title", "device_ip", "priority"]}]
     },
     {
+      "id": "access-record-list",
+      "state": "ready",
+      "type": "mc-ui-feature",
+      "title": "Identity and access: what was done and refused since the last start",
+      "source": {"file": "docs/architecture/MissionControl.md", "ref": "12. Administration"},
+      "after": [],
+      "build": "The device writes down each sign-in, each wrong key, each refused request and each change, with the time and the address. No page reads it: \"Who signed in\" shows sessions, not when a wrong key was tried or a change was made. Add a card under it that lists the rows of GET /api/access, newest first.",
+      "accept": [
+        "One line for each row: what happened in plain words, from which address, when, and how many times when it was more than once. Two times are shown when the first and the last differ.",
+        "All seven values of `what` have words: signed_in, signed_out, session_moved, key_refused, slowed_down, denied, changed. An unknown value is shown as \"Another event\", never left out. The reason (`why`) is shown as plain text when there is one.",
+        "`op` is the address of a request. Known ones get words (an action, one of your rules, a setting, an upload, a sign-in). An unknown one is shown as the device sent it.",
+        "The card says: \"Kept in memory. It begins again after each restart.\"",
+        "A time from before the clock was set says \"before the clock was set\", and is not a date in 1970.",
+        "Ten rows are shown, and a button shows the rest. Without a row it says \"Nothing yet since the last start.\"",
+        "On a device that does not answer this request, and with sample data, the card is not there.",
+        "It is read with `?limit=128` (all rows the device keeps), when the page opens and with a button \"Read again\". No timer is added."
+      ],
+      "paths": ["os/mission-control/src/components/AccessRecord.tsx", "os/mission-control/src/components/AdministrationApp.tsx", "os/mission-control/src/store/accessRecord.ts"],
+      "api": [
+        {"path": "/api/access", "file": "os/kernel/kernel/src/access.rs", "keys": ["rows", "what", "src_ip", "src_mac", "op", "why", "first", "last", "count", "kept"]}
+      ]
+    },
+    {
+      "id": "access-record-export",
+      "state": "ready",
+      "type": "mc-ui-feature",
+      "title": "Identity and access: save the record as a file",
+      "source": {"file": "docs/architecture/MissionControl.md", "ref": "12. Administration"},
+      "after": ["access-record-list"],
+      "build": "The record is gone after a restart. Add a button that saves the rows as a CSV file in the browser. Use `csvCell` (store/csv.ts) for every cell.",
+      "accept": [
+        "The columns: what, request, reason, signed in as, session, address, hardware address, first time, last time, count. Times are in UTC, in ISO form.",
+        "All rows that the page has read are in the file, also those that are not shown yet. The button says how many.",
+        "A value that the device does not know, and a time from before the clock was set, is an empty cell.",
+        "The file begins with the UTF-8 mark, as the list of devices does (NetworkLive.tsx, `saveList`).",
+        "Under the button one line says that the file stays on this computer, and that it holds only what happened since the last start.",
+        "Without a row the button is not there. No request and no timer is added."
+      ],
+      "paths": ["os/mission-control/src/components/AccessRecord.tsx", "os/mission-control/src/store/accessRecord.ts"],
+      "api": [
+        {"path": "/api/access", "file": "os/kernel/kernel/src/access.rs", "keys": ["what", "user", "session", "src_ip", "src_mac", "op", "why", "first", "last", "count"]}
+      ]
+    },
+    {
+      "id": "owner-rules-export",
+      "state": "ready",
+      "type": "mc-ui-feature",
+      "title": "Protect: save your own rules as a file",
+      "source": {"file": "docs/architecture/MissionControl.md", "ref": "6. Protect"},
+      "after": [],
+      "build": "A reset removes all the rules that the owner made: names, zones, allowed and blocked domains. There is no way to write them down first. Add a button that saves the list as a CSV file in the browser. It is for reading, and the page does not promise that it can be loaded again. Use `csvCell` (store/csv.ts) for every cell.",
+      "accept": [
+        "The columns: kind, target, value, in effect, what decides instead. The kind is the word of `KIND_LABEL`; an unknown kind is written as the device sent it.",
+        "Every rule of the device is in the file. The button says how many.",
+        "What decides instead is an empty cell when nothing does.",
+        "The file begins with the UTF-8 mark, as the list of devices does (NetworkLive.tsx, `saveList`).",
+        "Under the button one line says: \"For your records. The device cannot load this file.\"",
+        "With sample data, and without a rule, the button is not there.",
+        "No request and no timer is added."
+      ],
+      "paths": ["os/mission-control/src/components/ProtectApp.tsx"],
+      "api": [
+        {"path": "/api/owner-rules", "file": "os/kernel/kernel/src/ownerapi.rs", "keys": ["rules", "kind", "target", "value", "effective", "shadowed_by"]}
+      ]
+    },
+    {
+      "id": "detect-find",
+      "state": "ready",
+      "type": "mc-ui-feature",
+      "title": "Detect: find a detection by a word",
+      "source": {"file": "docs/architecture/MissionControl.md", "ref": "4. Detect"},
+      "after": [],
+      "build": "The threat feed can be narrowed by severity and by tactic, but not by device or rule. Add one field above the cards, as Observe has.",
+      "accept": [
+        "One field with a visible label. It keeps the detections whose title, address, device name or rule number contains the text. Capital letters make no difference.",
+        "It works together with the severity and the tactic. The numbers on the severity buttons stay those of all detections.",
+        "When nothing matches the text, the page says \"No detection matches.\" and does not call it good news. The sentence for a feed without detections stays as it is.",
+        "New detections that arrive keep the text and the focus.",
+        "No request and no timer is added."
+      ],
+      "paths": ["os/mission-control/src/components/DetectApp.tsx"],
+      "api": [
+        {"path": "/api/detections", "file": "os/kernel/kernel/src/mcstate.rs", "keys": ["rule_id", "severity", "src_ip"]}
+      ]
+    },
+    {
       "id": "behaviour-evidence-view",
       "state": "hold",
       "title": "Show the behaviour evidence the device collects",
@@ -494,12 +580,12 @@
       "reason": "Plan BF-11 and BF-13. pages.py --competing lists the pairs. The figures need access to the search data, which never enters this repository."
     },
     {
-      "id": "audit-log-times",
+      "id": "access-log-lasting",
       "state": "hold",
-      "title": "Administration: the times of the owner's actions, and the log as a file",
+      "title": "Identity and access: the record of who did what, kept across restarts",
       "source": {"file": "docs/architecture/MissionControl.md", "ref": "12. Administration"},
       "owner": "homepods (kernel)",
-      "reason": "Needs the kernel: it keeps the time of each action of the owner (`Audit.ms` in actions.rs), but /api/actions does not send it. A log that is saved as a file needs the times."
+      "reason": "Needs the kernel: GET /api/access/log keeps the record across restarts, but only in bench images (feature `actlog`, not in tools/ci/shipping-features.txt). What happened since the last start is `access-record-list`."
     }
   ]
 }
