@@ -30,7 +30,7 @@ OUT = {
     "graphhost": ("clock::freq", "clock::ticks", "el0as::El0As", "el0as::Map", "el0as::excursion", "el0as::register", "elf::parse",
                   "mcstate::JsonBuf", "packed::packed_elf"),
     # "Was this right?": the owner's request is checked, and the answer is kept in the owner journal. `actions::rate_ok` only counts requests
-    "graphlabel": ("actionapi::Ctx", "actionapi::origin_ok", "actions::rate_ok", "clock::freq", "clock::ticks", "httpreq::form_get",
+    "graphlabel": ("actionapi::Ctx", "actionapi::origin_ok", "actions::rate_ok", "clock::freq", "clock::ticks", "httpreq::form_get", "mcstate::JsonBuf",
                    "mcauth::csrf_ok", "mcauth::session_tag", "mcstate::McState", "mcstate::NTP_FLOOR_UNIX",
                    "ownerapi::append_graph_label", "ownerapi::persistent", "ownerjournal::JErr", "ownerjournal::Kind", "ownerjournal::OP_SET",
                    "ownerjournal::REASON_MAX", "ownerjournal::Record", "ownerjournal::rec"),
@@ -39,7 +39,7 @@ IN = {
     "access": ("graphaccess::saw",),                                     # a copy of the access record; nothing comes back
     "http": ("graphaccess::render", "graphfeed::forget", "graphhost::render", "graphhost::render_explain",
              "graphhost::render_fullcost", "graphhost::render_users", "graphhost::render_walk", "graphlabel::EPOCH_NOT_KEPT", "graphlabel::epoch",
-             "graphlabel::kept_text", "graphlabel::show_begin", "graphlabel::show_end", "graphlabel::submit"),   # the owner's pages
+             "graphlabel::kept_text", "graphlabel::render_answers", "graphlabel::show_begin", "graphlabel::show_end", "graphlabel::submit"),   # the owner's pages
     "main": ("graphfeed::beat", "graphfeed::tap", "graphlabel::set_boots"),   # frames go in; the functions return nothing
     "mcserve": ("graphaccess::selftest", "graphfeed::explain_selftest", "graphfeed::forget_selftest", "graphfeed::selftest",
                 "graphfeed::users_selftest", "graphhost::selftest", "graphlabel::keep_selftest", "graphlabel::selftest"),
