@@ -422,18 +422,25 @@ The kernel session asked what HSDE reads and what it erases at once. It reads **
   - Where a list of bad places comes from, and which one ships, is not part of this.
 - **What a question over a year costs (2026-12-31, on the build host, `hsde-query/tests/year.rs`).** The home of section 4 with its 12.4 million made-up events, and 1.1 MB of memory for the question, 0.2 of it for the longest chapter:
 
-  | Question | Pages read | Cipher on a CM5 (reckoned) | Here, one core |
-  |---|---|---|---|
-  | Connections a day, or of each device, a year | 28,372 | 0.55 s | 0.4 s |
-  | Which devices used one place, a year | 28,372 | 0.55 s | 0.04 s |
-  | Different places of each device, 30 days, 2 passes | 5,970 | 0.12 s | 0.1 s |
-  | The 100 places with most connections, 30 days, 6 passes | 17,910 | 0.35 s | 0.3 s |
-  | One device by the hour, the last day | 689 | 0.01 s | 0.01 s |
+  | Question | Pages read, 2026-12-31 | Since 2027-01-01 | Cipher on a CM5 now (reckoned) | Here, one core |
+  |---|---|---|---|---|
+  | Connections a day, a year | 28,372 | 12,581 | 0.24 s | 0.4 s |
+  | Connections of each device, a year | 28,372 | 14,291 | 0.28 s | 0.4 s |
+  | Which devices used one place that few use, a year | 28,372 | 8,928 | 0.17 s | 0.03 s |
+  | The same for a place that one device always uses | 28,372 | 14,140 | 0.27 s | 0.04 s |
+  | Different places of each device, 30 days, 2 passes | 5,970 | 4,296 | 0.08 s | 0.1 s |
+  | The 100 places with most connections, 30 days, 6 passes | 17,910 | 12,768 | 0.25 s | 0.3 s |
+  | One device by the hour, the last day | 689 | 689 | 0.01 s | 0.01 s |
 
   - No single step took longer than 0.5 ms here, so saves go in between.
-  - The names of places are no longer read for a question: 24% fewer pages over a year. The pages said before the start are now the most it can be.
+  - The names of places are no longer read for a question: 24% fewer pages over a year. The pages said before the start are since then the most it can be.
   - An address in the question needs its numbers first: 10,655 pages more over a year.
-  - *Not measured:* a CM5, and the time to read from a real disk. 28,372 pages are 116 MB.
+  - **Only the needed parts of a chapter are read (2027-01-01, `hsde-store::partly`).** Of a chapter its front and its notes, of a segment its front, and then the lists and columns that the question looks at. Other kinds cost their front only. The layout on the disk did not change.
+    - Nobody reckons beforehand where the parts lie. Whoever looks at bytes that are not there gets "this page first", and the page is read. So what was never read cannot get into an answer.
+    - A page that cannot be read costs what needs it, often a few blocks and at most what the chapter has; before, it was always the whole chapter. The answer says so. **Damage in a page that no question reads is not noticed by questions.** An erasing round still reads every chapter whole.
+    - In short chapters the saving is small, because several columns share a page. The last day comes from the log, which is read whole.
+    - Tested with the 21,600 random questions and those after random starts: the same answers as the log. In 4,140 runs one page that was read was taken away: each time the answer said that something is missing. With other bytes in the pages that were not read, no answer changed. 48 deliberate faults: 47 noticed, one changes nothing.
+  - *Not measured:* a CM5, and the time to read from a real disk. 12,581 pages are 52 MB. They are no longer one after another on it, which a real disk may not like.
 - **Not built:** joins of two large kinds. They are left out on purpose (above).
 
 ## 6. Resources (deliverable 8)

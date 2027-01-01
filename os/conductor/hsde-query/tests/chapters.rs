@@ -9,7 +9,7 @@ use hsde_store::log::*;
 use hsde_store::seal::DATA;
 use hsde_store::pack::BLOCK;
 use hsde_store::segment::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default, Clone)]
 struct Mem(BTreeMap<u64, Page>);
@@ -91,12 +91,15 @@ fn both(r: &mut Rng, ring: u64) -> [(Log, Mem); 2] {
 struct Disk {
     things: BTreeMap<(u64, u64), Page>,
     reads: u64,
+    /// Which pages they were.
+    read: BTreeSet<(u64, u64)>,
     fails: bool,
 }
 impl Shelf for Disk {
     type Error = ();
     fn get(&mut self, thing: u64, page: u64, _: Option<u16>, out: &mut Page) -> Result<Got, ()> {
         self.reads += 1;
+        self.read.insert((thing, page));
         if self.fails {
             return Err(());
         }
@@ -261,26 +264,34 @@ struct Ask<'a> {
 }
 /// The three questions, from the log or from chapters and the log. How many steps they took.
 fn ask(q: &Ask, log: &Log, m: &mut Mem, mut kept: Option<&mut Kept>) -> ([Said; 3], u64) {
-    let (mut steps, mut c, mut bytes) = (0, memory(), kept.as_ref().map_or(vec![], |k| longest(k)));
-    macro_rules! source {
-        () => {
-            match &kept {
-                Some(k) => Source::new(log, &k.0, &mut bytes, &mut c),
-                None => log.into(),
-            }
-            .with(q.tables)
-        };
+    let mut steps = 0;
+    (std::array::from_fn(|run| one(run, q, log, m, kept.as_deref_mut(), &mut steps)), steps)
+}
+/// One of them: the counts, the list, or the pairs.
+fn one(run: usize, q: &Ask, log: &Log, m: &mut Mem, kept: Option<&mut Kept>, steps: &mut u64) -> Said {
+    let (mut c, mut bytes) = (memory(), kept.as_ref().map_or(vec![], |k| longest(k)));
+    let from = match &kept {
+        Some(k) => Source::new(log, &k.0, &mut bytes, &mut c),
+        None => log.into(),
     }
-    let (mut table, mut values) = (vec![Group { count: 5, ..Group::default() }; 400], vec![Value::default(); if q.how.distinct.is_some() { 4_000 } else { 0 }]);
-    let a = Run::count(source!(), q.right, &q.which, q.how, &mut table, &mut values, KEY, q.budget);
-    let a = go(a, log, m, kept.as_deref_mut(), &mut steps).map(|a| (a, Rows::Groups(table)));
-    let mut list = vec![None; q.places];
-    let b = Run::events(source!(), q.right, &q.which, &mut list, q.budget);
-    let b = go(b, log, m, kept.as_deref_mut(), &mut steps).map(|a| (a, Rows::Events(list)));
-    let mut list = vec![Pair::default(); 4_000];
-    let p = Run::pairs(source!(), q.right, &q.side, &q.which, q.within, &mut list, q.budget);
-    let p = go(p, log, m, kept.as_deref_mut(), &mut steps).map(|a| (a, Rows::Pairs(list)));
-    ([a, b, p], steps)
+    .with(q.tables);
+    match run {
+        0 => {
+            let (mut table, mut values) = (vec![Group { count: 5, ..Group::default() }; 400], vec![Value::default(); if q.how.distinct.is_some() { 4_000 } else { 0 }]);
+            let a = Run::count(from, q.right, &q.which, q.how, &mut table, &mut values, KEY, q.budget);
+            go(a, log, m, kept, steps).map(|a| (a, Rows::Groups(table)))
+        }
+        1 => {
+            let mut list = vec![None; q.places];
+            let a = Run::events(from, q.right, &q.which, &mut list, q.budget);
+            go(a, log, m, kept, steps).map(|a| (a, Rows::Events(list)))
+        }
+        _ => {
+            let mut list = vec![Pair::default(); 4_000];
+            let a = Run::pairs(from, q.right, &q.side, &q.which, q.within, &mut list, q.budget);
+            go(a, log, m, kept, steps).map(|a| (a, Rows::Pairs(list)))
+        }
+    }
 }
 
 fn random<'a>(r: &mut Rng, tests: &'a mut Vec<Test>, kinds: &'a [Kind], tenant: u16) -> Ask<'a> {
@@ -456,7 +467,7 @@ fn a_question_reads_only_what_it_needs() {
     let base = Ask { right, which: ALL, how, side, within: 1, places: 9, budget: 100_000, tables: &[] };
     let (all, pages) = size(&mut kept);
     let rows = kept.0.rows().to_vec();
-    // the blocks and the pages that `Run::count` reads; the pages are what it said before
+    // the blocks and the pages that `Run::count` reads; it said before how many pages it can be at most
     let many: Vec<(u32, u32)> = (0..90).map(|n| (6_000 + n, 1)).collect();
     let tables = [Table { field: Field::Device, rows: &[(999, 1), (1_000, 2), (5_001, 1)] }, Table { field: Field::Device, rows: &many }];
     let mut need = |which: Which| {
@@ -466,24 +477,27 @@ fn a_question_reads_only_what_it_needs() {
             other => panic!("{:?}", other.err()),
         };
         let mut run = Run::count::<()>(Source::new(&log, &kept.0, &mut bytes, &mut c).with(&tables), right, &which, how, &mut table, &mut [], KEY, said).unwrap();
-        kept.1.reads = 0;
+        (kept.1.reads, kept.1.read) = (0, BTreeSet::new());
         while !run.older(&kept.0, &mut kept.1).unwrap() {
             steps += 1;
         }
-        assert_eq!(kept.1.reads + 1, said, "and the one page of the log that no chapter has");
+        assert!(kept.1.reads < said, "and the one page of the log that no chapter has");
+        assert_eq!(kept.1.read.len() as u64, kept.1.reads, "no page twice");
         // the last step of each chapter finds that there is nothing more
         let read = rows.iter().filter(|r| r.times.needed(which.from, which.to)).count() as u64;
         (steps + u64::from(read > 0) - read - kept.1.reads, kept.1.reads)
     };
     let t = |field, low, high, not| [Test { field, low, high, not }];
     let flow = Which { kinds: &[Kind::Flow], ..ALL };
-    let of_flow = need(flow).0;
-    assert_eq!((need(ALL), of_flow * 5), ((all, pages), all), "the other kinds are left out");
+    let (of_flow, few) = need(flow);
+    let of_all = need(ALL);
+    assert_eq!((of_all.0, of_flow * 5), (all, all), "the other kinds are left out");
+    assert!(few < of_all.1 && of_all.1 < pages, "{few} {of_all:?} {pages}: nor are all columns read");
     assert!(of_flow >= 2);
     assert_eq!(need(Which { from: 5_000, ..flow }), (0, 0), "too late for any chapter: none is read");
     assert_eq!(need(Which { to: 1_001, ..flow }), (0, 0));
-    assert_eq!(need(Which { from: rows[1].times.first + 1, ..flow }), (1, rows[1].pages()));
-    assert_eq!(need(Which { to: 1_002, ..flow }).1, rows[0].pages(), "only the first chapter");
+    assert_eq!(need(Which { from: rows[1].times.first + 1, ..flow }).0, 1);
+    assert_eq!(need(Which { to: 1_002, ..flow }).0, 1, "only the first chapter");
     let mut cases = vec![];
     for (tests, skipped) in [
         (t(Field::Device, 5_001, u64::MAX, false), true),
@@ -508,7 +522,10 @@ fn a_question_reads_only_what_it_needs() {
         (t(Field::Joined(0), 2, 2, true), false),
         (t(Field::Joined(1), 1, 1, false), true),
     ] {
-        assert_eq!(need(Which { tests: &tests, ..flow }), (if skipped { 0 } else { of_flow }, pages), "{tests:?}");
+        let (blocks, read) = need(Which { tests: &tests, ..flow });
+        assert_eq!(blocks, if skipped { 0 } else { of_flow }, "{tests:?}");
+        // small chapters: a list may lie on a page that the counts need anyway
+        assert!(if skipped { read <= few } else { (few..pages).contains(&read) }, "{tests:?}: {read}, {few}");
         cases.push(tests);
     }
     for tests in &cases {
@@ -551,8 +568,14 @@ fn what_does_not_fit_is_refused_or_told() {
     // a page of a chapter is not there; its bytes are no chapter; a segment is none; a block is none
     let (rows, whole) = (kept.0.rows().to_vec(), bodies(&mut kept));
     let mut broken = copy(&kept);
-    broken.1.things.remove(&(rows[0].thing, rows[0].pages() - 1));
+    broken.1.things.remove(&(rows[0].thing, 0));
     assert_eq!(say(&base, &mut broken)[0], Ok((events - each[0], 1, false)));
+    // the last page has columns that only a list of the events asks for
+    let mut broken = copy(&kept);
+    broken.1.things.remove(&(rows[0].thing, rows[0].pages() - 1));
+    let said = say(&base, &mut broken);
+    let less = events - Body::open(&whole[0]).unwrap().segments().last().unwrap().unwrap().events as u64;
+    assert_eq!((said[0], said[1]), (Ok((events, 0, false)), Ok((less, 1, false))));
     let segments: Vec<Segment> = Body::open(&whole[0]).unwrap().segments().map(|s| s.unwrap()).collect();
     let front = whole[0].windows(segments[0].bytes().len()).position(|w| w == segments[0].bytes()).unwrap();
     let last = (0..segments[0].bytes().len()).rev().find(|i| {
@@ -585,6 +608,85 @@ fn what_does_not_fit_is_refused_or_told() {
     // a catalogue that goes further than the log
     let (short, mut n) = (Log::open(&mut Mem::default(), WHOLE).unwrap(), Mem::default());
     assert_eq!(ask(&base, &short, &mut n, Some(&mut kept)).0[0], Err(Stop::Question));
+}
+
+/// **What was not read is in no answer, and what could not be read is told.** Whatever lies in the pages that a question did not read, and in the memory
+/// before, its answer stays the same. Without any one of those that it read, it says that something is missing, and has no event that is not there.
+#[test]
+fn only_what_was_read_counts() {
+    let mut r = Rng(77);
+    let (mut unread, mut lost, mut fewer) = (0, 0, 0);
+    for round in 0..120 {
+        let [(whole, mut all), (log, mut m)] = both(&mut r, RING);
+        let (start, end) = (log.pages().start, log.pages().end);
+        if start == 0 {
+            continue;
+        }
+        let last = start + r.below(end - start);
+        let kept = seal(&whole, &mut all, 7, &[1 + r.below(last), last], MOST);
+        for _ in 0..12 {
+            let kinds = [Kind::ALL[r.below(5) as usize]];
+            let mut tests = vec![];
+            let q = random(&mut r, &mut tests, &kinds, 7);
+            for run in 0..3 {
+                let mut said = |kept: &mut Kept| one(run, &q, &log, &mut m, Some(kept), &mut 0);
+                let mut k = copy(&kept);
+                k.1.read.clear();
+                let (want, read) = (said(&mut k), k.1.read);
+                let mut k = copy(&kept);
+                for (at, page) in k.1.things.iter_mut().filter(|(at, _)| kept.0.rows().iter().any(|r| r.thing == at.0) && !read.contains(at)) {
+                    page[..DATA].fill(0xa5 ^ at.1 as u8);
+                    unread += 1;
+                }
+                assert_eq!(said(&mut k), want, "round {round} {:?} {:?}", q.which, q.how);
+                let Ok((was, _)) = want else { continue };
+                let pages: Vec<_> = read.iter().filter(|at| kept.0.rows().iter().any(|r| r.thing == at.0)).collect();
+                if pages.is_empty() {
+                    continue;
+                }
+                let mut k = copy(&kept);
+                k.1.things.remove(pages[r.below(pages.len() as u64) as usize]);
+                let (now, _) = said(&mut k).unwrap();
+                assert!(now.damaged > was.damaged && now.events <= was.events, "round {round}: {was:?} {now:?}");
+                lost += 1;
+                fewer += u32::from(now.events < was.events);
+            }
+        }
+    }
+    println!("{unread} pages that were not read changed nothing; {lost} times one was lost, {fewer} times events with it");
+    assert!(unread > 1_000 && lost > 1_000 && fewer > 100);
+}
+
+/// A chapter so long that its pages are read two at a time. Without the first of two, the second does not make it whole.
+#[test]
+fn a_very_long_chapter() {
+    let (mut r, mut m, mut i) = (Rng(5), Mem::default(), Intake::<64>::new());
+    let mut log = Log::open(&mut m, 9_000).unwrap();
+    for at in 1..=140_000u64 {
+        let e = Event { kind: Kind::Flow, schema: 1, clock: Clock::Network, start: 1, seq: at, occurred: 1_000 + at, device: 1 + at as u32 % 40, body: std::array::from_fn(|_| (r.below(1 << 31) << 1) as u32) };
+        assert_eq!(i.take(&Writer::new(0, 7, true, &Kind::ALL), &e.write(), at), Taken::Kept);
+        if at % 16 == 0 {
+            log.save(&mut m, &mut i, at).unwrap();
+        }
+    }
+    let mut kept = seal(&log, &mut m, 7, &[log.pages().end - 1], MOST);
+    let row = kept.0.rows()[0];
+    assert!(row.pages() > hsde_store::partly::PARTS, "{}", row.pages());
+    let how = Count { by: [Some(Field::Device), None, None], sum: Some(7), distinct: None, order: Order::Key };
+    let q = Ask { right: Right::new(7, &Kind::ALL, &[0]), which: Which { kinds: &[Kind::Flow], ..ALL }, how, side: Side { kinds: &[Kind::Flow], tests: &[] }, within: 1, places: 9, budget: 100_000, tables: &[] };
+    let want = one(0, &q, &log, &mut m, None, &mut 0);
+    assert_eq!(want.as_ref().unwrap().0.events, 140_000);
+    assert_eq!(one(0, &q, &log, &mut m, Some(&mut kept), &mut 0), want);
+    let read = kept.1.read.clone();
+    assert!((read.len() as u64) < row.pages() / 2, "{} of {}", read.len(), row.pages());
+    // the blocks of a column lie side by side, and a page can have a whole small column: at most the events of one segment go with it
+    for page in read.iter().filter(|p| p.1 > 20).step_by(read.len() / 20) {
+        let mut k = copy(&kept);
+        k.1.things.remove(page);
+        let (now, _) = one(0, &q, &log, &mut m, Some(&mut k), &mut 0).unwrap();
+        let all = want.as_ref().unwrap().0.events;
+        assert!(now.damaged == 1 && now.events < all && now.events + MOST as u64 >= all, "{page:?}: {now:?}");
+    }
 }
 
 /// A page that is still being filled is not sealed, and nothing happens to the sealer.
@@ -877,8 +979,14 @@ fn chapters_that_change_meanwhile() {
         said.map(|a| (a.unwrap().events, a.unwrap().damaged))
     };
     let all = Ok((300 * 5, 0));
-    // steps for the first chapter: its pages, its blocks, and one that finds no more
-    let long = rows[0].pages() as usize + 5 + 1;
+    // steps for the first chapter: as many as come before the first page of the second one
+    let long = {
+        let mut k = copy(&kept);
+        let (mut c, mut bytes, mut table) = (memory(), longest(&k), [Group::default(); 9]);
+        let mut run = Run::count::<()>(Source::new(&log, &k.0, &mut bytes, &mut c), right, &ALL, how, &mut table, &mut [], KEY, 999).unwrap();
+        (0..).find(|_| { run.older(&k.0, &mut k.1).unwrap(); k.1.read.contains(&(rows[1].thing, 0)) }).unwrap()
+    };
+    assert!(long > 5 + 1);
     assert_eq!(read(none, 0), all);
     for n in 0..long {
         assert_eq!(read(one, n), Err(Stop::Overtaken), "{n}");

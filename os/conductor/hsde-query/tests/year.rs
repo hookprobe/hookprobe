@@ -125,11 +125,15 @@ fn names_stay_where_they_are() {
         let mut names = vec![];
         for row in y.c.rows() {
             let bytes = y.c.read(&mut y.d, row, &mut m.bytes).unwrap();
-            let end = hsde_store::chapter::events_end(bytes, row.len);
-            assert!(end < row.len);
+            // the table of parts says that the places are the last one, and how long they are
+            let u32_at = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+            let last = 16 + 8 * (u32_at(8) as usize - 1);
+            assert!(bytes[last] == 3 && u32_at(last + 4) > 0);
+            let end = row.len - u64::from(u32_at(last + 4));
             names.extend((end.div_ceil(hsde_store::seal::DATA as u64)..row.pages()).map(|p| (row.thing, p)));
         }
         assert!(names.len() > 9 && y.c.rows().iter().any(|r| r.pages() > 20));
+        let mut read = [0; 2];
         for lost in [false, true] {
             if lost {
                 names.iter().for_each(|(thing, page)| drop(y.d.under.pages.remove(&(true, *thing, *page)).unwrap()));
@@ -142,7 +146,9 @@ fn names_stay_where_they_are() {
             let a = run(&mut y, "events of each device", r);
             assert_eq!(m.table[..a.rows].iter().map(|g| ((TENANT, g.key[0] as u32), g.count)).collect::<std::collections::BTreeMap<_, _>>(), plain);
             let log = y.log.pages().end - y.c.sealed();
-            assert_eq!(y.d.under.n.got, y.c.pages() + log - names.len() as u64);
+            read[usize::from(lost)] = y.d.under.n.got;
+            assert!(y.d.under.n.got < (y.c.pages() + log - names.len() as u64) * 9 / 10, "nor are the columns that nobody asked for");
         }
+        assert_eq!(read[0], read[1]);
     }).join().unwrap());
 }

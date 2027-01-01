@@ -29,6 +29,7 @@
 use crate::intake::{Clock, Event, Kind, BODY};
 use crate::log::{named, Saved};
 use crate::pack::{self, Values, BLOCK};
+use crate::partly::Partly;
 
 /// The most events of one segment.
 pub const MOST: usize = 65_536;
@@ -107,6 +108,10 @@ pub enum SegmentError {
     Damaged,
     /// Made by another version of HSDE, most likely a newer one: a name, a part, a kind or a schema that this one does not know.
     Layout,
+    /// This part of the chapter has to be read first. Only from what was opened with a [`Partly`].
+    Wanted(u16),
+    /// It lies in a part of the chapter that cannot be read. Only from what was opened with a [`Partly`].
+    Lost,
 }
 use SegmentError::{Damaged, Events, Layout, Room};
 
@@ -183,6 +188,9 @@ impl Out<'_> {
     }
 }
 
+fn rising(list: &[[u8; 4]]) -> bool {
+    list.is_sorted_by(|a, b| u32::from_le_bytes(*a) < u32::from_le_bytes(*b))
+}
 /// The place of `v` in a sorted list of `n` numbers.
 fn find(list: &[[u8; 4]], v: u32) -> Option<usize> {
     list.binary_search_by_key(&v, |x| u32::from_le_bytes(*x)).ok()
@@ -278,6 +286,8 @@ pub fn write(events: &[Numbered], sort: &mut [u32], out: &mut [u8]) -> Result<us
 #[derive(Clone, Copy, Debug)]
 pub struct Segment<'a> {
     bytes: &'a [u8],
+    /// What is there of the chapter, and where this segment begins in it. `None`: all is there.
+    partly: Option<(&'a Partly, usize)>,
     pub tenant: u16,
     pub kind: Kind,
     schema: u8,
@@ -288,11 +298,19 @@ pub struct Segment<'a> {
 
 impl<'a> Segment<'a> {
     pub fn open(bytes: &'a [u8]) -> Result<Segment<'a>, SegmentError> {
-        let head: &[u8; HEAD] = bytes.first_chunk().ok_or(Damaged)?;
+        Segment::make(bytes, None)
+    }
+    /// One that begins at byte `at` of a chapter of which only some parts are there. **Only its front is read here.** A list is looked at when
+    /// somebody needs it, and a column that nobody needs may be damaged or missing without a word. [`Segment::has`] then trusts that a list is sorted: it looks at a few of its numbers only.
+    pub fn open_partly(bytes: &'a [u8], partly: &'a Partly, at: usize) -> Result<Segment<'a>, SegmentError> {
+        Segment::make(bytes, Some((partly, at)))
+    }
+    fn make(bytes: &'a [u8], partly: Option<(&'a Partly, usize)>) -> Result<Segment<'a>, SegmentError> {
+        let s = Segment { bytes, partly, tenant: 0, kind: Kind::Flow, schema: 0, events: 0, times: Times::NONE };
+        let head: &[u8; HEAD] = s.get(0, HEAD)?.first_chunk().ok_or(Damaged)?;
         if named(head, NAME) == Some(false) {
             return Err(Layout);
         }
-        let s = Segment { bytes, tenant: 0, kind: Kind::Flow, schema: 0, events: 0, times: Times::NONE };
         let (events, used) = (s.u32(8)? as usize, s.u32(12)? as usize);
         let [t0, t1, kind, schema] = s.u32(16)?.to_le_bytes();
         if !head.starts_with(NAME) || !(1..=MOST).contains(&events) {
@@ -300,7 +318,7 @@ impl<'a> Segment<'a> {
         }
         let kind = Kind::ALL.into_iter().find(|k| *k as u8 == kind && schema == 1).ok_or(Layout)?;
         let times = Times { first: s.u64(24)?, last: s.u64(32)?, undated: s.u32(20)? };
-        let s = Segment { bytes: bytes.get(..used).ok_or(Damaged)?, tenant: u16::from_le_bytes([t0, t1]), kind, schema, events, times };
+        let s = Segment { bytes: bytes.get(..used).ok_or(Damaged)?, partly, tenant: u16::from_le_bytes([t0, t1]), kind, schema, events, times };
         // the front is read once here, so that a question can rely on it
         let mut all = Times::NONE;
         for b in 0..s.blocks() {
@@ -311,8 +329,8 @@ impl<'a> Segment<'a> {
             }
         }
         for c in 0..COLUMNS {
-            let rising = |l: &[[u8; 4]]| l.is_sorted_by(|a, b| u32::from_le_bytes(*a) < u32::from_le_bytes(*b));
-            if s.list(c)?.is_some_and(|l| c < FIXED || !rising(l)) {
+            let listed = s.place(c)?.is_some();
+            if listed && (c < FIXED || partly.is_none() && !s.list(c)?.is_some_and(rising)) {
                 return Err(Damaged);
             }
         }
@@ -320,7 +338,15 @@ impl<'a> Segment<'a> {
     }
 
     fn part<const L: usize>(&self, at: usize) -> Result<[u8; L], SegmentError> {
-        self.bytes.get(at..).and_then(|b| b.first_chunk()).copied().ok_or(Damaged)
+        self.get(at, L)?.first_chunk().copied().ok_or(Damaged)
+    }
+    /// So many bytes from `at`. **Every byte of a segment is read through here.**
+    fn get(&self, at: usize, len: usize) -> Result<&'a [u8], SegmentError> {
+        let bytes = at.checked_add(len).and_then(|to| self.bytes.get(at..to)).ok_or(Damaged)?;
+        if let Some((partly, base)) = self.partly {
+            partly.look(base + at..base + at + len)?;
+        }
+        Ok(bytes)
     }
     fn u32(&self, at: usize) -> Result<u32, SegmentError> {
         self.part(at).map(u32::from_le_bytes)
@@ -349,21 +375,34 @@ impl<'a> Segment<'a> {
         Ok(Times { first: self.u64(at)?, last: self.u64(at + 8)?, undated: self.u32(at + 16)? })
     }
 
-    /// The sorted list of a column, if it has one.
-    fn list(&self, c: usize) -> Result<Option<&'a [[u8; 4]]>, SegmentError> {
+    /// Where the list of a column lies, if it has one, and how many numbers it has.
+    fn place(&self, c: usize) -> Result<Option<(usize, usize)>, SegmentError> {
         let (n, at) = (self.u32(HEAD + 8 * c)? as usize, self.u32(HEAD + 8 * c + 4)? as usize);
         if n == 0 {
             return Ok(None);
         }
         let end = n.checked_mul(4).and_then(|l| l.checked_add(at)).ok_or(Damaged)?;
-        self.bytes.get(at..end).map(|l| Some(l.as_chunks().0)).ok_or(Damaged)
+        if end <= self.bytes.len() { Ok(Some((at, n))) } else { Err(Damaged) }
+    }
+    /// The sorted list of a column, if it has one.
+    fn list(&self, c: usize) -> Result<Option<&'a [[u8; 4]]>, SegmentError> {
+        let Some((at, n)) = self.place(c)? else { return Ok(None) };
+        let list = self.get(at, 4 * n)?.as_chunks().0;
+        // what lies there whole was looked at when it was opened
+        if self.partly.is_none() || rising(list) { Ok(Some(list)) } else { Err(Damaged) }
     }
 
     /// Is a number from `low` to `high` in the column anywhere in the segment? `None`: the column has no list, only reading it
     /// tells.
     pub fn has(&self, column: Column, low: u32, high: u32) -> Result<Option<bool>, SegmentError> {
-        let list = self.list(column.at().ok_or(Damaged)?)?;
-        Ok(list.map(|l| l.get(l.partition_point(|x| u32::from_le_bytes(*x) < low)).is_some_and(|x| u32::from_le_bytes(*x) <= high)))
+        let Some((at, n)) = self.place(column.at().ok_or(Damaged)?)? else { return Ok(None) };
+        // number by number, so that of a long list only the pages on the way are read
+        let (mut from, mut to) = (0, n);
+        while from < to {
+            let half = from + (to - from) / 2;
+            if self.u32(at + 4 * half)? < low { from = half + 1 } else { to = half }
+        }
+        Ok(Some(from < n && self.u32(at + 4 * from)? <= high))
     }
 
     /// Unpack one column of a block; how many numbers. After an error `out` holds nothing of use.
@@ -376,7 +415,8 @@ impl<'a> Segment<'a> {
             return Err(Damaged);
         }
         let at = self.u32(LISTS + self.blocks() * TIMES + (block * COLUMNS + c) * 4)? as usize;
-        let (n, _) = pack::unpack(self.bytes.get(at..).ok_or(Damaged)?, out).map_err(|_| Damaged)?;
+        let long = pack::need(&self.part(at)?);
+        let (n, _) = pack::unpack(self.get(at, long)?, out).map_err(|_| Damaged)?;
         if n != self.len(block) {
             return Err(Damaged);
         }

@@ -16,8 +16,8 @@
 //! - **The right comes from the caller, never from the question.** [`Right`] names the tenant, the kinds and the sources. A
 //!   question for more is refused; it is not answered with less. Nothing of another tenant changes a number in the answer, except
 //!   through the shared ring: how far back it reaches, and which of its pages are damaged.
-//! - **The cost is known before the start.** The most pages it may read are compared with the budget first; those that have only names of places
-//!   are counted there and not read. The memory is the caller's.
+//! - **The cost is known before the start.** The most pages it may read are compared with the budget first; of a chapter
+//!   only the pages are read that the question looks at ([`hsde_store::partly`]), so it is often far less. The memory is the caller's.
 //! - **One page or one block a step.** The caller may do something else in between, or drop the run. Saves may go on meanwhile: the
 //!   answer stands for the moment of the start.
 //! - **A part is never given out as the whole.** Too many groups, or a page that a save has taken over meanwhile, end the run with
@@ -30,11 +30,11 @@
 
 use core::hash::Hasher;
 use hsde_store::catalogue::{Catalogue, CatalogueError, Row, Shelf};
-use hsde_store::chapter::{events_end, Body, Note, Place};
+use hsde_store::chapter::{Body, Note, Place};
 use hsde_store::intake::{BODY, Clock, Kind, Many, SOURCES};
 use hsde_store::log::{Entry, Log, LogError, Page, Saved, Store};
-use hsde_store::seal::DATA;
-use hsde_store::segment::{Among, Column, Columns, Numbered, Segment, Want};
+use hsde_store::partly::Partly;
+use hsde_store::segment::{Among, Column, Columns, Numbered, Segment, SegmentError, Want};
 
 /// Tests in one question; all of them must hold.
 pub const TESTS: usize = 4;
@@ -356,6 +356,11 @@ struct Fit<'a> {
     tables: &'a [Table<'a>],
 }
 
+/// Is it true of one of them? An error before that ends it.
+fn any<T, E>(mut of: impl Iterator<Item = T>, is: impl Fn(T) -> Result<bool, E>) -> Result<bool, E> {
+    of.try_fold(false, |found, t| Ok(found || is(t)?))
+}
+
 /// Up to so many numbers of a table are looked for one by one before a segment is read, and only their span above that.
 const FEW: usize = 64;
 
@@ -393,23 +398,26 @@ impl<'a> Fit<'a> {
                 _ => true,
             })
     }
-    /// May an event that fits be in this segment? Its lists know, without reading a block.
-    fn segment(&self, s: &Segment) -> bool {
+    /// May an event that fits be in this segment? Its lists know, without reading a block. `Err`: this part of the chapter is needed for that.
+    fn segment(&self, s: &Segment) -> Result<bool, u16> {
         let there = |t: &Test| {
-            let Some(column) = t.field.column(self.tables) else { return true };
-            let has = |low, high| s.has(column, low, high).ok().flatten().unwrap_or(true);
+            let Some(column) = t.field.column(self.tables) else { return Ok(true) };
+            let has = |low, high| match s.has(column, low, high) {
+                Err(SegmentError::Wanted(part)) => Err(part),
+                // a list that cannot be read: reading the blocks will tell
+                has => Ok(has.ok().flatten().unwrap_or(true)),
+            };
             if matches!(t.field, Field::Joined(_)) {
                 return match self.listed(t) {
-                    None => true,
-                    Some(rows) if rows.clone().count() <= FEW => rows.into_iter().any(|n| has(n, n)),
-                    Some(rows) => rows.clone().min().zip(rows.max()).is_some_and(|(low, high)| has(low, high)),
+                    None => Ok(true),
+                    Some(rows) if rows.clone().count() <= FEW => any(rows.into_iter(), |n| has(n, n)),
+                    Some(rows) => any(rows.clone().min().zip(rows.max()).into_iter(), |(low, high)| has(low, high)),
                 };
             }
-            let (Ok(low), high) = (u32::try_from(t.low), u32::try_from(t.high).unwrap_or(u32::MAX)) else { return t.not };
-            // a list that cannot be read: reading the blocks will tell
-            t.not || has(low, high)
+            let (Ok(low), high) = (u32::try_from(t.low), u32::try_from(t.high).unwrap_or(u32::MAX)) else { return Ok(t.not) };
+            if t.not { Ok(true) } else { has(low, high) }
         };
-        self.of(s.kind) && self.tests.iter().flatten().all(there)
+        Ok(self.of(s.kind) && !any(self.tests.iter().flatten(), |t| there(t).map(|there| !there))?)
     }
     /// The numbers whose label passes the test. `None`: one that is not in the table passes too.
     fn listed(&self, t: &Test) -> Option<impl Iterator<Item = u32> + Clone + 'a> {
@@ -450,12 +458,22 @@ struct Older<'a> {
 /// The chapter that is being read.
 struct Now {
     row: Row,
-    /// Its next page.
-    page: u64,
+    /// What is there of it, the part that is being read, and the next page of that.
+    partly: Partly,
+    reading: Option<(u16, u64)>,
     noted: bool,
     /// Its next segment, and the next block of that.
     segment: (usize, usize),
     block: usize,
+}
+
+/// How a step in a chapter ended.
+enum Go {
+    /// A block was counted.
+    On,
+    /// This part of the chapter has to be read first.
+    Read(u16),
+    Done,
 }
 
 /// A question under way.
@@ -649,32 +667,47 @@ impl<'a> Run<'a> {
                     return Err(Stop::Overtaken);
                 }
                 let Some(row) = rows.next() else { return Ok(()) };
-                o.now.insert(Now { row: *row, page: 0, noted: false, segment: (0, 0), block: 0 })
+                o.now.insert(Now { row: *row, partly: Partly::new(row.pages()), reading: None, noted: false, segment: (0, 0), block: 0 })
             }
         };
         if !catalogue.rows().contains(&now.row) {
             return Err(Stop::Overtaken);
         }
-        let mut there = true;
-        // the names of places are never looked at here, so their pages stay where they are
-        let got = usize::try_from(now.page.saturating_mul(DATA as u64)).unwrap_or(usize::MAX).min(now.row.len as usize);
-        let need = events_end(o.room.bytes.get(..got).unwrap_or(&[]), now.row.len).div_ceil(DATA as u64);
-        if now.page < need {
-            match catalogue.page(shelf, &now.row, now.page, o.room.bytes) {
-                Ok(()) => {
-                    now.page += 1;
+        if now.reading.is_none() {
+            match self.go(now, o.room.bytes, o.room.block, catalogue)? {
+                Go::On => return Ok(()),
+                Go::Read(part) => now.reading = Some((part, now.partly.pages(part).start)),
+                Go::Done => {
+                    (o.after, o.left, o.now) = ((now.row.to, now.row.loud), o.left - 1, None);
                     return Ok(());
                 }
-                Err(CatalogueError::Shelf(e)) => return Err(Stop::Store(e)),
-                Err(CatalogueError::Room) => return Err(Stop::Memory(now.row.len)),
-                Err(_) => there = false,
             }
         }
-        let bytes = o.room.bytes.get(..now.row.len as usize).unwrap_or(&[]);
-        match Body::open(bytes) {
-            Ok(body) if there => {
-                if !now.noted {
-                    now.noted = true;
+        let Some((part, page)) = now.reading else { return Ok(()) };
+        let whole = match catalogue.page(shelf, &now.row, page, o.room.bytes) {
+            Ok(()) => true,
+            Err(CatalogueError::Shelf(e)) => return Err(Stop::Store(e)),
+            Err(CatalogueError::Room) => return Err(Stop::Memory(now.row.len)),
+            Err(_) => false,
+        };
+        self.answer.damaged += u64::from(!whole);
+        now.reading = (whole && page + 1 < now.partly.pages(part).end).then_some((part, page + 1));
+        if now.reading.is_none() {
+            now.partly.came(part, whole);
+        }
+        Ok(())
+    }
+
+    /// Go on with a chapter as far as what is there of it allows.
+    fn go<E, const N: usize>(&mut self, now: &mut Now, bytes: &[u8], memory: &mut Columns, catalogue: &Catalogue<N>) -> Result<Go, Stop<E>> {
+        let partly = now.partly;
+        let body = match Body::open_partly(bytes.get(..now.row.len as usize).unwrap_or(&[]), &partly) {
+            Ok(body) => body,
+            Err(e) => return Ok(self.without(e).unwrap_or(Go::Done)),
+        };
+        if !now.noted {
+            match body.noted() {
+                Ok(()) => {
                     // when it goes later, the question ends as overtaken
                     let apart = catalogue.rows().iter().any(|r| r.loud && (r.tenant, r.to) == (now.row.tenant, now.row.to));
                     for n in body.notes() {
@@ -685,14 +718,22 @@ impl<'a> Run<'a> {
                         }
                     }
                 }
-                if self.block(&body, now, o.room.block)? {
-                    return Ok(());
+                Err(e) => if let Some(read) = self.without(e) {
+                    return Ok(read);
                 }
             }
+            now.noted = true;
+        }
+        self.block(&body, now, memory)
+    }
+    /// What to read, when that is all that is missing. Anything else is counted here, but a page that cannot be read was counted when it did not come.
+    fn without(&mut self, e: SegmentError) -> Option<Go> {
+        match e {
+            SegmentError::Wanted(part) => return Some(Go::Read(part)),
+            SegmentError::Lost => {}
             _ => self.answer.damaged += 1,
         }
-        (o.after, o.left, o.now) = ((now.row.to, now.row.loud), o.left - 1, None);
-        Ok(())
+        None
     }
 
     /// The columns that [`Run::event`] looks at.
@@ -708,29 +749,45 @@ impl<'a> Run<'a> {
         }
     }
 
-    /// Read the next block that the question needs. `false`: there is none left.
-    fn block<E>(&mut self, body: &Body, now: &mut Now, memory: &mut Columns) -> Result<bool, Stop<E>> {
+    /// Count the next block that the question needs.
+    fn block<E>(&mut self, body: &Body, now: &mut Now, memory: &mut Columns) -> Result<Go, Stop<E>> {
         while let Some((segment, next)) = body.segment(now.segment) {
-            if let Ok(s) = segment {
-                let fits = self.fit.segment(&s) || matches!(&self.rows, Rows::Pairs { then, .. } if then.segment(&s));
-                // times that cannot be read: reading the block will tell
-                let needed = |b: &usize| s.times(*b).map_or(true, |t| t.needed(self.from, self.to));
-                if let Some(b) = (now.block..s.blocks()).find(|b| fits && needed(b)) {
-                    now.block = b + 1;
-                    // either half of a pair will do, so its tests wait for the whole event
-                    let (fit, both) = (self.fit, matches!(self.rows, Rows::Pairs { .. }));
-                    match s.pick(b, self.want(), &mut fit.among().filter(|_| !both), memory) {
-                        Ok(mut events) => events.try_for_each(|n| self.event(&n))?,
-                        Err(_) => self.answer.damaged += 1,
+            match segment {
+                Ok(s) if self.fit.of(s.kind) || matches!(&self.rows, Rows::Pairs { then, .. } if then.of(s.kind)) => {
+                    // times that cannot be read: reading the block will tell
+                    let needed = |b: &usize| s.times(*b).map_or(true, |t| t.needed(self.from, self.to));
+                    let block = (now.block..s.blocks()).find(needed);
+                    // its lists are only asked when its times do not rule it out
+                    let fits = match (block, &self.rows) {
+                        (None, _) => Ok(false),
+                        (_, Rows::Pairs { then, .. }) => self.fit.segment(&s).and_then(|first| Ok(first || then.segment(&s)?)),
+                        _ => self.fit.segment(&s),
+                    };
+                    match (block, fits) {
+                        (_, Err(part)) => return Ok(Go::Read(part)),
+                        (Some(b), Ok(true)) => {
+                            // either half of a pair will do, so its tests wait for the whole event
+                            let (fit, both) = (self.fit, matches!(self.rows, Rows::Pairs { .. }));
+                            match s.pick(b, self.want(), &mut fit.among().filter(|_| !both), memory) {
+                                Ok(mut events) => events.try_for_each(|n| self.event(&n))?,
+                                Err(e) => if let Some(read) = self.without(e) {
+                                    return Ok(read);
+                                }
+                            }
+                            now.block = b + 1;
+                            return Ok(Go::On);
+                        }
+                        _ => {}
                     }
-                    return Ok(true);
                 }
-            } else {
-                self.answer.damaged += 1;
+                Ok(_) => {}
+                Err(e) => if let Some(read) = self.without(e) {
+                    return Ok(read);
+                }
             }
             (now.segment, now.block) = (next, 0);
         }
-        Ok(false)
+        Ok(Go::Done)
     }
 
     /// Read the next page of the log. The answer after the last one.

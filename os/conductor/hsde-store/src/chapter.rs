@@ -25,6 +25,7 @@ use crate::intake::{Clock, Loss, Many, SOURCES};
 use crate::log::{get, named, put, u32_at, u64_at, Entry, Log, LogError, Page, Store, ENTRY};
 use crate::log::Saved;
 use crate::named::Named;
+use crate::partly::Partly;
 use crate::segment::{Numbered, Segment, SegmentError, Times};
 
 /// Something that an answer has to tell, with the first and last time it may lie at, in milliseconds since 1970. `None`: nobody
@@ -374,14 +375,6 @@ pub fn write_named(segments: &[&[u8]], notes: &[Note], places: &[u8], out: &mut 
     Some(used)
 }
 
-/// How many of a chapter's first bytes a reader needs who does not ask for its places, from as many as are there already. All `len`, while that cannot be told.
-/// [`Body::open`] still wants a slice of the whole length; what stands behind them does not matter then.
-pub fn events_end(start: &[u8], len: u64) -> u64 {
-    match places_at(start, len) {
-        Some(Ok(r)) if !r.is_empty() => r.start,
-        _ => len,
-    }
-}
 /// Where the places lie in a chapter, from its first bytes: `Ok(from..to)`, or how many of the first bytes are needed to tell.
 /// `None`: these are no first bytes of a chapter.
 pub(crate) fn places_at(start: &[u8], len: u64) -> Option<Result<core::ops::Range<u64>, u64>> {
@@ -405,6 +398,10 @@ fn kind(part: &[u8; 8]) -> u8 {
 /// The bytes of a chapter, opened.
 #[derive(Clone, Copy, Debug)]
 pub struct Body<'a> {
+    /// What is there of it. `None`: all.
+    partly: Option<&'a Partly>,
+    /// Where the segments begin.
+    at: usize,
     /// What says how long each segment is.
     parts: &'a [[u8; 8]],
     segments: &'a [u8],
@@ -415,6 +412,18 @@ pub struct Body<'a> {
 impl<'a> Body<'a> {
     /// Exactly what [`write_body`] made.
     pub fn open(bytes: &'a [u8]) -> Result<Body<'a>, SegmentError> {
+        Body::make(bytes, None)
+    }
+    /// The same, when only some parts of it are there. `bytes` has the whole length. Call [`Body::noted`] before [`Body::notes`]; [`Body::times`]
+    /// and [`Body::places`] are not for this.
+    pub fn open_partly(bytes: &'a [u8], partly: &'a Partly) -> Result<Body<'a>, SegmentError> {
+        // before the first page is there this number may be anything, and it is that page that is asked for first; one that leads past the
+        // end is refused below
+        let parts = bytes.first_chunk::<HEAD>().map_or(0, |h| u32_at(h, 8) as usize);
+        partly.look(0..parts.saturating_mul(8).saturating_add(HEAD).min(bytes.len()))?;
+        Body::make(bytes, Some(partly))
+    }
+    fn make(bytes: &'a [u8], partly: Option<&'a Partly>) -> Result<Body<'a>, SegmentError> {
         if named(bytes, NAME) == Some(false) {
             return Err(SegmentError::Layout);
         }
@@ -444,7 +453,7 @@ impl<'a> Body<'a> {
             let (bytes, rest) = rest.split_at_checked(long(segments)?)?;
             let (notes, left) = rest.as_chunks();
             // the notes stand once, at the end, and only when there are some
-            (left.is_empty() && noted.iter().all(|p| kind(p) == NOTES) && noted.len() == usize::from(!notes.is_empty()) && long(noted)? == rest.len()).then_some(Body { parts: segments, segments: bytes, notes, places })
+            (left.is_empty() && noted.iter().all(|p| kind(p) == NOTES) && noted.len() == usize::from(!notes.is_empty()) && long(noted)? == rest.len()).then_some(Body { partly, at: HEAD + 8 * all, parts: segments, segments: bytes, notes, places })
         };
         open().ok_or(SegmentError::Damaged)
     }
@@ -461,7 +470,15 @@ impl<'a> Body<'a> {
     pub fn segment(&self, (i, from): (usize, usize)) -> Option<(Result<Segment<'a>, SegmentError>, (usize, usize))> {
         // `open` has added the lengths up
         let to = from.checked_add(u32_at(self.parts.get(i)?, 4) as usize)?;
-        Some((self.segments.get(from..to).ok_or(SegmentError::Damaged).and_then(Segment::open), (i + 1, to)))
+        Some((self.segments.get(from..to).ok_or(SegmentError::Damaged).and_then(|b| match self.partly {
+            Some(p) => Segment::open_partly(b, p, self.at + from),
+            None => Segment::open(b),
+        }), (i + 1, to)))
+    }
+    /// Are the notes there?
+    pub fn noted(&self) -> Result<(), SegmentError> {
+        let at = self.at + self.segments.len();
+        self.partly.map_or(Ok(()), |p| p.look(at..at + self.notes.len() * NOTE))
     }
     /// The times of everything in it, also of what its notes tell. What cannot be read counts as something without a time.
     pub fn times(&self) -> Times {
