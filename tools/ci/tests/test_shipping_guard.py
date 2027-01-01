@@ -44,6 +44,16 @@ class ShippingGuard(unittest.TestCase):
         self.assertFalse(sg.ALLOWED_KERNEL & set(sg.FORBIDDEN))
         self.assertTrue(set(sg.shipping_features().split(",")) <= sg.ALLOWED_KERNEL)
 
+    def test_a_cloud_image_has_its_own_list_and_no_test_part(self):
+        cloud = "kernel v0 (/k) |cloud,framefree,mcserve,mctls,netsvc,programs,sitepages,visitors,wpa3|\narch-aarch64 v0 (/a) |framefree,pci|\n"
+        pairs = sg.active(cloud)
+        self.assertEqual(sg.violations(pairs, cloud=True), [])
+        self.assertIn(("kernel", "framefree"), sg.violations(pairs))  # not for a device
+        self.assertIn(("arch-aarch64", "framefree"), sg.violations(pairs))
+        for crate, feat in [("kernel", "sitegate"), ("kernel", "scsigate"), ("kernel", "vmgate"), ("kernel", "apps"), ("hal", "apps"), ("kernel", "cm5"), ("kernel", "tomorrow")]:
+            bad = sg.active(cloud + f"{crate} v0 (/x) |{feat}|\n")
+            self.assertEqual(sg.violations(bad, cloud=True), [(crate, feat)])
+
     def test_unresolvable_graph_is_never_clean(self):
         self.assertEqual(self.run_tree(""), 2)
         self.assertEqual(self.run_tree("error: package `kernel` not found\n"), 2)

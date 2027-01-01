@@ -276,7 +276,7 @@ scsigate = ["visitors", "vmgate", "arch-aarch64/p15-write"]
 # The signed pages of a public website on a cloud machine (ADR 0097 A1). Only the gate has it until there is a server for visitors.
 sitepages = ["cloud", "hal/pagestore", "dep:fips205", "dep:heqk-site"]
 # ... and the website itself: requests are read by `el0-pages`, which comes with the image (ADR 0097 A1, ADR 0095).
-visitors = ["sitepages", "apps"]
+visitors = ["sitepages", "programs"]
 # Tests only, NEVER an image for anybody: a website signed for this build is put on an empty data disk, and its key is trusted.
 sitegate = ["visitors", "vmgate"]
 # QEMU gates, never shipped: QEMU's machine has no random numbers for its guest, so the root secret is made from the clock.
@@ -352,10 +352,12 @@ apgoldjob = ["apgolden"]
 # BENCH ONLY (Conductor sync note 2026-12-08 05:17Z): /api/planner/status and /api/planner/incidents/:id/explain
 # served by the device's own model, one Conductor job per press, job after job (the heap's job arena).
 planner = ["apmodel"]
+# A program in an address space of its own, its calls and its end (kernel/src/apps.rs). It installs, checks and starts nothing by itself.
+programs = ["framefree", "hal/programs"]
 # BENCH ONLY (ADR 0095, never shipped): programs that people install. hal::apps reads the package and its rights,
 # kernel/src/apps.rs runs it in its own address space with exactly those, and gives the memory back at its end
 # (`framefree`). Gates [P-app-host], [P-app-memory] (need HEQK_KEYDIR).
-apps = ["framefree", "hal/apps", "boot-abi/otaverify", "dep:fips205", "dep:heqk-site", "dep:chacha20poly1305"]
+apps = ["programs", "hal/apps", "boot-abi/otaverify", "dep:fips205", "dep:heqk-site", "dep:chacha20poly1305"]
 # Bench HTTP lens (Neuro web rules v5, observe-only; operator go 2026-12-09, bench only; never shipped): request heads
 # from the IDS entry points analysed in el0-httplens (its own address space, a third per-AS 2 MiB window block on the
 # CM5), v5's windows in fixed memory (hal::httplens::agg). /api/health shows counts only, no alerts. Gate [P-httplens].

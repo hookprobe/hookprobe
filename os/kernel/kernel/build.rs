@@ -117,10 +117,13 @@ fn main() {
         build_el0_crate(&dir, &std::env::var("OUT_DIR").unwrap(), "el0-stor", "el0stor-target", feat, "el0_stor.elf");
         println!("cargo:rerun-if-changed={}", std::path::Path::new(&dir).join("../hal/src/storabi.rs").display());
     }
+    // The page server of a public website, and of the gates above it
+    if (std::env::var("CARGO_FEATURE_APPS").is_ok() || std::env::var("CARGO_FEATURE_VISITORS").is_ok()) && std::env::var("CARGO_FEATURE_CM5").is_err() {
+        build_el0_crate(&dir, &std::env::var("OUT_DIR").unwrap(), "el0-pages", "el0pages-target", None, "el0_pages.elf");
+    }
     // ADR 0095 (bench): the test program for the host of installed programs, and its signed packages
     if std::env::var("CARGO_FEATURE_APPS").is_ok() && std::env::var("CARGO_FEATURE_CM5").is_err() {
         build_el0_crate(&dir, &std::env::var("OUT_DIR").unwrap(), "el0-apptest", "el0apptest-target", None, "el0_apptest.elf");
-        build_el0_crate(&dir, &std::env::var("OUT_DIR").unwrap(), "el0-pages", "el0pages-target", None, "el0_pages.elf");
         gen_test_site(&dir, &std::env::var("OUT_DIR").unwrap());
         gen_app_packages(&dir, &std::env::var("OUT_DIR").unwrap());
     }
@@ -1160,7 +1163,9 @@ fn gen_signed_pages(kdir: &str, out_dir: &str) {
         std::fs::copy(www.join(page), large.join(page)).expect("copy a page");
     }
     std::fs::write(large.join("large.png"), std::fs::read(www.join("picture.png")).expect("read a page").repeat(53)).expect("write a page");
-    for (name, generation, key, from) in [("one", "1", "key", &www), ("two", "2", "key", &www), ("other", "3", "otherkey", &www), ("large", "3", "key", &large)] {
+    let ten: Vec<(String, String)> = (4..14).map(|n| (format!("g{n}"), n.to_string())).collect(); // the website ten times more, for what a change leaves behind
+    let named = [("one", "1", "key", &www), ("two", "2", "key", &www), ("other", "3", "otherkey", &www), ("large", "3", "key", &large)];
+    for (name, generation, key, from) in named.into_iter().chain(ten.iter().map(|(name, n)| (name.as_str(), n.as_str(), "key", &www))) {
         let package = dir.join(format!("{name}.pkg"));
         let packed = tool("../../../tools/build/sitepack", "sitepack-target").arg("pack").arg(from).arg(&package).args(["--generation", generation, "--names", "www.example,site.example.org"]).status();
         assert!(packed.is_ok_and(|s| s.success()), "sitepack FAILED");

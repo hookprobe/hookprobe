@@ -1162,20 +1162,20 @@ pub mod devnum;
 #[cfg(any(test, feature = "pagekeys"))]
 pub mod pagekeys;
 /// ADR 0095: a program that people install, and the rights its signed package gives it (bench `apps`).
-#[cfg(any(test, feature = "apps"))]
+#[cfg(any(test, feature = "programs"))]
 pub mod apps;
 /// ADR 0095: the memory of an installed program and what it exchanges with the kernel (bench `apps`).
-#[cfg(any(test, feature = "apps"))]
+#[cfg(any(test, feature = "programs"))]
 pub mod appabi;
 /// ADR 0095 D4: which programs are installed, and which version of each runs (bench `apps`).
-#[cfg(any(test, feature = "apps"))]
+#[cfg(any(test, feature = "programs"))]
 pub mod appstore;
 /// ADR 0097 A1: two places for the pages of a website on the data disk (`cloud`).
 #[cfg(any(test, feature = "pagestore"))]
 pub mod pagestore;
-#[cfg(any(test, feature = "apps"))]
+#[cfg(any(test, feature = "programs"))]
 pub mod appweb;
-#[cfg(any(test, feature = "apps"))]
+#[cfg(any(test, feature = "programs"))]
 pub mod appdata;
 /// ADR 0061 M3/D3 (gap PS-27): the runtime frame pool's free bitmap. Behind the `framemap` feature (the kernel's bench
 /// `framefree`); the host tests always build it.

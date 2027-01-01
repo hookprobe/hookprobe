@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
-//! What the owner types or pastes at the serial console of a cloud machine (ADR 0097 D5, A1). It knows three things and no more:
-//! the line `certificate <name> [<name> ...]`, which asks for a request; a certificate as text; and the line
-//! `new identity <size>`, which gives the machine an empty data disk. All else is dropped.
+//! What the owner types or pastes at the serial console of a cloud machine (ADR 0097 D5, A1). It knows four things and no more:
+//! the line `certificate <name> [<name> ...]`, which asks for a request; `website certificate <name> [<name> ...]`, which asks for one with the key
+//! of the visitors' side; a certificate as text; and the line `new identity <size>`, which gives the machine an empty data disk. All else is dropped.
 
 /// Room for one certificate with its two marks; the largest that is kept has 5,500 letters.
 pub const ROOM: usize = 8192;
 const COMMAND: &str = "certificate ";
+const WEBSITE: &str = "website certificate ";
 const IDENTITY: &str = "new identity ";
 const BEGIN: &str = "-----BEGIN CERTIFICATE-----";
 const END: &str = "-----END CERTIFICATE-----";
@@ -15,6 +16,8 @@ pub enum Got<'a> {
     Nothing,
     /// The names, with spaces between them; not checked.
     Names(&'a str),
+    /// The same, for the website.
+    Website(&'a str),
     /// The size of the disk, as it was typed; not checked.
     Identity(&'a str),
     /// The text with both marks; not checked.
@@ -98,15 +101,17 @@ impl Paste {
             (self.inside, self.given) = (false, true);
             return core::str::from_utf8(&self.text[..self.n]).map_or(Got::Nothing, Got::Certificate);
         }
-        if !line.starts_with(COMMAND) && !line.starts_with(IDENTITY) {
+        if ![COMMAND, WEBSITE, IDENTITY].iter().any(|c| line.starts_with(c)) {
             self.clear();
             return Got::Nothing;
         }
         self.given = true;
         let line = core::str::from_utf8(&self.text[from..to]).unwrap_or("").trim();
-        match line.strip_prefix(IDENTITY) {
-            Some(size) => Got::Identity(size.trim()),
-            None => Got::Names(line.strip_prefix(COMMAND).unwrap_or("").trim()),
+        let after = |command| line.strip_prefix(command).map(str::trim);
+        match (after(IDENTITY), after(WEBSITE)) {
+            (Some(size), _) => Got::Identity(size),
+            (_, Some(names)) => Got::Website(names),
+            _ => Got::Names(after(COMMAND).unwrap_or("")),
         }
     }
 
@@ -133,6 +138,7 @@ mod tests {
             .filter_map(|b| match p.push(*b) {
                 Got::Nothing => None,
                 Got::Names(n) => Some(format!("names {n}")),
+                Got::Website(n) => Some(format!("website {n}")),
                 Got::Identity(n) => Some(format!("identity {n}")),
                 Got::Certificate(c) => Some(c.to_string()),
                 Got::TooLong => Some("too long".into()),
@@ -148,6 +154,15 @@ mod tests {
         assert_eq!(all(b"certifo\x7ficate a.bc\x08\n"), ["names a.b"]);
         assert_eq!(all(b"\x7f\x7fcertificate a.b\n"), ["names a.b"]);
         for other in ["certificate", "certificates a.b", "reboot", "", "Certificate a.b", "x certificate a.b"] {
+            assert!(all(format!("{other}\n").as_bytes()).is_empty(), "{other}");
+        }
+    }
+
+    #[test]
+    fn names_of_the_website() {
+        assert_eq!(all(b"website certificate example.org www.example.org\r\n"), ["website example.org www.example.org"]);
+        assert_eq!(all(b"  website certificate   a.b  \n"), ["website a.b"]);
+        for other in ["website certificate", "website  certificate a.b", "website a.b", "websitecertificate a.b", "my website certificate a.b"] {
             assert!(all(format!("{other}\n").as_bytes()).is_empty(), "{other}");
         }
     }

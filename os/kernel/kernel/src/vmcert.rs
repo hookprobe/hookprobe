@@ -7,16 +7,19 @@
 use super::*;
 use heqk_certreq as certreq;
 use heqk_certreq::paste::{Got, Paste};
+use heqk_rootsecret::certificate::{PLACES, WEBSITE as WEBSITE_PLACES};
 
 /// What `init_blob` has room for behind the key, the count and the length.
 const MOST: usize = 4096 - 36;
 const HOW: &str = "type here:  certificate <name> [<name> ...]   (for example: certificate example.org *.example.org)";
+#[cfg(feature = "visitors")]
+const HOW_WEBSITE: &str = "type here:  website certificate <name> [<name> ...]   (for example: website certificate example.org www.example.org)";
 
 impl TlsHost {
     fn request(&mut self, names: &str, text: &mut [u8; certreq::PEM_OUT]) -> Option<usize> {
         let mut input = [0u8; 32 + 1024];
         input.get_mut(32..32 + names.len())?.copy_from_slice(names.as_bytes());
-        let mut key = device_tls_scalar(0)?;
+        let mut key = device_tls_scalar(side!(self))?;
         input[..32].copy_from_slice(&key);
         let r = self.call(CMD_CERT_REQUEST, 0, &input[..32 + names.len()], 0);
         for x in input[..32].iter_mut().chain(key.iter_mut()) {
@@ -41,6 +44,11 @@ impl TlsHost {
         Some(r.plain_len)
     }
 
+    /// Where its certificate is kept.
+    fn places(&self) -> [u64; 2] {
+        if side!(self) == 0 { PLACES } else { WEBSITE_PLACES }
+    }
+
     /// From now on HTTPS answers with this certificate. `false`: the server refused it, and the last one is back.
     fn serve(&mut self, certificate: &[u8]) -> bool {
         if certificate.len() > MOST {
@@ -53,12 +61,18 @@ impl TlsHost {
         self.init_blob[36..36 + certificate.len()].copy_from_slice(certificate);
         self.init_len = 36 + certificate.len();
         self.init();
+        #[cfg(feature = "visitors")]
+        if self.key == WEBSITE {
+            unsafe { ANEW = true }; // also if it is refused: its sessions are gone
+        }
         if !self.ready {
             (self.init_blob, self.init_len) = (was, was_len);
             self.init();
             return false;
         }
-        unsafe { CERT_FACTS = hal::x509lite::facts(certificate) };
+        if side!(self) == 0 {
+            unsafe { CERT_FACTS = hal::x509lite::facts(certificate) }; // what Mission Control says of itself
+        }
         true
     }
 }
@@ -73,7 +87,7 @@ fn tell(what: &str, certificate: &[u8]) {
             sum[3 * i + 2] = b':';
         }
     }
-    let facts = cert_facts().unwrap_or_default();
+    let facts = hal::x509lite::facts(certificate).unwrap_or_default();
     kprint!(" [CERT] {}. Compare it with what the authority shows: SHA-256 {}\n", what, core::str::from_utf8(&sum).unwrap_or("?"));
     for i in 0..facts.n_names {
         kprint!(" [CERT] for {}\n", printable(facts.name(i)));
@@ -89,7 +103,7 @@ fn printable(b: &[u8]) -> &str {
 /// At the start: the certificate beside the root secret, if there is one for this key. It wins over `MCTLS.CRT`.
 pub(super) fn at_start(h: &mut TlsHost) -> bool {
     let mut certificate = [0u8; certreq::CERTIFICATE_MAX];
-    if let Some(c) = crate::clouddisk::certificate(&mut certificate) {
+    if let Some(c) = crate::clouddisk::certificate(PLACES, &mut certificate) {
         unsafe { PROVISIONED = true };
         if certreq::key_of(c) == Some(&h.pubkey) && h.serve(c) {
             kprint!(" [MC-TLS] HTTPS ready on :443 — the certificate beside the root secret, TLS1.3, EL0 server (ADR 0051, ADR 0097)\n");
@@ -101,6 +115,39 @@ pub(super) fn at_start(h: &mut TlsHost) -> bool {
         kprint!(" [CERT] this machine has no certificate yet, so no HTTPS. To get one, {}\n", HOW);
     }
     false
+}
+
+/// The website's certificate, when its server starts.
+#[cfg(feature = "visitors")]
+pub(super) fn website_at_start(h: &mut TlsHost) {
+    let mut certificate = [0u8; certreq::CERTIFICATE_MAX];
+    match crate::clouddisk::certificate(WEBSITE_PLACES, &mut certificate) {
+        Some(c) if certreq::key_of(c) == Some(&h.pubkey) && h.serve(c) => kprint!(" [CERT] the website has its own key and certificate\n"),
+        Some(_) => kprint!(" [CERT] WARNING the website's certificate on the disk is not for its key, or it is damaged: not used, and nobody sees the website\n"),
+        None => kprint!(" [CERT] the website has no certificate yet, so nobody sees it. To get one, {}\n", HOW_WEBSITE),
+    }
+}
+
+/// The one whose key a pasted certificate is for, and the certificate.
+fn whose<'c>(h: &'static mut TlsHost, text: &str, certificate: &'c mut [u8; certreq::CERTIFICATE_MAX]) -> Option<(&'static mut TlsHost, &'c [u8])> {
+    if let Some(n) = h.accept(text, certificate) {
+        return Some((h, &certificate[..n]));
+    }
+    #[cfg(feature = "visitors")]
+    if let Some(w) = website() {
+        let n = w.accept(text, certificate)?;
+        return Some((w, &certificate[..n]));
+    }
+    None
+}
+
+fn ask(h: &mut TlsHost, names: &str, what: &str, how: &str) {
+    let mut text = [0u8; certreq::PEM_OUT];
+    match h.request(names, &mut text) {
+        Some(n) => kprint!("\n [CERT] the request for {}{}. Have it signed, then paste the certificate here, with its first and its last line:\n{}",
+            what, names, core::str::from_utf8(&text[..n]).unwrap_or("?\n")),
+        None => kprint!("\n [CERT] no request: up to {} names in small letters, the first one with at most {}. {}\n", certreq::NAMES_MAX, certreq::FIRST_MAX, how),
+    }
 }
 
 /// Letters that did not come to an end are dropped after this time without a new one.
@@ -164,25 +211,24 @@ fn act(got: Got) {
     match got {
         Got::Nothing | Got::Identity(_) => {}
         Got::TooLong => kprint!("\n [CERT] too long for a certificate: dropped\n"),
-        Got::Names(names) => {
-            let mut text = [0u8; certreq::PEM_OUT];
-            match h.request(names, &mut text) {
-                Some(n) => kprint!("\n [CERT] the request for {}. Have it signed, then paste the certificate here, with its first and its last line:\n{}",
-                    names, core::str::from_utf8(&text[..n]).unwrap_or("?\n")),
-                None => kprint!("\n [CERT] no request: up to {} names in small letters, the first one with at most {}. {}\n", certreq::NAMES_MAX, certreq::FIRST_MAX, HOW),
-            }
-        }
+        Got::Names(names) => ask(h, names, "", HOW),
+        #[cfg(feature = "visitors")]
+        Got::Website(names) => match website() {
+            Some(w) => ask(w, names, "the website, ", HOW_WEBSITE),
+            None => kprint!("\n [CERT] not possible: there is not enough memory for the website's own server\n"),
+        },
+        #[cfg(not(feature = "visitors"))]
+        Got::Website(_) => kprint!("\n [CERT] this image shows no website\n"),
         Got::Certificate(text) => {
             let mut certificate = [0u8; certreq::CERTIFICATE_MAX];
-            let Some(n) = h.accept(text, &mut certificate) else {
+            let Some((h, certificate)) = whose(h, text, &mut certificate) else {
                 kprint!("\n [CERT] refused: this is not a whole certificate for this machine's key. Nothing was changed\n");
                 return;
             };
-            let certificate = &certificate[..n];
             if !h.serve(certificate) {
-                kprint!("\n [CERT] refused by the HTTPS server ({} bytes; {} is the most). Nothing was changed\n", n, MOST);
-            } else if crate::clouddisk::keep_certificate(certificate) {
-                tell("taken and kept", certificate);
+                kprint!("\n [CERT] refused by the HTTPS server ({} bytes; {} is the most). Nothing was changed\n", certificate.len(), MOST);
+            } else if crate::clouddisk::keep_certificate(h.places(), certificate) {
+                tell(if side!(h) == 0 { "taken and kept" } else { "taken and kept for the website" }, certificate);
             } else {
                 tell("taken, but the disk does not keep it, so it is gone after a restart", certificate);
             }

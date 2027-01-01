@@ -336,11 +336,11 @@ fn beside() -> Option<Writing<'static>> {
     }
 }
 
-/// The certificate that was kept last.
+/// The certificate that was kept last in `places`: Mission Control's or the website's.
 #[cfg(feature = "mctls")]
-pub fn certificate(out: &mut [u8]) -> Option<&[u8]> {
+pub fn certificate(places: [u64; 2], out: &mut [u8]) -> Option<&[u8]> {
     let mut block = [0; rootsecret::BLOCK];
-    let c = rootsecret::certificate::load(&mut beside()?, &mut block)?;
+    let c = rootsecret::certificate::load(&mut beside()?, places, &mut block)?;
     let to = out.get_mut(..c.len())?;
     to.copy_from_slice(c);
     Some(to)
@@ -348,8 +348,8 @@ pub fn certificate(out: &mut [u8]) -> Option<&[u8]> {
 
 /// Keeps it in the place of the last one. `false`: the last one is still there.
 #[cfg(feature = "mctls")]
-pub fn keep_certificate(certificate: &[u8]) -> bool {
-    beside().is_some_and(|mut p| rootsecret::certificate::store(&mut p, certificate, &mut [0; rootsecret::BLOCK]))
+pub fn keep_certificate(places: [u64; 2], certificate: &[u8]) -> bool {
+    beside().is_some_and(|mut p| rootsecret::certificate::store(&mut p, places, certificate, &mut [0; rootsecret::BLOCK]))
 }
 
 /// `[P-root]` (feature `scsigate`): the secret over several starts. The name is made from the secret and tells nothing of it.

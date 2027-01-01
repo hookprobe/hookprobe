@@ -57,13 +57,15 @@ pub struct Over {
 }
 
 impl Over {
-    /// Its page server ends, and the front is free for the next one. An error: not now, ask again.
-    pub fn end(mut self) -> Result<&'static mut [u8], Self> {
-        if self.program.as_mut().is_some_and(|p| !p.end()) {
-            return Err(self);
+    /// Its page server ends, and the front is free for the next one. `false`: the server's memory did not come back. Nothing calls it any more,
+    /// and it has a copy of the front, so the front is free all the same.
+    pub fn end(mut self) -> (&'static mut [u8], bool) {
+        let gone = self.program.as_mut().is_none_or(Program::end);
+        if let Some(p) = self.program.take().filter(|_| !gone) {
+            p.give_up();
         }
         // SAFETY: it came to `Website::open` as the only reference, the site that read from it went when this was made, and this is used up here
-        Ok(unsafe { &mut *self.front })
+        (unsafe { &mut *self.front }, gone)
     }
 }
 
@@ -293,7 +295,7 @@ pub fn gate<M: Medium>(m: &mut M, s: &mut Store, c: Checked, file: &[u8], room: 
     let all = (0..50).all(|_| get(&mut w, m, s, home, HOME, out, room) == Some((200, true, true)));
     let us = crate::clock::ticks().wrapping_sub(from) * 1_000_000 / crate::clock::freq().max(1) / 50;
     row("fifty requests in a row, and the page server never broke", all && w.faults() == 0);
-    row("it ends, and its memory comes back", w.over().end().is_ok_and(|front| front.len() == FRONT) && apps::lost() == 0);
+    row("it ends, and its memory comes back", { let (front, gone) = w.over().end(); gone && front.len() == FRONT } && apps::lost() == 0);
     kprint!(" [P-visitors] {} a signed website, version {}, read in a process of its own and sent from the disk; {} us a request in emulation\n", if good { "PASS" } else { "FAIL" }, version, us);
     good
 }

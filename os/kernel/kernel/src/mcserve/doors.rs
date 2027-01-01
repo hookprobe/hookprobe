@@ -194,7 +194,7 @@ impl Doors {
 
     /// The end with a goodbye.
     fn bye(&mut self, d: usize, g: usize, s: &mut tcp::Socket, now: i64, secs: u64) {
-        if let Some((th, _)) = tlshost::guests() {
+        if let Some(th) = tlshost::guests() {
             let r = th.call(CMD_CLOSE, g, &[], secs);
             let _ = tls_side::flush_tls(th, s, r.tls_len);
         }
@@ -205,7 +205,7 @@ impl Doors {
 
     /// The end without one: a visitor who waits for the rest of a page must not take it for whole.
     fn lost(&mut self, d: usize, g: usize, s: &mut tcp::Socket) {
-        if let Some((th, _)) = tlshost::guests() {
+        if let Some(th) = tlshost::guests() {
             let _ = th.call(CMD_CLOSE, g, &[], 0);
         }
         s.abort();
@@ -215,7 +215,7 @@ impl Doors {
 
     /// One turn for one visitor.
     fn serve(&mut self, d: usize, g: usize, s: &mut tcp::Socket, now: i64, secs: u64) {
-        let Some((th, _)) = tlshost::guests() else { return self.lost(d, g, s) };
+        let Some(th) = tlshost::guests() else { return self.lost(d, g, s) };
         let input = unsafe { &mut *core::ptr::addr_of_mut!(INPUT[g]) };
         let head = unsafe { &mut *core::ptr::addr_of_mut!(HEADS[g]) };
         let mut cipher = [0u8; 2048];
@@ -354,20 +354,18 @@ impl Doors {
     }
 
     /// What is not shown any more ends, and its front is free. `false`: not yet, and until then no other website can come.
-    fn tidy(&mut self) -> bool {
-        match self.old.take().map(Over::end) {
-            None => true,
-            Some(Ok(front)) => {
-                if let Some(place) = self.fronts.iter_mut().find(|f| f.is_none()) {
-                    *place = Some(front);
-                }
-                true
-            }
-            Some(Err(over)) => {
-                self.old = Some(over);
-                false
-            }
+    fn tidy(&mut self) {
+        let Some(old) = self.old.take() else { return };
+        let (front, gone) = old.end();
+        if let Some(place) = self.fronts.iter_mut().find(|f| f.is_none()) {
+            *place = Some(front);
         }
+        if !gone {
+            // a fault of this kernel: said once, never tried again, and the website goes on
+            kprint!(" [SITE] WARNING the last page server could not be ended: its memory is lost until the next start\n");
+        }
+        use arch_aarch64::framefree as ff;
+        kprint!(" [SITE] memory: {} pages in use, {} address spaces, {} numbers for them free, {} pages lost\n", ff::stats().in_use, ff::roots(), ff::asid_free(), crate::apps::lost());
     }
 
     /// What the owner brings, a step at a time.
@@ -377,9 +375,7 @@ impl Doors {
                 let _ = store.worked(&mut disk); // writes once for each website
             }
         }
-        if !self.tidy() {
-            return;
-        }
+        self.tidy();
         const DISK: Not = Not::Store(hal::pagestore::Refusal::Disk);
         let from = crate::clock::ticks();
         let (version, session, r) = if let Some((new, session)) = self.coming.take() {
@@ -453,7 +449,8 @@ impl Doors {
                 }
             };
             kprint!(" [SITE] the website on the data disk is not shown: {:?}\n", why);
-            if !why.is_the_package() || !self.tidy() {
+            self.tidy();
+            if !why.is_the_package() {
                 return;
             }
             let Some((store, mut disk)) = clouddisk::website_writing() else { return };
@@ -511,7 +508,8 @@ impl McNode {
             t.open_site();
         }
         if t.site.is_some() {
-            if let Some((_, true)) = tlshost::guests() {
+            let _ = tlshost::guests(); // it starts with the website, and says so if it has no certificate
+            if tlshost::guests_anew() {
                 // it began anew, with another certificate: it knows nobody
                 for d in 0..DOORS {
                     if let (Door::Guest(g), Some(h)) = (t.door[d], t.socket[d]) {
@@ -562,7 +560,7 @@ impl McNode {
                         Who::Owner => self.hand_over(t, d, now),
                         Who::Visitor => {
                             let Some(g) = (0..GUESTS).find(|&g| t.guest[g].door.is_none()) else { return };
-                            let Some((th, _)) = tlshost::guests() else { return s.abort() };
+                            let Some(th) = tlshost::guests() else { return s.abort() };
                             if !t.admit(now) || th.call(CMD_OPEN, g, &[], secs).status != ST_OK {
                                 return s.abort();
                             }

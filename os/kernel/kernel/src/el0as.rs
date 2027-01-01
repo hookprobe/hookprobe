@@ -252,7 +252,7 @@ fn reg_seen() {
     REG_SEEN.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
 }
 
-#[cfg(feature = "apps")]
+#[cfg(feature = "programs")]
 impl El0As {
     /// Take the address space down (ADR 0061 D3): its own tables and its ASID are free again. The pages mapped in it are
     /// the caller's to free after this. False: it is in use, nothing has changed.

@@ -13,26 +13,25 @@
 # With SITE=1 (a build with `sitegate`) the machine has a public website too, and every connection comes in at the same doors:
 #   the name in the first packet decides between the website and Mission Control; neither answers for the other one's name; a first
 #   packet in two halves; many visitors who ask nothing, and many connections that say nothing, do not keep the owner out
-# Usage: cert-gate.sh <out-dir>   env: HEQK_EFI (an efiboot.efi that carries a kernel with cloud,mcserve,wpa3,vmgate; without
+# Without SITE the features are those of the real image (and `vmgate`, because QEMU has no random numbers): it knows no key for pages, all come
+# in at the doors, and the owner signs in.
+# Usage: cert-gate.sh <out-dir>   env: HEQK_EFI (an efiboot.efi that carries a kernel with cloud,mcserve,wpa3,visitors,vmgate; without
 # it one is built, which needs HEQK_UI_DIST or os/mission-control/dist), CERT_PORT (18443)
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 OUT=${1:?usage: cert-gate.sh <out-dir>}; mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
 if [ -z "${HEQK_EFI:-}" ]; then
-  HEQK_FEATURES=cloud,mcserve,wpa3,$([ "${SITE:-0}" = 1 ] && echo sitegate || echo vmgate) BOOT=0 "$HERE/boot-heqk.sh" "$OUT/build"
+  HEQK_FEATURES=cloud,mcserve,wpa3,$([ "${SITE:-0}" = 1 ] && echo sitegate || echo visitors,vmgate) BOOT=0 "$HERE/boot-heqk.sh" "$OUT/build"
   HEQK_EFI=$OUT/build/efiboot/aarch64-unknown-uefi/release/efiboot.efi
 fi
-OWNER=()
-if [ "${SITE:-0}" = 1 ]; then   # an owner for this test, who brings a website
-  python3 -I - "$OUT" <<'PY'
+# an owner for this test
+python3 -I - "$OUT" <<'PY'
 import hashlib, os, secrets, sys
 salt, key = os.urandom(16), "GATE" + secrets.token_hex(12)
 open(f"{sys.argv[1]}/owner.key", "w").write(key)
 open(f"{sys.argv[1]}/OWNER.TXT", "w").write(f"HQOWN1 {salt.hex()} {hashlib.sha256(salt + key.encode()).hexdigest()}".ljust(127) + "\n")
 PY
-  OWNER=("$OUT/OWNER.TXT")
-fi
-MKDISK_BOOT_MB=64 "$HERE/mkdisk.sh" "$OUT/image" "$HEQK_EFI" ${OWNER[@]+"${OWNER[@]}"} >/dev/null
+MKDISK_BOOT_MB=64 "$HERE/mkdisk.sh" "$OUT/image" "$HEQK_EFI" "$OUT/OWNER.TXT" >/dev/null
 cp "$OUT/image.img" "$OUT/cert.img"
 rm -f "$OUT/data.img"; truncate -s 10243M "$OUT/data.img"   # the smallest that is laid out; empty space costs nothing
 exec python3 -I - "$HERE/run-oci-a1.sh" "$OUT" "${CERT_PORT:-18443}" <<'PY'
@@ -320,6 +319,54 @@ def update():
     step("PASS the owner brings the next website over HTTPS; one with another key, another number or one changed letter is refused, and the old one stays")
 
 
+def own_certificate(m):
+    """The website's own key: nobody sees it before its certificate is there, and Mission Control's is never shown for it."""
+    www, control = "site.example.org", "a.example.org"
+    # said when its server starts, and that is already so at the first certificate somebody pastes
+    m.at = 0
+    m.until(r"\[CERT\] the website has no certificate yet, so nobody sees it")
+    c = ssl.create_default_context(cafile="authority.crt")
+    try:
+        with socket.create_connection(("127.0.0.1", port), 20) as s, c.wrap_socket(s, server_hostname=www):
+            sys.exit("[cert-gate] FAIL: the website is there without a certificate of its own")
+    except ssl.SSLCertVerificationError:
+        raise
+    except OSError:
+        pass
+    m.send("website certificate site.example.org www.example\n")
+    request = m.until(r"the request for the website.*?" + REQUEST).group(1)
+    text, own = sign(request, "site.crt")
+    m.send(text)
+    assert m.until(r"\[CERT\] taken and kept for the website.*?SHA-256 ([0-9A-F:]{95})").group(1) == shown(own), "another SHA-256"
+    keys = [openssl("x509", "-in", f, "-noout", "-pubkey") for f in ("one.crt", "site.crt")]
+    assert keys[0] != keys[1], "both sides have the same key"
+    each(own, one)
+    step("PASS the website has a key and a certificate of its own; before that nobody sees it")
+    return own
+
+
+def each(own, control):
+    for name, want in (("site.example.org", own), ("a.example.org", control), (None, control)):
+        with reach(name) as t:
+            assert t.getpeercert(True) == want, f"another certificate for {name}"
+
+
+def changes(m):
+    """Ten websites one after the other. What a change leaves behind would add up."""
+    made = os.path.dirname(glob.glob("build/kernel/**/out/pages/two", recursive=True)[0])
+    o, line = Owner("a.example.org"), r"\[SITE\] memory: (\d+) pages in use, (\d+) address spaces, (\d+) numbers for them free, (\d+) pages lost"
+    m.at, seen = len(m.text), []
+    for n in range(4, 14):
+        said = o.bring(open(os.path.join(made, f"g{n}"), "rb").read(), n)
+        assert said is None, (n, said)
+        seen.append(m.until(line).groups())
+        with reach("site.example.org") as t:
+            assert ask(t, "/", "site.example.org")[0] == 200, n
+    assert len(set(seen)) == 1 and seen[0][3] == "0", f"memory after each of ten changes: {seen}"
+    assert "could not be ended" not in m.text
+    step(f"PASS ten websites one after the other: {seen[0][0]} pages and {seen[0][1]} address spaces after the first and after the last, none lost")
+
+
 def crowd():
     """Visitors who ask nothing, and connections that say nothing."""
     www, control = "site.example.org", "a.example.org"
@@ -436,12 +483,20 @@ m.send(text.replace("\n", "\r"))
 assert m.until(r"\[CERT\] taken and kept.*?SHA-256 ([0-9A-F:]{95})").group(1) == shown(one), "another SHA-256"
 assert served("a.example.org", "authority.crt") == one, "another certificate is served"
 step("PASS a certificate for another key is refused; the right one is taken, and HTTPS runs without a restart")
+if not SITE:
+    assert "this image has no key for pages: no website" in m.text, "a key for pages in an image that should have none"
+    o = Owner("a.example.org")
+    said = o.post("/api/site/begin", f"size=100000&generation=1&owner_key={o.key}")
+    assert "knows no key for websites" in str(said.get("refused")), said
+    step("PASS the real image's features: the owner signs in through the doors, and no website gets in without a key for pages")
 if SITE:
     m.until(r"\[SITE\] site\.example\.org: generation 1")
+    own = own_certificate(m)
     website("with the first certificate")
     crowd()
     update()
     slow()
+    changes(m)
 m.stop()
 
 m = Machine(2)
@@ -453,7 +508,8 @@ assert served("www.example.org", "authority.crt") == one, "another certificate a
 step("PASS after a restart: the same key, the same certificate, HTTPS from the start")
 if SITE:
     website("after a restart")
-    assert "generation 3" in m.text and "generation 2" not in m.text, "the old website after a restart"
+    assert "generation 13" in m.text and "generation 12" not in m.text, "the old website after a restart"
+    each(own, one)
 m.stop()
 
 m = Machine(3)
@@ -464,8 +520,7 @@ m.send(text)
 m.until(r"\[CERT\] taken and kept")
 assert served("next.example.org", "authority.crt") == two, "the first certificate is still served"
 if SITE:
-    with reach("site.example.org") as t:
-        assert t.getpeercert(True) == two, "visitors still get the first certificate"
+    each(own, two)
 step("PASS a new certificate takes the place of the old one while the machine runs")
 m.stop()
 assert ends_of("cert.img") == was, "the system disk was written"
@@ -480,6 +535,8 @@ assert m.until(r"pub=([0-9a-f]{130})").group(1) == key, "another key with the ne
 m.until(r"HTTPS ready on :443 — the certificate beside the root secret")
 m.until(r"Mission Control serving on")
 assert served("next.example.org", "authority.crt") == two, "another certificate with the new system disk"
+if SITE:
+    each(own, two)
 step("PASS a new system disk: the same key and the same certificate, and nobody has to do anything")
 m.stop()
 step("PASS")
