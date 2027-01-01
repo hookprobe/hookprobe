@@ -123,7 +123,7 @@ const AdvancedConfigApp: Component<{ path?: string }> = (props) => {
     if (!n?.available) return;
     untrack(() => {
       if (!wanFilled && (n.wan || n.management)) { wanFilled = true; loadWan(wanFormNow(n, wanStart)); }
-      if (!wifiFilled && n.wifi) { wifiFilled = true; loadWifi({ ...wifiStart, ssid: n.wifi.ssid, channel: n.wifi.channel ? String(n.wifi.channel) : 'auto', security: /wpa3/i.test(n.wifi.security) ? 'wpa3-transition' : 'wpa2' }); }
+      if (!wifiFilled && n.wifi) { wifiFilled = true; loadWifi({ ...wifiStart, ssid: n.wifi.ssid, security: /wpa3/i.test(n.wifi.security) ? 'wpa3-transition' : 'wpa2' }); }
     });
   });
   const [gen, setGen] = createSignal('');
@@ -164,7 +164,8 @@ const AdvancedConfigApp: Component<{ path?: string }> = (props) => {
     const n = networkView();
     if (!n?.available) return '';
     if (sec() === 'internet') return nowWan()?.text ?? '';
-    if (sec() === 'wifi' && n.wifi) return `ssid=${n.wifi.ssid}\npsk=(current)\n${n.wifi.channel ? `channel=${n.wifi.channel}\n` : ''}`;
+    // the channel only when the signed settings name one: `n.wifi.channel` is where the radio is now (see `wifiNow`, store/bundle.ts)
+    if (sec() === 'wifi' && n.wifi) { const ch = configView()?.wifi_keys?.channel; return `ssid=${n.wifi.ssid}\npsk=(current)\n${ch ? `channel=${ch}\n` : ''}`; }
     return '';
   });
   const activeGen = () => {
