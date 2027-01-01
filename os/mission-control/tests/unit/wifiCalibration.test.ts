@@ -29,6 +29,11 @@ const base: CalRecord = {
 test('every decision and outcome reads in plain words', () => {
   assert.equal(recordText(base), 'scheduled: kept ch 36 · 80 MHz · 5 GHz — no channel was clearly better');
   assert.equal(recordText({ ...base, reason: 'clients_active' }), 'scheduled: kept ch 36 · 80 MHz · 5 GHz — skipped: clients were active');
+  // The owner chose the channel: the weekly check and "Check now" keep it (the kernel's reason `owner_channel`).
+  assert.equal(recordText({ ...base, reason: 'owner_channel' }), 'scheduled: kept ch 36 · 80 MHz · 5 GHz — you chose this channel');
+  assert.equal(recordText({ ...base, trigger: 'operator', reason: 'owner_channel' }), 'on request: kept ch 36 · 80 MHz · 5 GHz — you chose this channel');
+  // A reason the page has no words for is shown as the device wrote it, never dropped.
+  assert.equal(recordText({ ...base, reason: 'something_new' }), 'scheduled: kept ch 36 · 80 MHz · 5 GHz — something_new');
   const moved: CalRecord = { ...base, trigger: 'operator', decision: 'change', reason: undefined, to: 0xe03a, method: 'restart', forced: false };
   assert.equal(recordText(moved), 'on request: restarted on ch 52 · 80 MHz · 5 GHz (from ch 36 · 80 MHz · 5 GHz) — in progress');
   assert.match(recordText({ ...moved, outcome: { result: 'committed', recover_s: 6 } }), /— kept; devices back in 6 s$/);

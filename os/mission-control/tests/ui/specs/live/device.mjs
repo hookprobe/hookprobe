@@ -2,6 +2,7 @@
 // READ-ONLY by contract: no owner rules, uploads, actions or restarts — the e2e run continues after this.
 // Asserts what only a real device can produce: no sample banner anywhere, and device-reported values.
 import { readFileSync } from 'node:fs';
+import { notOwnData } from './follow-the-packet.mjs';
 
 const ROUTES = ['/', '/mission', '/workspace', '/observe/events', '/observe/live', '/detect/feed', '/investigate/queue',
   '/investigate/incident', '/investigate/trace', '/protect/firewall', '/protect/policies', '/network/zones', '/network/map', '/network/devices',
@@ -16,7 +17,8 @@ export default async function (t) {
   for (const r of ROUTES) {
     await go(r, 1800);
     if (new URL(page.url()).pathname === '/login') { sampled.push(`${r} (sent to login)`); continue; }
-    if (await vis(page.locator('.hp-banner--sample'))) sampled.push(r);
+    // Not every notice of that look: a device reached by an address that is not on its certificate says so in the same style.
+    if (await vis(notOwnData(page))) sampled.push(r);
   }
   ok(sampled.length === 0, `all ${ROUTES.length} routes render live device data (no sample banner)${sampled.length ? ': ' + sampled.join(', ') : ''}`);
 
