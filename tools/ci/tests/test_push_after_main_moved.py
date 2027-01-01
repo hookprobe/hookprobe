@@ -94,7 +94,7 @@ class PushAfterMainMoved(unittest.TestCase):
 
     def test_the_nightlys_new_files_move_to_todays_main(self):
         wf = [".github/workflows/a.yml"]
-        for job in ("g2", "readiness"):
+        for job in ("matrix", "readiness-propose"):
             self.assertEqual(self.nightly_step(job, wf, "code.rs"), ("new", "tonight", 0), job)
             self.assertEqual(self.nightly_step(job, ["other.rs"], "code.rs"), ("old", "tonight", 0), job)
             at, text, rc = self.nightly_step(job, wf + ["code.rs"], "code.rs")   # main changed the same file
