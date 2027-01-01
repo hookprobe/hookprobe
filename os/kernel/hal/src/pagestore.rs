@@ -14,8 +14,9 @@
 //!   after the package was read back.
 //! - **Visitors read while a new package comes.** Each holds its half ([`Held`]), and nothing is written over a half that somebody holds.
 //!
-//! **The order.** At the start: [`Store::check`], [`Check::step`] until it gives a [`Checked`], *the caller checks the signature*, [`Store::serve`]. If one
-//! of them says no: [`Store::failed`], and once more with the package before it. A new package: [`Store::begin`], [`Incoming::write`],
+//! **The order.** At the start: [`Store::check`], [`Check::step`] until it gives a [`Checked`], *the caller checks the signature*, [`Store::serve`]. If the
+//! package is [`Refusal::Damaged`] or its signature is wrong: [`Store::failed`], and once more with the package before it. **After any other
+//! error, [`Refusal::Disk`] above all, serve nothing and try again:** a disk that did not read once says nothing about the package. A new one: [`Store::begin`], [`Incoming::write`],
 //! [`Incoming::finish`], [`Check::step`], *the signature*, [`Store::name`], [`Store::serve`]. Once visitors were served: [`Store::worked`].
 //!
 //! **The way back ends with [`Store::worked`]:** from then on nothing older goes in or comes back. Call it when the new pages have proved themselves.
@@ -232,6 +233,10 @@ impl Store {
         if t.turn != turn {
             return Err(Refusal::Changed);
         }
+        // a newer one may have worked while this one was on its way
+        if c.package.version < t.floor {
+            return Err(Refusal::Old);
+        }
         t.holds[usize::from(c.half == 2)] = Some(c.package);
         (t.runs, t.turn) = (c.half, 0);
         self.commit(m, &mut t)?;
@@ -284,6 +289,8 @@ impl Store {
 
     /// The package that the table names is damaged, or its signature is not right: it does not come back. True: the one before
     /// it is still here and counts again. It has to be checked in the same way.
+    ///
+    /// **Never for a disk that does not read** ([`Refusal::Disk`]): that may pass, and this takes the package away for good.
     pub fn failed<M: Medium + ?Sized>(&self, m: &mut M) -> Result<bool, Refusal> {
         let mut t = self.table(m)?;
         if t.runs == 0 {

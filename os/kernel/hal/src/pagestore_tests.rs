@@ -250,6 +250,35 @@ fn nothing_older_after_a_newer_one_worked() {
 }
 
 #[test]
+fn a_newer_one_works_while_an_older_one_is_on_its_way() {
+    let (mut s, mut m) = with(&[3]);
+    s.worked(&mut m).unwrap();
+    update(&mut s, &mut m, 5).unwrap();
+    for version in [4, 5] {
+        let c = bring(&s, &mut m, version).unwrap();
+        s.worked(&mut m).unwrap(); // the floor is 5 from the first round on
+        assert_eq!(s.name(&mut m, c).err(), (version == 4).then_some(Refusal::Old));
+        assert_eq!(start(&mut m).1, Some(5));
+    }
+}
+
+/// A disk that does not read for a moment takes nothing away, also when there is nothing to fall back to.
+#[test]
+fn a_read_error_does_not_end_a_package() {
+    let (s, mut m) = with(&[3, 4]);
+    s.worked(&mut m).unwrap();
+    let (before, table) = (m.written, s.table(&m).unwrap());
+    let (mut c, mut room) = (s.check(&table).unwrap(), [0; 512]);
+    assert_eq!(c.step(&m, &mut room), Ok(None));
+    m.deaf = true;
+    assert_eq!(c.step(&m, &mut room), Err(Refusal::Disk));
+    m.deaf = false;
+    // the same check goes on where it was, and so does a new start
+    assert_eq!(run(&m, c).unwrap().package().version, 4);
+    assert_eq!((start(&mut m).1, m.written), (Some(4), before));
+}
+
+#[test]
 fn only_as_long_as_was_said() {
     let (s, mut m) = with(&[3]);
     let before = m.written;

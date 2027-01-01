@@ -145,6 +145,7 @@ behind them lie a table and two halves of 32 MiB.
   does the table name it. One sector decides, so a power cut leaves the old pages or the new ones.
 - Visitors on their way keep the package they began with. The next update waits until nobody reads from the half that it needs.
 - The package before stays as the way back until the new one has proved itself (`worked`). From then on nothing older goes in or comes back: to return to older pages, sign them again with a higher number.
+- At each start the whole package is checked. After that pages are read from the disk without another check, so damage that comes later is served as it is.
 - One partition at most is open for writing, and only while something is written there. Before, the one with the secret stayed open.
 - Not built with it: who may sign pages, the way a package reaches the machine, and the server that gives the pages to visitors.
 
