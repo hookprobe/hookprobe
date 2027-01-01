@@ -95,7 +95,8 @@ fn outcome(req: &Req, r: &Response, scratch: &[u8], privileged: u64, act: &mut A
         }
         return Some(What::Changed);
     }
-    if !api || !req.post || r.status >= 300 {
+    // a plan (`dry_run=1`) only reads; taken from the answer, so a change can never pass for one
+    if !api || !req.post || r.status >= 300 || body.starts_with("{\"ok\":true,\"seq\":0,\"dry_run\":true,") || body.starts_with("{\"ok\":true,\"dry_run\":true,") {
         return None;
     }
     Some(if req.path == "/api/logout" { What::SignedOut } else { What::Changed })
@@ -179,7 +180,7 @@ pub fn selftest() -> bool {
     let (me, before) = ([10, 99, 0, 7], raised());
     let mut use_ok = (0..3).all(|k| ask(&mut auth, WRONG, me, 1000 + k) == (303, false)) && ask(&mut auth, GOOD, me, 2000) == (303, true);
     const S: &str = "Cookie: hq_session=5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a\r\n";
-    let mut line = [0u8; 256];
+    let mut line = [0u8; 512];
     let mut req = |head: &str, cookie: &str| {
         let mut w = JsonBuf::new(&mut line[..]);
         let _ = core::fmt::Write::write_fmt(&mut w, format_args!("{} HTTP/1.1\r\n{}Content-Length: 0\r\n\r\n", head, cookie));
@@ -196,6 +197,18 @@ pub fn selftest() -> bool {
     let no_token = ask(&mut auth, &b[..n], me, 2300).0 == 403;
     let u = log().sessions().next().copied();
     let accounted = u.is_some_and(|u| (u.reads, u.changes, u.denied, u.session) == (5, 0, 1, tag));
+    // a plan is a look: no row, one more read
+    let mut csrf = [0u8; 32];
+    let plan = mcauth::csrf_token(Some("5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"), &mut csrf) && {
+        let (rows, body) = (log().newest_first().count(), "value=quarantine&reason=new+devices+wait&dry_run=1&seq=1");
+        let mut b = [0u8; 512];
+        let n = {
+            let mut w = JsonBuf::new(&mut b[..]);
+            let _ = core::fmt::Write::write_fmt(&mut w, format_args!("POST /api/new-devices HTTP/1.1\r\n{}Host: a\r\nOrigin: http://a\r\nX-HQ-CSRF: {}\r\nContent-Length: {}\r\n\r\n{}", S, core::str::from_utf8(&csrf).unwrap_or(""), body.len(), body));
+            w.len
+        };
+        ask(&mut auth, &b[..n], me, 2350).0 == 200 && count(What::Changed) == 0 && log().newest_first().count() == rows && log().sessions().next().is_some_and(|u| (u.reads, u.changes, u.denied) == (6, 0, 1))
+    };
     let reasons = log().newest_first().filter(|r| r.act.what == What::Denied && r.act.why != Text::EMPTY).count() == 2;
     let n = {
         let mut w = JsonBuf::new(&mut out[..]);
@@ -225,10 +238,10 @@ pub fn selftest() -> bool {
     let spread = log().alerts == 1 && raised() >> 8 == 0x000a_6301;
     let unscored = score == (crate::telemetry::score(), crate::telemetry::rule_hits());
     *log() = saved;
-    let pass = normal && no_session && no_token && accounted && reasons && shown && out_ok && one && owner_in && spread && unscored;
+    let pass = plan && normal && no_session && no_token && accounted && reasons && shown && out_ok && one && owner_in && spread && unscored;
     arch_aarch64::_print(format_args!(
-        " [P-access] {} — ADR 0092 step 1, the access record (who, what, from where, when, how many) and rule 152, report only: normal use, three wrong keys then a sign-in and reads, raises nothing={} | a request without a session is refused and recorded={} | a write without the session's token is refused and recorded={} | the session's reads, writes and refusals are counted={} | each refusal has its reason={} | GET /api/access shows address, session and count, never the key or a part of the cookie={} | signing out ends the session's line={} | one address guessing for 5 minutes = one event with its address={} | the owner signs in meanwhile={} | a few tries each from 40 addresses = one event={} | the security score is unchanged={}\n",
-        if pass { "PASS" } else { "FAIL" }, normal, no_session, no_token, accounted, reasons, shown, out_ok, one, owner_in, spread, unscored));
+        " [P-access] {} — ADR 0092 step 1, the access record (who, what, from where, when, how many) and rule 152, report only: normal use, three wrong keys then a sign-in and reads, raises nothing={} | a request without a session is refused and recorded={} | a write without the session's token is refused and recorded={} | the session's reads, writes and refusals are counted={} | each refusal has its reason={} | GET /api/access shows address, session and count, never the key or a part of the cookie={} | signing out ends the session's line={} | one address guessing for 5 minutes = one event with its address={} | the owner signs in meanwhile={} | a few tries each from 40 addresses = one event={} | the security score is unchanged={} | a plan leaves no row={}\n",
+        if pass { "PASS" } else { "FAIL" }, normal, no_session, no_token, accounted, reasons, shown, out_ok, one, owner_in, spread, unscored, plan));
     pass
 }
 
