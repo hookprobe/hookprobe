@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 // What a person must know BEFORE the approval, and that no tooltip carries alone:
-//  - a zone without a way to Mission Control warns whoever moves the device in use; the other zones do not;
+//  - a zone without a way to Mission Control warns whoever moves the device in use, and nobody else; the other zones do not;
 //  - "Isolate 1 h" says what it stops, on the sheet where the password is asked;
 //  - a Shield rule for a name that Shield decides before it reads the owner's rules is said to change nothing.
 import { readFileSync } from 'node:fs';
@@ -15,7 +15,7 @@ export default async function (t) {
   const now = Math.floor(Date.now() / 1000);
   // How Shield answers a name today (`before` of the dry run); any other name: "allowed".
   const NOW = { 'dns.google': 'doh-blocked', 'pool.ntp.org': 'floor', 'mask.icloud.com': 'relay-seen' };
-  let policy = 'full', shadow = null;
+  let policy = 'full', shadow = null, asker, newer = false, kept = []; // `asker` undefined, `newer` false: a kernel from before 2027-01-01
   const sent = [];
   await page.route('**/api/**', (r) => {
     const p = new URL(r.request().url()).pathname, m = r.request().method();
@@ -26,9 +26,10 @@ export default async function (t) {
       const f = Object.fromEntries(new URLSearchParams(r.request().postData() ?? ''));
       sent.push(f);
       const [before, after] = f.kind === 'device_policy' ? [policy, f.value] : [NOW[f.target] ?? 'allowed', f.kind === 'shield_allow' ? 'allow-rule' : 'blocked'];
-      return r.fulfill(json({ ok: true, seq: 0, dry_run: true, before, after, shadowed_by: f.kind === 'device_policy' ? shadow : null }));
+      const first = newer && f.kind !== 'device_policy' && !!NOW[f.target]; // Shield decides the name first: nothing changes, and why
+      return r.fulfill(json({ ok: true, seq: 0, dry_run: true, before, after: first ? before : after, shadowed_by: f.kind === 'device_policy' ? shadow : first ? "Shield decides this name before the owner's rules" : null, asker }));
     }
-    if (p === '/api/owner-rules') return r.fulfill(json({ persistent: true, journal: { records: 1, damaged: false, full: false }, rules: [], refused: [] }));
+    if (p === '/api/owner-rules') return r.fulfill(json({ persistent: true, journal: { records: 1, damaged: false, full: false }, rules: kept, refused: [] }));
     return r.fulfill(json({}, 404));
   });
 
@@ -54,8 +55,20 @@ export default async function (t) {
   ok(!lost(await move('Local only')) && sent.at(-1).value === 'lan_only', 'Local only keeps Mission Control: no warning');
   shadow = 'signed DEVICES.TXT line (pinned)';
   const pinned = await move('Quarantine');
-  ok(!lost(pinned) && pinned.some((x) => /not take effect/.test(x)), 'a rule that would not take effect: only that is said');
+  ok(!lost(pinned) && pinned.some((x) => /not take effect: the signed device list \(DEVICES\.TXT\) fixes this device\./.test(x)), 'a rule that would not take effect: only that is said');
   shadow = null;
+  // The device says who asks.
+  asker = { path: 'device', mac: '02:00:00:00:00:07' };
+  const own = await move('Quarantine');
+  ok(lost(own) && own.some((x) => /You are using this device now\./.test(x)) && !own.some((x) => /Is this the device/.test(x)), 'the device in use: said as a fact, not asked');
+  asker = { path: 'device', mac: '02:00:00:00:00:08' };
+  ok((await move('Quarantine')).length === 0, 'another device of the home: no warning');
+  asker = { path: 'management', mac: null };
+  ok((await move('Internet only')).length === 0, 'from the management network: no warning');
+  asker = { path: 'unknown', mac: null };
+  ok((await move('Quarantine')).some((x) => /Is this the device that you are using now\?/.test(x)), 'the device cannot tell who asks: the question stays');
+  const api = kernel('ownerapi.rs');
+  ok(['device', 'management', 'unknown'].every((k) => api.includes(`{\\"path\\":\\"${k}\\",\\"mac\\":`)) && api.includes('",\\"asker\\":"'), 'kernel: says who asks in these three words');
 
   // Isolate: the sheet with the password says what stops.
   await go('/network/zones', 1200);
@@ -79,8 +92,22 @@ export default async function (t) {
   x = await rule('Always block', 'pool.ntp.org');
   ok(/would not block the name/.test(x.warn) && /always lets it pass/.test(x.warn) && /floor → floor/.test(x.text), 'Always block for a name that devices need: it stays open, and the plan says so');
   ok(/your Shield settings allow/.test((await rule('Always block', 'mask.icloud.com')).warn), 'Always block for a name that Shield only reports: the same');
+  newer = true;
+  x = await rule('Always allow', 'dns.google');
+  ok(/would not open the name/.test(x.warn) && !/not take effect/.test(x.warn) && /doh-blocked → doh-blocked/.test(x.text), 'a device that gives the reason itself: the page gives one reason, not two');
+  ok(/Shield refuses this name already/.test((await rule('Always block', 'dns.google')).warn), 'Always block for a name that is refused already: changes nothing');
+  ok(/Shield lets this name pass already/.test((await rule('Always allow', 'pool.ntp.org')).warn), 'Always allow for a name that always passes: changes nothing');
   x = await rule('Always block', 'shop.example');
   ok(x.warn === '' && /allowed → blocked/.test(x.text), 'an ordinary name: no warning');
+
+  // A rule without effect, in the list: the device's reason in plain words, and a reason that the page does not know as it is.
+  const why = ['signed DEVICES.TXT line (pinned)', "Shield decides this name before the owner's rules", 'signed allow list, or a temporary exception', 'confirmed malicious (threat-intel IOC or malware / phishing list)'];
+  const source = kernel('ownerapi.rs') + shield;
+  ok(why.every((w) => source.includes(`"${w}"`)), 'kernel: gives these four reasons');
+  kept = [...why, 'something new'].map((w, i) => ({ seq: i + 1, kind: 'shield_block', target: `n${i}.example`, value: 'block', effective: false, shadowed_by: w }));
+  await go('/protect/firewall', 1000);
+  const said = (await page.locator('.obs-table .go-state--down').allTextContents()).map((w) => w.trim());
+  ok(said.length === 5 && said.every((w) => w.startsWith('No effect: ')) && !said.some((w) => why.some((k) => w.includes(k))) && said[4] === 'No effect: something new', 'the list of rules says in plain words why a rule has no effect');
 
   // The timeline leads to the form for alerts.
   await go('/observe/events', 800);

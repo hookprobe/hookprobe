@@ -26,7 +26,9 @@ export interface OwnerRulesView {
   refused: { ms: number; session: string; why: string }[];
 }
 export interface OwnerChange { op: 'set' | 'remove'; kind: OwnerKind; target: string; value?: string }
-interface Outcome { ok: boolean; seq?: number; dry_run?: boolean; before?: string; after?: string; shadowed_by?: string | null; refused?: string }
+interface Outcome { ok: boolean; seq?: number; dry_run?: boolean; before?: string; after?: string; shadowed_by?: string | null; refused?: string;
+  /** A dry run only: where this request came from (`asker_kind` in ownerapi.rs). Not sent before 2027-01-01. */
+  asker?: { path: 'device' | 'management' | 'unknown'; mac: string | null } }
 
 export const [ownerRules, setOwnerRules] = createSignal<OwnerRulesView | null>(null);
 
@@ -57,10 +59,19 @@ export const NEW_DEVICES_KIND = 'new_devices';
 /** The zones without a way to Mission Control (`allows` in devpolicy.rs: `Dest::DeviceMgmt`). */
 const NO_MISSION_CONTROL = ['internet_only', 'quarantine'];
 
+/** What moving the device `mac` to such a zone means for whoever asks; '' when they ask from somewhere else. A device that
+ *  cannot tell who asks, or does not say it, leaves it as a question. */
+export function lockout(mac: string, asker: Outcome['asker']): string {
+  const back = 'you lose Mission Control on it, and you need another device to change this back.';
+  if (asker?.path === 'management') return '';
+  if (asker?.path === 'device' && asker.mac) return asker.mac.toLowerCase() === mac.toLowerCase() ? `You are using this device now. With this change ${back}` : '';
+  return `Is this the device that you are using now? Then ${back}`;
+}
+
 /**
  * Why a Shield rule would change nothing for this name; '' when it takes effect. Shield decides some names before it reads the
  * owner's rules (`classify` in shield.rs, 2026-12-31). The preview says how the name is answered now (`before`), and that names
- * the reason. Its `after` does not know these names.
+ * the reason in words. heqk says it too since 2027-01-01, in general (`shadowed_by`); before that its `after` did not know these names.
  */
 export function shieldRuleIdle(kind: string, before: string): string {
   if (kind === 'shield_allow' && ['doh-blocked', 'relay-blocked', 'ddr', 'canary'].includes(before)) {
@@ -72,8 +83,23 @@ export function shieldRuleIdle(kind: string, before: string): string {
   if (kind === 'shield_block' && ['doh-seen', 'relay-seen'].includes(before)) {
     return 'This rule would not block the name. It belongs to encrypted DNS or Private Relay, which your Shield settings allow, and Shield decides that before it reads your rules.';
   }
+  if (kind === 'shield_block' && ['doh-blocked', 'relay-blocked', 'ddr', 'canary'].includes(before)) {
+    return 'This rule would change nothing. Shield refuses this name already, before it reads your rules.';
+  }
+  if (kind === 'shield_allow' && ['floor', 'doh-seen', 'relay-seen'].includes(before)) {
+    return 'This rule would change nothing. Shield lets this name pass already, before it reads your rules.';
+  }
   return '';
 }
+
+/** The device's reason why a rule has no effect (`shadowed_by` in ownerapi.rs), in words that stand after "no effect:". */
+const NO_EFFECT: Record<string, string> = {
+  'signed DEVICES.TXT line (pinned)': 'the signed device list (DEVICES.TXT) fixes this device',
+  "Shield decides this name before the owner's rules": 'Shield decides this name before it reads your rules',
+  'signed allow list, or a temporary exception': 'the signed allow list or a temporary exception lets this name pass',
+  'confirmed malicious (threat-intel IOC or malware / phishing list)': 'the name is on a list of malware, phishing or known attackers',
+};
+export const noEffect = (why: string | null | undefined): string => (why ? NO_EFFECT[why] ?? why : 'the signed settings come first');
 
 /** Dry run: what the device WOULD do. Throws with the device's refusal. */
 export async function previewOwnerChange(c: OwnerChange): Promise<{ lines: DiffLine[]; warnings: string[] }> {
@@ -89,9 +115,10 @@ export async function previewOwnerChange(c: OwnerChange): Promise<{ lines: DiffL
   const warnings: string[] = [];
   if (idle) warnings.push(idle);
   if (c.kind === 'device_policy' && !o.shadowed_by && NO_MISSION_CONTROL.includes(o.after ?? '') && !NO_MISSION_CONTROL.includes(o.before ?? '')) {
-    warnings.push('Is this the device that you are using now? Then you lose Mission Control on it, and you need another device to change this back.');
+    const means = lockout(c.target, o.asker);
+    if (means) warnings.push(means);
   }
-  if (o.shadowed_by) warnings.push(`This would be recorded but not take effect: ${o.shadowed_by} wins.`);
+  if (o.shadowed_by && !idle) warnings.push(`This would be recorded but not take effect: ${noEffect(o.shadowed_by)}.`);
   if (ownerRules() && !ownerRules()!.persistent) warnings.push('This device has no persistent journal: the rule lasts until the next restart.');
   return { lines, warnings };
 }
@@ -126,7 +153,7 @@ export function verifyOwnerChange(c: OwnerChange, onVerified?: () => void) {
           return;
         }
         if (c.op === 'set' && r) {
-          if (!r.effective) { update({ state: 'failed', detail: `Recorded, but ${r.shadowed_by ?? 'the signed baseline'} still wins.` }); return; }
+          if (!r.effective) { update({ state: 'failed', detail: `Recorded, but it does not take effect: ${noEffect(r.shadowed_by)}.` }); return; }
           onVerified?.();
           if (!v!.persistent) update({ state: 'volatile', detail: `In effect now. ${volatileNote}` });
           else update({ state: 'verified', detail: c.kind === 'device_policy' || c.kind === 'shield_profile' ? `${KIND_LABEL[c.kind]} is now ${r.value.replace('_', ' ')}.` : c.kind === 'device_label' ? `The device is now called "${r.value}".` : 'The rule is in effect.' });
