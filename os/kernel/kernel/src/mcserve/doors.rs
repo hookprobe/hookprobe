@@ -482,7 +482,7 @@ impl McNode {
                     match who(&first[..n], t.site.as_ref()) {
                         _ if n == 0 => {}
                         Who::NotYet => {}
-                        Who::Owner => self.to_owner(t, d, now),
+                        Who::Owner => self.hand_over(t, d, now),
                         Who::Visitor => {
                             let Some(g) = (0..GUESTS).find(|&g| t.guest[g].door.is_none()) else { return };
                             let Some((th, _)) = tlshost::guests() else { return s.abort() };
@@ -513,7 +513,7 @@ impl McNode {
     }
 
     /// Mission Control takes the connection over: the socket changes places with one that is closed.
-    fn to_owner(&mut self, t: &mut Doors, d: usize, now: i64) {
+    fn hand_over(&mut self, t: &mut Doors, d: usize, now: i64) {
         let free = (0..TLS_N).find(|&k| !self.tls_open[k] && self.handles[CONNS + k].is_some_and(|h| self.sockets.get::<tcp::Socket>(h).state() == tcp::State::Closed));
         let Some(k) = free else { return self.owner_gives_way(now) };
         core::mem::swap(&mut self.handles[CONNS + k], &mut t.socket[d]);
