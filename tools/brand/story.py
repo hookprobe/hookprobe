@@ -144,6 +144,18 @@ def findings(root, film, words=None):
         need = SAYS["architecture"] if mixed else SAYS["planned"] if s["kind"] == "planned" else SAYS["footage"] if s.get("sample") else None
         if need and not any(w in said(film, s["from"], s["to"]) for w in need):
             say(f"scene {name} is {s['kind']}{' with made-up data' if s.get('sample') else ' of a device' if s.get('device') else ' beside a real screen' if mixed else ''}, and no word on screen says so ({' or '.join(need)})")
+    steps = film.get("guide", [])                        # what a reader steps through: each step has its time, its words and the moment it rests on
+    for i, g in enumerate(steps):
+        until = steps[i + 1]["at"] if i + 1 < len(steps) else end
+        if not g["at"] <= g.get("see", -1) < until:
+            say(f"step {i + 1} of the guide rests on a moment (`see`) that is not its own")
+        n = len(g["text"].split())
+        if until - g["at"] < PER_WORD * n:
+            say(f"step {i + 1} of the guide is there for {until - g['at']:.1f} s; reading takes {PER_WORD * n:.1f} s")
+        if len(g.get("alt", "").split()) < 4:
+            say(f"step {i + 1} of the guide does not say what its picture shows (`alt`)")
+        if words:
+            out += [f"{film['id']}: {e}" for e in words(g["text"])]
     if scenes and abs(at - end) > 0.05:
         say(f"the scenes end at {at} s and the film at {end} s")
     for g in film.get("words", []):
