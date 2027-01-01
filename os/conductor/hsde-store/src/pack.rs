@@ -157,6 +157,12 @@ macro_rules! by_width {
     };
 }
 
+/// How many bytes the block that begins like this takes. [`unpack`] checks the rest of what the first bytes say.
+pub fn need(head: &[u8; HEAD]) -> usize {
+    let [_, _, width, _, _, _, _, _, e0, e1, _, _] = *head;
+    HEAD + usize::from(width) * ROW + usize::from(u16::from_le_bytes([e0, e1])) * EXCEPTION
+}
+
 /// Unpack the block at the start of `bytes` into `out`. Returns how many numbers it holds and how many bytes it took.
 /// After an error `out` holds nothing of use.
 pub fn unpack(bytes: &[u8], out: &mut Values) -> Result<(usize, usize), Error> {

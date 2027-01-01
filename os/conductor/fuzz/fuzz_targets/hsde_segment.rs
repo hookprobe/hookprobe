@@ -4,7 +4,9 @@
 use hsde_store::intake::{Event, RECORD};
 use hsde_store::log::Saved;
 use hsde_store::pack::BLOCK;
-use hsde_store::segment::{room, write, Among, Column, Columns, Numbered, Segment, Want, COLUMNS};
+use hsde_store::partly::Partly;
+use hsde_store::seal::DATA;
+use hsde_store::segment::{room, write, Among, Column, Columns, Numbered, Segment, SegmentError, Want, COLUMNS};
 
 fn all(bytes: &[u8]) -> Option<Vec<Numbered>> {
     let s = Segment::open(bytes).ok()?;
@@ -27,9 +29,40 @@ fn all(bytes: &[u8]) -> Option<Vec<Numbered>> {
     Some(out)
 }
 
+/// The same, when each page comes only once it is asked for.
+fn later(bytes: &[u8]) -> Option<Vec<Numbered>> {
+    let (mut there, mut p) = (vec![0xa5; bytes.len()], Partly::new(bytes.len().div_ceil(DATA) as u64));
+    let mut m: Box<Columns> = vec![[0; BLOCK]; COLUMNS].into_boxed_slice().try_into().unwrap();
+    loop {
+        let read = Segment::open_partly(&there, &p, 0).and_then(|s| {
+            let mut out = vec![];
+            for b in 0..s.blocks() {
+                let _ = s.has(Column::Device, 1, 9);
+                out.extend(s.read(b, &mut m)?);
+            }
+            Ok(out)
+        });
+        match read {
+            Ok(out) => return Some(out),
+            Err(SegmentError::Wanted(part)) => {
+                let of = p.pages(part);
+                // a page that is there is never asked for again, so this ends
+                assert!(!of.is_empty());
+                let of = of.start as usize * DATA..bytes.len().min(of.end as usize * DATA);
+                assert!(there[of.clone()].iter().all(|b| *b == 0xa5));
+                there[of.clone()].copy_from_slice(&bytes[of]);
+                p.came(part, true);
+            }
+            Err(_) => return None,
+        }
+    }
+}
+
 libfuzzer_sys::fuzz_target!(|data: &[u8]| {
     let Some((head, rest)) = data.split_first_chunk::<16>() else { return };
-    let _ = all(data);
+    if let Some(a) = all(data) {
+        assert!(later(data).unwrap() == a);
+    }
     let mut events = vec![];
     for r in rest.chunks_exact(RECORD) {
         let mut r: [u8; RECORD] = r.try_into().unwrap();
@@ -47,10 +80,11 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
     let mut out = vec![0; room(events.len())];
     let Ok(used) = write(&events, &mut vec![0; events.len()], &mut out) else { return assert!(events.is_empty()) };
     out.truncate(used);
-    assert!(all(&out).unwrap() == events);
+    assert!(all(&out).unwrap() == events && later(&out).unwrap() == events);
     for c in head[4..].chunks_exact(4) {
         let at = u32::from_le_bytes([c[0], c[1], c[2], 0]) as usize % if c[3] & 1 == 0 { used } else { used.min(700) };
         out[at] ^= c[3] | 1;
     }
-    let _ = all(&out);
+    let (now, parts) = (all(&out), later(&out));
+    assert!(now.is_none() || now == parts);
 });
