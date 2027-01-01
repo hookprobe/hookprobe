@@ -754,7 +754,7 @@ pub fn handle(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: imp
         return json(scratch, |w| w.raw("{\"error\":\"method not allowed\"}")).with_status(405);
     }
     let limit = |dflt: u32, max: u32| query_u32(req.query, "limit").unwrap_or(dflt).clamp(1, max) as usize;
-    match req.path { #[cfg(feature = "graphsrv")] p if graph_shows_labels(p) => graph_labelled(req, st, scratch), #[cfg(feature = "apps")] "/api/apps" => json(scratch, crate::appsapi::render),
+    match req.path { #[cfg(feature = "graphsrv")] p if graph_shows_labels(p) => graph_labelled(req, st, scratch), #[cfg(feature = "graphsrv")] "/api/graph/answers" => json(scratch, |w| crate::graphlabel::render_answers(w)), #[cfg(feature = "apps")] "/api/apps" => json(scratch, crate::appsapi::render),
         "/api/detections" => json(scratch, |w| st.render_detections(limit(200, 500), w)),
         "/api/incidents" => json(scratch, |w| st.render_incidents(limit(50, 500), w)),
         "/api/qsecbit" => json(scratch, |w| st.render_qsecbit(limit(20, 1000), w)),
@@ -1297,14 +1297,16 @@ pub fn handle(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: imp
     }
 }
 
-/// The key in a sign-in form.
-pub fn login_key(body: &[u8]) -> &str {
-    core::str::from_utf8(body).unwrap_or("").split('&').find_map(|kv| kv.strip_prefix("token=")).unwrap_or("").trim()
+/// The key in a sign-in form, decoded as `rotate_owner_key` decodes a new one: a browser sends a space as `+` and most
+/// signs as `%XX`, and an owner may choose a key with either.
+pub fn login_key<'b>(body: &[u8], buf: &'b mut [u8; 192]) -> &'b str {
+    crate::httpreq::form_get(body, "token", buf).unwrap_or("").trim()
 }
 
-/// `POST /api/login` with a form body `token=<owner key>` (the key alphabet needs no URL decoding).
+/// `POST /api/login` with a form body `token=<owner key>`.
 fn login(req: &Req, auth: &mut Auth, now_ms: u64, rand16: impl FnOnce() -> Option<[u8; 16]>, scratch: &mut [u8]) -> Response {
-    let token = login_key(req.body);
+    let mut kb = [0u8; 192];
+    let token = login_key(req.body, &mut kb);
     match auth.login_from(req.peer, token.as_bytes(), now_ms, rand16) {
         Ok(id) => {
             let mut hex = [0u8; 32];

@@ -432,6 +432,9 @@ case ",$FEATX," in *,graphsrv,*)
     echo "$IL" | jget "[(x['label']['verdict'], x['label']['reason']) for x in d['incidents'] if x['id']=='$IID']==[('right','real_attack')] and sum('label' in x for x in d['incidents'])==1" | grep -q True \
       && echo "$I1" | jget "d['id']=='$IID' and d['label']['verdict']=='right' and d['label']['reason']=='real_attack' and isinstance(d['label']['at'], int) and isinstance(d['label']['clock'], bool)" | grep -q True \
       && ok "GET /api/incidents and /api/incidents/<id>: the labelled incident carries its label" || bad "label on incident $IID: $(echo "$I1" | cut -c1-300)"
+    # the kept answers as a list (this machine keeps none across a restart, so the list is empty and says so)
+    curl -s -m 10 $C "$B/api/graph/answers" | jget "d['answers']==[] and d['kept']=='until restart'" | grep -q True && [ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 "$B/api/graph/answers")" = 401 ] \
+      && ok "GET /api/graph/answers: the answers kept across restarts, for the owner session only" || bad "/api/graph/answers"
     echo "$CAP" | jget "d.get('graph_labels') is True" | grep -q True && ok "/api/capabilities: graph_labels is true in a build with the label route" || bad "capabilities graph_labels: $CAP"
     echo "$CAP" | jget "d.get('graph_explain') is True" | grep -q True && ok "/api/capabilities: graph_explain is true in a build with the explain route" || bad "capabilities graph_explain: $CAP"
     [ "$(LBLC "target=det:heqk:99999999&verdict=right&reason=other")" = 404 ] && [ "$(LBLC "target=$DID&verdict=right&reason=because")" = 400 ] && [ "$(LBLC "target=$DID&verdict=maybe&reason=other")" = 400 ] \

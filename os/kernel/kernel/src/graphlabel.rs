@@ -238,6 +238,23 @@ pub fn kept(like: &lt::Rec) -> Option<lt::Rec> {
     k.recs[..k.n].iter().find(|r| r.tkind == like.tkind && r.target == like.target).copied()
 }
 
+/// `GET /api/graph/answers`: the kept answers, newest first, each with the rule it was about. The lists of detections and
+/// incidents are shorter than an owner's memory: an answer whose detection is no longer listed is only here. No address
+/// and no name. `rule` and `seen` are null for an incident (it can hold several rules) and for an answer given without a clock.
+pub fn render_answers(w: &mut crate::mcstate::JsonBuf) {
+    use core::fmt::Write;
+    let _ = write!(w, "{{\"kept\":\"{}\",\"answers\":[", kept_text(keeps()));
+    let k = tab();
+    for (i, (r, key)) in k.recs[..k.n].iter().zip(&k.keys).rev().enumerate() {
+        let (Some(verdict), Some(reason)) = (verdict_name(r.verdict), reason_name(r.reason)) else { continue }; // (`journal_apply` lets no other in)
+        let detection = r.tkind == lt::T_DETECTION;
+        let _ = write!(w, "{}{{\"about\":\"{}\",\"rule\":", if i == 0 { "" } else { "," }, if detection { "detection" } else { "incident" });
+        let _ = if detection && key.ms != 0 { write!(w, "{},\"seen\":{}", key.rule, key.ms / 1000) } else { write!(w, "null,\"seen\":null") };
+        let _ = write!(w, ",\"verdict\":\"{}\",\"reason\":\"{}\",\"at\":{},\"clock\":{}}}", verdict, reason, r.ts, time_is_clock(r.ts));
+    }
+    w.raw("]}");
+}
+
 /// The server lost its table: the kept answers go back before its next command.
 pub fn set_due() {
     tab().due = tab().n > 0;
@@ -586,7 +603,16 @@ fn found_rows(ev: &dyn Fn(u32, u16) -> crate::events::Event, ms: u64, a: u32) ->
     // answered again: the same target, still one kept answer for it, with a key that finds it again
     let r = lt::Rec { target: det(2).unwrap_or(0), ts: 1, tkind: lt::T_DETECTION, what: lt::W_LABEL, verdict: lt::V_RIGHT, reason: lt::R_OTHER };
     let _ = journal_apply(&journal_record_of(&r, t.label_key(lt::T_DETECTION, 2, ms + 700_000)));
-    let again = journal_count() == 2 && det(2) == Some(old(1)) && kept(&r).is_some_and(|k| k.verdict == lt::V_RIGHT);
+    let again = journal_count() == 2 && det(2) == Some(old(1)) && kept(&r).is_some_and(|k| k.verdict == lt::V_RIGHT)
+        && {
+            // the list of answers: the newest first, the rule beside the detection, none beside the incident, no address
+            let mut w = crate::mcstate::JsonBuf::new(&mut b[..]);
+            render_answers(&mut w);
+            let n = w.len;
+            let t = core::str::from_utf8(&b[..n]).unwrap_or("");
+            t.contains("\"answers\":[{\"about\":\"detection\",\"rule\":113,\"seen\":1800000001,\"verdict\":\"right\",\"reason\":\"other\",\"at\":1,\"clock\":false},{\"about\":\"incident\",\"rule\":null,\"seen\":null,\"verdict\":\"right\"")
+                && t.ends_with("\"clock\":true}]}") && !t.contains("10.99")
+        };
     [detection, incident, others, page, again]
 }
 
