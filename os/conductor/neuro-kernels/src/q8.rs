@@ -23,6 +23,8 @@
 //! the sum below `2^62`, so nothing can overflow, for any input. Each term is rounded once, to below
 //! 2^-(47+L) of the largest term the call could produce: about 2^-55 relative for a Qwen3 row.
 
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+use crate::dot::of_set;
 /// Columns per block and bytes per GGUF block.
 pub const QK: usize = 32;
 pub const BLOCK_BYTES: usize = 34;
@@ -259,7 +261,7 @@ pub fn row(simd: crate::Simd, w: &[u8], x: &Act, wexp: i32) -> Option<i64> {
     if simd.is_neon() {
         #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
         // SAFETY: lengths checked above; the `Simd` token carries the CPU-feature promise.
-        return Some(unsafe { neon::row(w, x, k) });
+        return Some(unsafe { of_set!(simd, row(w, x, k)) });
     }
     Some(row_k(w, x, k))
 }
@@ -282,7 +284,7 @@ fn rows4_k(simd: crate::Simd, w: &[u8], rb: usize, x: &Act, k: i32, out: &mut [i
         #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
         {
             // SAFETY: callers checked w.len() == 4·rb and the activations; the token carries the CPU promise.
-            unsafe { neon::rows4(w, rb, x, k, out) };
+            unsafe { of_set!(simd, rows4(w, rb, x, k, out)) };
             return;
         }
     }
@@ -554,7 +556,7 @@ pub fn matvec_packed(simd: crate::Simd, w: &[u8], rows: usize, x: &Act, wexp: i3
             #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
             // SAFETY: grp is one group of cols/32 records; activations checked; the token carries the promise.
             unsafe {
-                neon::rows4_packed(grp, x, k, &mut o)
+                of_set!(simd, rows4_packed(grp, x, k, &mut o))
             };
         } else {
             rows4_packed_k(grp, x, k, &mut o);
@@ -642,7 +644,7 @@ fn packed_group(simd: crate::Simd, grp: &[u8], x: &Act, k: i32) -> [i64; 4] {
         #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
         // SAFETY: grp is one group of cols/32 records; activations checked by the caller; the token carries the promise.
         unsafe {
-            neon::rows4_packed(grp, x, k, &mut o)
+            of_set!(simd, rows4_packed(grp, x, k, &mut o))
         };
     } else {
         rows4_packed_k(grp, x, k, &mut o);
@@ -659,14 +661,18 @@ pub fn rows4_packed_scalar(group: &[u8], x: &Act, wexp: i32, out: &mut [i64; 4])
     true
 }
 
+/// The kernels, written once and built for each of the two instruction sets of [`crate::dot`].
 #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
-mod neon {
+macro_rules! kernels {
+($set:ident, $features:tt) => {
+mod $set {
     use super::*;
     use core::arch::aarch64::*;
+    use crate::dot::$set::any;
 
     /// # Safety
-    /// `ok(w, x)` holds, and the CPU has NEON + DotProd with FP/SIMD enabled.
-    #[target_feature(enable = "neon,dotprod")]
+    /// `ok(w, x)` holds, and the CPU has the features of this set with FP/SIMD enabled.
+    #[target_feature(enable = $features)]
     pub unsafe fn row(w: &[u8], x: &Act, k: i32) -> i64 {
         let blocks = x.q.len() / QK;
         let (mut wp, mut xp) = (w.as_ptr(), x.q.as_ptr());
@@ -675,7 +681,7 @@ mod neon {
             let (mw, sw) = half_parts(u16::from_le_bytes([*wp, *wp.add(1)]));
             let w0 = vld1q_s8(wp.add(2).cast::<i8>());
             let w1 = vld1q_s8(wp.add(18).cast::<i8>());
-            let d = vdotq_s32(vdotq_s32(vdupq_n_s32(0), w0, vld1q_s8(xp)), w1, vld1q_s8(xp.add(16)));
+            let d = any(any(vdupq_n_s32(0), w0, vld1q_s8(xp)), w1, vld1q_s8(xp.add(16)));
             let (cm, e) = *x.scale.get_unchecked(b);
             acc = acc.wrapping_add(term(vaddvq_s32(d), mw, cm, eb(e, k) - sw));
             wp = wp.add(BLOCK_BYTES);
@@ -687,8 +693,8 @@ mod neon {
     /// Four GGUF-layout rows at `w`, `w + rb`, `w + 2rb`, `w + 3rb`.
     ///
     /// # Safety
-    /// `w.len() == 4 * rb`, `ok(row, x)` holds for each row, and the CPU has NEON + DotProd with FP/SIMD enabled.
-    #[target_feature(enable = "neon,dotprod")]
+    /// `w.len() == 4 * rb`, `ok(row, x)` holds for each row, and the CPU has the features of this set with FP/SIMD enabled.
+    #[target_feature(enable = $features)]
     pub unsafe fn rows4(w: &[u8], rb: usize, x: &Act, k: i32, out: &mut [i64; 4]) {
         let blocks = x.q.len() / QK;
         let base = w.as_ptr();
@@ -700,10 +706,10 @@ mod neon {
             let x1 = vld1q_s8(xp.add(16));
             let p = base.add(b * BLOCK_BYTES);
             let ps = [p, p.add(rb), p.add(2 * rb), p.add(3 * rb)];
-            let d0 = vdotq_s32(vdotq_s32(zero, vld1q_s8(ps[0].add(2).cast()), x0), vld1q_s8(ps[0].add(18).cast()), x1);
-            let d1 = vdotq_s32(vdotq_s32(zero, vld1q_s8(ps[1].add(2).cast()), x0), vld1q_s8(ps[1].add(18).cast()), x1);
-            let d2 = vdotq_s32(vdotq_s32(zero, vld1q_s8(ps[2].add(2).cast()), x0), vld1q_s8(ps[2].add(18).cast()), x1);
-            let d3 = vdotq_s32(vdotq_s32(zero, vld1q_s8(ps[3].add(2).cast()), x0), vld1q_s8(ps[3].add(18).cast()), x1);
+            let d0 = any(any(zero, vld1q_s8(ps[0].add(2).cast()), x0), vld1q_s8(ps[0].add(18).cast()), x1);
+            let d1 = any(any(zero, vld1q_s8(ps[1].add(2).cast()), x0), vld1q_s8(ps[1].add(18).cast()), x1);
+            let d2 = any(any(zero, vld1q_s8(ps[2].add(2).cast()), x0), vld1q_s8(ps[2].add(18).cast()), x1);
+            let d3 = any(any(zero, vld1q_s8(ps[3].add(2).cast()), x0), vld1q_s8(ps[3].add(18).cast()), x1);
             let s = vpaddq_s32(vpaddq_s32(d0, d1), vpaddq_s32(d2, d3));
             let mut dots = [0i32; 4];
             vst1q_s32(dots.as_mut_ptr(), s);
@@ -723,9 +729,9 @@ mod neon {
     /// One packed group: four rows, `x.q.len() / 32` records of 144 bytes.
     ///
     /// # Safety
-    /// `g.len() == x.q.len() / 32 * 144`, `x.scale.len() == x.q.len() / 32`, and the CPU has NEON + DotProd
+    /// `g.len() == x.q.len() / 32 * 144`, `x.scale.len() == x.q.len() / 32`, and the CPU has the features of this set
     /// with FP/SIMD enabled.
-    #[target_feature(enable = "neon,dotprod")]
+    #[target_feature(enable = $features)]
     pub unsafe fn rows4_packed(g: &[u8], x: &Act, k: i32, out: &mut [i64; 4]) {
         let blocks = x.q.len() / QK;
         let (mut p, mut xp) = (g.as_ptr(), x.q.as_ptr());
@@ -735,10 +741,10 @@ mod neon {
             let x0 = vld1q_s8(xp);
             let x1 = vld1q_s8(xp.add(16));
             let w = p.cast::<i8>();
-            let d0 = vdotq_s32(vdotq_s32(zero, vld1q_s8(w), x0), vld1q_s8(w.add(16)), x1);
-            let d1 = vdotq_s32(vdotq_s32(zero, vld1q_s8(w.add(32)), x0), vld1q_s8(w.add(48)), x1);
-            let d2 = vdotq_s32(vdotq_s32(zero, vld1q_s8(w.add(64)), x0), vld1q_s8(w.add(80)), x1);
-            let d3 = vdotq_s32(vdotq_s32(zero, vld1q_s8(w.add(96)), x0), vld1q_s8(w.add(112)), x1);
+            let d0 = any(any(zero, vld1q_s8(w), x0), vld1q_s8(w.add(16)), x1);
+            let d1 = any(any(zero, vld1q_s8(w.add(32)), x0), vld1q_s8(w.add(48)), x1);
+            let d2 = any(any(zero, vld1q_s8(w.add(64)), x0), vld1q_s8(w.add(80)), x1);
+            let d3 = any(any(zero, vld1q_s8(w.add(96)), x0), vld1q_s8(w.add(112)), x1);
             let d = vpaddq_s32(vpaddq_s32(d0, d1), vpaddq_s32(d2, d3));
             // Scales: mw[4] then nsw[4] as i16.
             let sc = vld1q_s16(p.add(128).cast());
@@ -761,3 +767,9 @@ mod neon {
         }
     }
 }
+};
+}
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+kernels!(neon, "neon,dotprod");
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+kernels!(plain, "neon");

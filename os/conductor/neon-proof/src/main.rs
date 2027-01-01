@@ -107,12 +107,9 @@ extern "C" fn main() -> ! {
     }
     let dp = (isar0 >> 44) & 0xf;
     let _ = writeln!(u, "neon-proof: MIDR part {:#x}, ID_AA64ISAR0_EL1.DP = {}", (midr >> 4) & 0xfff, dp);
-    if dp == 0 {
-        let _ = writeln!(u, "FAIL: this CPU has no DotProd");
-        exit(1);
-    }
-    // SAFETY: DotProd was just read from the ID register and _start enabled FP/SIMD.
-    let simd = unsafe { Simd::neon_dot() };
+    // SAFETY: DotProd was just read from the ID register and _start enabled FP/SIMD. On a core without it an SDOT
+    // instruction is undefined, so a run there also shows that the other set contains none.
+    let simd = unsafe { if dp != 0 { Simd::neon_dot() } else { Simd::neon() } };
     let (w, x) = unsafe { (&mut *core::ptr::addr_of_mut!(W), &mut *core::ptr::addr_of_mut!(X)) };
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
     let (mut cases, mut macs) = (0u64, 0u64);
@@ -198,6 +195,7 @@ extern "C" fn main() -> ! {
     lm_proof(&mut u, simd, &mut rng);
     q8_proof(&mut u, simd, &mut rng);
     q8_bench(&mut u, simd, &mut rng);
+    kq_proof(&mut u, simd, &mut rng);
     qwen3_proof(&mut u, simd, &mut rng);
     exit(0)
 }
@@ -316,6 +314,63 @@ fn lm_proof(u: &mut Uart, simd: Simd, rng: &mut Rng) {
     }
     let _ = writeln!(u, "PASS decoder: 2 layers, 4 heads / 2 KV heads, RoPE, SwiGLU, 4-bit weights ({} weight bytes); {} positions, every logit equal, scalar == {}", TOTAL, steps, simd.name());
     let _ = writeln!(u, "  generated tokens after the prompt: {:?}", &generated[prompt.len()..prompt.len() + 12]);
+}
+
+/// `Q4_K` and `Q6_K` matrices, both products, one column and three, against the scalar reference.
+fn kq_proof(u: &mut Uart, simd: Simd, rng: &mut Rng) {
+    use neuro_kernels::{kq::{self, Kq}, kqf, kqp, q8::Act};
+    const ROWS: usize = 7;
+    const COLS: usize = 768;
+    const N: usize = 3;
+    static mut G: [u8; 4410] = [0; 4410];
+    static mut P: [u8; 5088] = [0; 5088];
+    let (g, p) = unsafe { (&mut *core::ptr::addr_of_mut!(G), &mut *core::ptr::addr_of_mut!(P)) };
+    let mut products = 0u32;
+    for round in 0..600u32 {
+        let kind = if round % 2 == 0 { Kq::Q4K } else { Kq::Q6K };
+        let (gn, pn) = (ROWS * kind.row_bytes(COLS), kqp::packed_bytes(kind, ROWS, COLS));
+        let (g, p) = (&mut g[..gn], &mut p[..pn]);
+        for b in g.iter_mut() {
+            *b = match round % 5 {
+                0 => 0xff,
+                1 => 0x00,
+                _ => rng.next() as u8,
+            };
+        }
+        for b in g.chunks_exact_mut(kind.block_bytes()) {
+            // Finite scales: the exponent below 31.
+            for at in match kind { Kq::Q4K => [0, 2], Kq::Q6K => [208, 208] } {
+                let bits = (((rng.next() % 31) as u16) << 10) | (rng.next() as u16 & 0x83ff);
+                b[at..at + 2].copy_from_slice(&bits.to_le_bytes());
+            }
+        }
+        let (mut q, mut s) = ([[[0i8; COLS]; N]; 2], [[[(0i32, 0i32); COLS / 32]; N]; 2]);
+        let mut ok = kqp::pack(kind, g, ROWS, COLS, p);
+        for j in 0..N {
+            let mut x = [0i64; COLS];
+            for v in x.iter_mut() {
+                *v = if round % 7 == 0 { i64::from(i32::MAX) } else { (rng.next() as i64) >> 30 };
+            }
+            ok &= neuro_kernels::q8::quantize(&x, &mut q[0][j], &mut s[0][j]) && kqf::quantize(&x, &mut q[1][j], &mut s[1][j]);
+        }
+        let wexp = kq::wexp(kind, g);
+        for (coarse, (q, s)) in q.iter().zip(&s).enumerate() {
+            let xs: [Act; N] = core::array::from_fn(|j| Act { q: &q[j], scale: &s[j] });
+            for n in [1, N] {
+                let run = |simd: Simd, out: &mut [[i64; ROWS]; N]| {
+                    let sink = |j: usize, r: usize, v: i64| out[j][r] = v;
+                    if coarse == 1 { kqf::matvec_multi(simd, kind, p, ROWS, &xs[..n], wexp, sink) } else { kqp::matvec_multi(simd, kind, p, ROWS, &xs[..n], wexp, sink) }
+                };
+                let (mut a, mut b) = ([[0i64; ROWS]; N], [[0i64; ROWS]; N]);
+                if !ok || !run(Simd::SCALAR, &mut a) || !run(simd, &mut b) || a != b {
+                    let _ = writeln!(u, "FAIL kq round {round} {kind:?} coarse {coarse} columns {n}");
+                    exit(1);
+                }
+                products += 1;
+            }
+        }
+    }
+    let _ = writeln!(u, "PASS 4- and 6-bit matrices: {products} products of {ROWS}x{COLS}, both kinds, {} identical to the scalar reference", simd.name());
 }
 
 /// Q8_0 rows (GGUF block layout) × per-block quantised activations: NEON + DotProd against the scalar

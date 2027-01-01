@@ -744,11 +744,11 @@ mod entry {
 
         let mut arena = vec![0u8; need];
         let mut result = vec![0u8; 8192];
-        let paths = if sdot() { [ee::path::SCALAR, ee::path::SDOT] } else { [ee::path::SCALAR; 2] };
+        let paths = paths();
         let word = |r: &[u8], i: usize| u32::from_le_bytes(r[i * 4..i * 4 + 4].try_into().unwrap());
 
         // Stateless, on each kernel set: the reference decoder's bytes, and the header says what was done.
-        for path in paths {
+        for &path in &paths {
             result.fill(0);
             let (st, value, progress) = call(Call { model, arena: &mut arena, window: &first, result: &mut result, cancel: false, limits: LIMITS, op: op::ENGINE_INVESTIGATE, path });
             assert_eq!(st, status::OK, "path {path}");
@@ -827,7 +827,7 @@ mod entry {
         let mut arena = vec![0xEEu8; need + 1];
         let mut kept = ee::Kept::EMPTY;
         let mut other = vec![0u8; 8192];
-        let paths = if sdot() { [ee::path::SCALAR, ee::path::SDOT] } else { [ee::path::SCALAR; 2] };
+        let paths = paths();
         // One job: status, the answer, prompt tokens not fed again.
         let mut job = |arena: &mut [u8], kept: &mut ee::Kept, i: usize, path: u32, cancel: bool| {
             result.fill(0);
@@ -909,8 +909,16 @@ mod entry {
         assert!(refused_with(unsafe { ee::engine_infer_kept(args.as_ptr(), std::ptr::null_mut()) }, ee::code::NULL));
     }
 
-    fn sdot() -> bool {
-        fastest().is_neon()
+    /// Every kernel set this host has, the slowest first.
+    fn paths() -> Vec<u32> {
+        let mut p = vec![ee::path::SCALAR];
+        if cfg!(all(target_arch = "aarch64", target_feature = "neon")) {
+            p.push(ee::path::NEON);
+        }
+        if fastest().is_neon() {
+            p.push(ee::path::SDOT);
+        }
+        p
     }
 
     #[test]
@@ -922,11 +930,7 @@ mod entry {
         // What is in the arena before a call does not matter, and neither does where it starts.
         let mut arena = vec![0xEEu8; need + 1];
         let mut result = vec![0u8; 8192];
-        let mut paths = vec![ee::path::SCALAR];
-        if sdot() {
-            paths.push(ee::path::SDOT);
-        }
-        for path in paths {
+        for path in paths() {
             for skew in [0usize, 1] {
                 result.fill(0);
                 let (st, value, progress) = call(Call { model, arena: &mut arena[skew..], window: &window, result: &mut result, cancel: false, limits: LIMITS, op: op::ENGINE_INFER, path });
@@ -1004,7 +1008,7 @@ mod entry {
         refuse!("a region that is not a bundle", ee::code::MODEL, model: &bent);
         refuse!("another context than the tables were made for", ee::code::MODEL, limits: Limits { max_ctx: CTX as u32 * 2, ..LIMITS });
         refuse!("an answer bound out of range", ee::code::LIMITS, limits: Limits { max_answer: ee::MAX_ANSWER_LIMIT + 1, ..LIMITS });
-        refuse!("a kernel set this build does not have", ee::code::KERNELS, path: 1);
+        refuse!("a kernel set no build has", ee::code::KERNELS, path: 3);
         refuse!("bytes that are not a prompt", conductor_p0::code::PROMPT, window: &[0xA5; 64]);
         assert!(result[HEADER..].iter().all(|b| *b == 0), "a refusal writes no answer");
 
