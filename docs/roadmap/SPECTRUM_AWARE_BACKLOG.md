@@ -49,6 +49,21 @@ is refused as well. Figures and method: [`PROFILE_CAPABILITY_MATRIX.md`](../arch
 section 8.1. The shipped-flavour step of `build-heqk.yml` runs it. **Open:** the signed manifest (draft ADR
 `two-profiles`, not ratified), and the CM5.
 
+**T-1, 2027-01-01: V2 (QEMU) with made-up figures, as the bench feature `evtime`; not validated on hardware.** `[P-evtime]`
+runs the host model `os/rf/evidence-time` in the kernel against clocks that are made to drift. It is a self-test and
+nothing else: the kernel's time service, its evidence records and their format are unchanged, no record carries an
+uncertainty yet, and the shipping guard refuses the feature.
+
+- **Shown:** true time is inside the bound in each of 5,989 stamps of two clocks that wander within the stated 50 ppm, and on
+  the machine's own counter made to run 1,000 ppm slow. Without a setting the bound never shrinks. Only a setting with a
+  right HMAC over a number asked for once narrows it; 5,986 forged or old ones change nothing. Two sensors' events are
+  never put in the wrong order. A clock told a tenth of its drift is found outside, so the bounds are not just wide.
+- **Found:** the HMAC alone is not enough. A genuine answer held back for 30 ms would give a bound that misses the true
+  time. And the way of the answer, and the microsecond lost when a counter is read, belong in the uncertainty.
+- **Not shown:** the drift of any real oscillator (50 ppm is made up), a real time source, a protocol, or any cost on a CM5.
+- **Open, for the operator:** ADR draft `evidence-time` is not ratified; where the drift bound comes from, and kernel or EL0
+  (its two open items); which time source heqk has counts as authenticated; and the record format that carries the bound.
+
 **R0-1 and R0-3, 2026-12-29: built as the bench feature `ridtap`; not validated on hardware.** `bt.rs` and `cyw43.rs`
 copy each scan event into a bounded ring (8 KiB Bluetooth, 16 KiB Wi-Fi; an event that does not fit is dropped whole and
 counted). `os/kernel/el0-ridtap` runs `os/rf/rid-ingest` on one event per call in its own address space and answers with

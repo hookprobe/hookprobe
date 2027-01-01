@@ -10,7 +10,8 @@
 //!   setting with a good HMAC is as harmful as a forged one (`old_answer`), so the number counts as much as the key.
 //! - The **way of the answer** is part of its uncertainty: the source read its clock at some moment between the question
 //!   and the answer, and nothing says when.
-//! - A **counter is read in whole microseconds**, so each reading of it is up to 1 us early (`READ_US`).
+//! - A **counter is read in whole microseconds**, so each reading of it is up to 1 us early (`READ_US`). The
+//!   model rounds its bound up, which hides this nearly always, and not always (`one_reading`).
 //!
 //! Not decided here: whether the estimator belongs in the kernel or at EL0 (open item 2 of the draft), and whether
 //! any time source heqk has today counts as authenticated.
@@ -299,6 +300,20 @@ fn old_answer() -> Option<bool> {
     Some(lied && refused)
 }
 
+/// The shortest case where the microsecond a counter reading loses decides: 50 ppm slow for 20 001 us, the clock is 2 us
+/// off and the drift alone gives 1.
+fn one_reading() -> Option<bool> {
+    const T: u64 = 20_001;
+    let mut s = Sensor::new(CFG)?;
+    let mut o = Oscillator::new(0, -PPM);
+    let mut exact = s.clock.clone();
+    exact.offer(0, Reading { wall_us: EPOCH, uncertainty_us: 0, source: Source::Sntp, authenticated: true }).ok()?;
+    let q = s.ask(0);
+    s.answer(0, &Setting::signed(&KEY, q, EPOCH, 0)).ok()?;
+    o.run(T);
+    Some(!holds(&exact.stamp(o.read(), 0), EPOCH + T) && holds(&s.now(o.read()), EPOCH + T))
+}
+
 /// The same with the counter of this machine as true time, and a clock that is made to run slow against it. Returns
 /// (held all along and grew, a clock told a drift a hundred times too small was found outside).
 fn live() -> Option<(bool, bool)> {
@@ -335,6 +350,7 @@ pub fn selftest() -> bool {
     let told = drifting(Config { drift_ppm: PPM as u32 / 10, ..CFG }, PPM * 3 / 5, PPM).unwrap_or_default();
     let (day, wide) = a_day_alone().unwrap_or_default();
     let old = old_answer().unwrap_or(false);
+    let read = one_reading().unwrap_or(false);
     let (held, outside) = live().unwrap_or_default();
 
     let bound = n.stamps > STEPS && n.outside == 0;
@@ -342,12 +358,12 @@ pub fn selftest() -> bool {
     let narrows = n.taken > STEPS / 20 && n.taken_wider == 0 && n.bad > STEPS && n.bad_moved == 0;
     let order = n.ordered > STEPS / 2 && n.wrong_order == 0;
     let control = told.outside > STEPS / 10;
-    let pass = bound && widens && narrows && order && control && day && old && held && outside;
+    let pass = bound && widens && narrows && order && control && day && old && read && held && outside;
     arch_aarch64::_print(format_args!(
-        " [P-evtime] {} — bench T-1 (ADR draft evidence-time, not ratified; drift figures MADE UP, kernel time and records untouched): true time inside the bound in {} of {} stamps of two clocks wandering within {} ppm={} | without a setting never narrower, and wider after every 20 ms and more={} (widest {} us, {} steps too short to count) | {} signed answers narrowed it, {} forged or old ones changed nothing={} | {} pairs of events put in order, {} the wrong way round={} | told a tenth of the drift, {} stamps miss the true time={} | unsigned gives no bound, a day alone gives {} us and says so, one setting narrows it={} | an old signed answer would have lied and is refused={} | on this machine's counter, skewed: held and grew={}, told too little it fails={}\n",
+        " [P-evtime] {} — bench T-1 (ADR draft evidence-time, not ratified; drift figures MADE UP, kernel time and records untouched): true time inside the bound in {} of {} stamps of two clocks wandering within {} ppm={} | without a setting never narrower, and wider after every 20 ms and more={} (widest {} us, {} steps too short to count) | {} signed answers narrowed it, {} forged or old ones changed nothing={} | {} pairs of events put in order, {} the wrong way round={} | told a tenth of the drift, {} stamps miss the true time={} | unsigned gives no bound, a day alone gives {} us and says so, one setting narrows it={} | an old signed answer would have lied and is refused={} | the microsecond a counter reading loses is counted={} | on this machine's counter, skewed: held and grew={}, told too little it fails={}\n",
         if pass { "PASS" } else { "FAIL" },
         n.stamps - n.outside, n.stamps, PPM, bound, widens, n.widest_us, n.too_short,
-        n.taken, n.bad, narrows, n.ordered, n.wrong_order, order, told.outside, control, wide, day, old, held, outside
+        n.taken, n.bad, narrows, n.ordered, n.wrong_order, order, told.outside, control, wide, day, old, read, held, outside
     ));
     pass
 }
