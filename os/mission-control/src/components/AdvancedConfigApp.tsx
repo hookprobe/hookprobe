@@ -33,7 +33,7 @@ import { approve, askOwnerKey } from '../store/approve';
 import { buildBundle, fromLegacy } from '../store/hqcfg';
 import { bundleInForce, takesBundles, bundleGen, deviceIdHex, deviceIdBytes, unreported } from '../store/bundle';
 import { configView, refreshConfig, restNote } from '../store/configState';
-import { anchorView, refreshAnchor } from '../store/anchor';
+import { anchorState, anchorView, refreshAnchor } from '../store/anchor';
 import Icon from './Icon';
 import PlanStep from './PlanStep';
 
@@ -201,6 +201,11 @@ const AdvancedConfigApp: Component<{ path?: string }> = (props) => {
   /** After enrollment the device accepts internet / Wi-Fi / firewall / bundle files ONLY when signed by its
    *  owner key (vendor- or other-key signatures are refused; a factory reset keeps the owner key). */
   const keyMismatch = () => { const a = anchorView(); return !!(a?.owner_enrolled && a.owner_key && ownerKey() && a.owner_key !== ownerKey()!.pubHex); };
+  /** A device that takes its settings over the network and trusts no owner key yet: it would refuse what is signed here, so this page
+   *  offers that step too. A new owner comes here from the first page of setup, before the key exists. */
+  const untrusted = () => !sample() && takesBundles() && anchorState() === 'ok' && anchorView()?.can === 'enroll' && !anchorView()!.owner_enrolled && !(ownerKey() && anchorView()!.vendor_key === ownerKey()!.pubHex);
+  /** A single file is checked with the image's key until then; a device without one takes it from anybody. */
+  const untrustedFile = () => untrusted() && !!anchorView()!.vendor_key;
   const MismatchNote = () => (
     <p class="plan-diff-warn" role="alert" style={{ margin: 0 }}>This device only accepts settings signed with the signing key it trusts ({anchorView()!.owner_key!.slice(0, 8)}…), and the key in this browser is a different one, so the device would refuse anything signed here. <a href="/admin/identity">Import that key's backup</a> in Administration → Signing key.</p>
   );
@@ -512,10 +517,11 @@ const AdvancedConfigApp: Component<{ path?: string }> = (props) => {
         </Show>
 
         <Show when={step() === 'sign'}>
-          <Show when={ownerKey()} fallback={<SigningKeyPanel compact />}>
+          <Show when={untrustedFile()}><SigningKeyPanel compact enroll /></Show>
+          <Show when={ownerKey()} fallback={<Show when={!untrustedFile()}><SigningKeyPanel compact /></Show>}>
             <p class="l0-card-sub">Signing {FILE[sec()].name} · generation {genNum()} with your key {ownerKey()!.pubHex.slice(0, 8)}…</p>
             <Show when={keyMismatch()}><MismatchNote /></Show>
-            <button class="hp-btn hp-btn--primary" disabled={keyMismatch()} onClick={() => void sign()}>Sign in this browser</button>
+            <button class="hp-btn hp-btn--primary" disabled={keyMismatch() || untrustedFile()} onClick={() => void sign()}>Sign in this browser</button>
           </Show>
         </Show>
 
@@ -596,9 +602,10 @@ const AdvancedConfigApp: Component<{ path?: string }> = (props) => {
           </Show>
           <p class="pcard-note" aria-label="Device binding">{deviceIdHex() ? `Bound to this device (id ${deviceIdHex().slice(0, 8)}…): any other device refuses it.` : 'Not bound to a device: this device does not report an identity, so the bundle would be accepted by any device that trusts your key.'}</p>
           <p class="pcard-note" aria-label="At rest">{restNote()}</p>
-          <Show when={ownerKey()} fallback={<SigningKeyPanel compact />}>
+          <Show when={untrusted()}><SigningKeyPanel compact enroll /></Show>
+          <Show when={ownerKey()} fallback={<Show when={!untrusted()}><SigningKeyPanel compact /></Show>}>
             <Show when={keyMismatch()}><MismatchNote /></Show>
-            <button class="hp-btn hp-btn--primary" disabled={bundleProblems().length > 0 || keyMismatch()} onClick={() => void applyBundle()}>{takesBundles() ? 'Sign and upload the bundle' : 'Sign the bundle'}</button>
+            <button class="hp-btn hp-btn--primary" disabled={bundleProblems().length > 0 || keyMismatch() || untrusted()} onClick={() => void applyBundle()}>{takesBundles() ? 'Sign and upload the bundle' : 'Sign the bundle'}</button>
           </Show>
         </Show>
         <Show when={bStep() === 'done'}>

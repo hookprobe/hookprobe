@@ -23,7 +23,7 @@ import Icon from './Icon';
 const input = { font: 'inherit', 'font-size': '16px', 'min-height': '44px', padding: '0 12px', background: 'var(--hp-surface)', color: 'var(--hp-text-primary)', border: '1px solid var(--hp-border)', 'border-radius': 'var(--hp-radius)', width: '100%', 'box-sizing': 'border-box' } as const;
 const LOSS = 'If you lose both this browser’s key and the backup, getting control back needs physical access to the device: re-flashing its boot card. A factory reset does not change which signing key the device trusts.';
 
-const SigningKeyPanel: Component<{ compact?: boolean; /** compact, but this key is the wrong one: offer the import. */ replace?: boolean }> = (props) => {
+const SigningKeyPanel: Component<{ compact?: boolean; /** compact, but this key is the wrong one: offer the import. */ replace?: boolean; /** compact, but the device trusts no owner key yet: offer that too. */ enroll?: boolean }> = (props) => {
   const [msg, setMsg] = createSignal('');
   const [pem, setPem] = createSignal('');
   const [pass, setPass] = createSignal('');
@@ -145,7 +145,7 @@ const SigningKeyPanel: Component<{ compact?: boolean; /** compact, but this key 
             <p class={trust()!.ok ? 'go-state--up' : 'plan-diff-warn'} role="status" style={{ margin: 0 }}><Icon name={trust()!.ok ? 'check' : 'warning'} inline /> {trust()!.text}</p>
           </Show>
 
-          <Show when={!props.compact && anchorView()}>
+          <Show when={(!props.compact || props.enroll) && anchorView()}>
             <div aria-label="Signing key on the device" style={{ display: 'grid', gap: '8px' }}>
               <span class="prow"><span>Device verifies settings with</span><span>{anchorView()!.config_files_verified_by}</span></span>
               <Show when={anchorView()!.floors}>
