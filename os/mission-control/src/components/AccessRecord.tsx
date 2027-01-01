@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 /** AccessRecord — what was done and refused since the last start, newest first. Read-only; not there when the device does not answer. */
 import { type Component, For, Show, createSignal, onMount } from 'solid-js';
-import { type AccessRow, fetchAccess, opText, whatText, whenText } from '../store/accessRecord';
+import { type AccessRow, fetchAccess, opText, recordFile, whatText, whenText } from '../store/accessRecord';
+import { download } from '../store/signing';
 
 const SHOWN = 10;
 const line = { margin: '0 0 var(--hp-space-8)', 'overflow-wrap': 'anywhere' } as const;
@@ -39,8 +40,12 @@ const AccessRecord: Component = () => {
         )}</For>
         <div class="l0-card-foot">
           <Show when={!all() && list().length > SHOWN}><button class="hp-btn" onClick={() => setAll(true)}>Show all {list().length}</button></Show>
+          <Show when={list().length > 0}>
+            <button class="hp-btn" onClick={() => download(`hookprobe-access-record-${new Date().toISOString().slice(0, 10)}.csv`, recordFile(list()), 'text/csv')}>Save {list().length} row{list().length === 1 ? '' : 's'} as CSV</button>
+          </Show>
           <button class="hp-btn" disabled={busy()} onClick={() => void load()}>Read again</button>
         </div>
+        <Show when={list().length > 0}><p class="pcard-note">The file stays on this computer. It holds only what happened since the last start.</p></Show>
         <p class="pcard-note">Kept in memory. It begins again after each restart.</p>
         <p class="pcard-note">A plan that you only looked at is listed as accepted too.</p>
       </div>
