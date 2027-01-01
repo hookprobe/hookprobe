@@ -775,7 +775,7 @@ mod entry {
         };
         let (st, got, reused) = job(&mut kept, &first, op::ENGINE_INVESTIGATE, paths[0], false);
         assert_eq!((st, &got, reused), (status::OK, &want_first, 0));
-        let (st, got, reused) = job(&mut kept, &second, op::ENGINE_INVESTIGATE, paths[1], false);
+        let (st, got, reused) = job(&mut kept, &second, op::ENGINE_INVESTIGATE, paths[1 % paths.len()], false);
         assert_eq!((st, &got), (status::OK, &want_second), "the second call, from the kept cache");
         let head = first.len() - "What should be checked next?".len() - neuro_contract::USER_MID.len() - neuro_contract::CHAT_ASSISTANT.len();
         assert!(reused >= head - 8, "the second call fed its head again: reused {reused} of a shared {head}");
@@ -843,7 +843,7 @@ mod entry {
         // The next jobs find the shared start in the cache, whichever kernels wrote it, and answer the same bytes.
         let mut shared = 0;
         for (n, i) in [1usize, 2, 0, 2].into_iter().enumerate() {
-            let (st, got, reused) = job(&mut arena[..need], &mut kept, i, paths[(n + 1) % 2], false);
+            let (st, got, reused) = job(&mut arena[..need], &mut kept, i, paths[(n + 1) % paths.len()], false);
             assert_eq!((st, &got), (status::OK, &want[i]), "job {n} on window {i}");
             assert!(reused > 20, "job {n} fed its whole prompt again (reused {reused})");
             shared = reused;
@@ -909,7 +909,7 @@ mod entry {
         assert!(refused_with(unsafe { ee::engine_infer_kept(args.as_ptr(), std::ptr::null_mut()) }, ee::code::NULL));
     }
 
-    /// Every kernel set this host has, the slowest first.
+    /// Every kernel set this host has, the slowest first. Only one where there is no NEON (the x86 machines of CI).
     fn paths() -> Vec<u32> {
         let mut p = vec![ee::path::SCALAR];
         if cfg!(all(target_arch = "aarch64", target_feature = "neon")) {
