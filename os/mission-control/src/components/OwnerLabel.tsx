@@ -63,7 +63,7 @@ const OwnerLabel: Component<{ target: string; label: unknown; compact?: boolean 
                 <Show when={editing() || (p.compact && open())}><button class="hp-btn" onClick={() => { setEditing(false); setOpen(false); }}>Cancel</button></Show>
               </div>
             </Show>
-            <Show when={!p.compact}><p class="pcard-note">Your answer stays on this device. It teaches nothing by itself and changes no rule.</p></Show>
+            <Show when={!p.compact}><p class="pcard-note">Your answer stays on this device unless you save it as a file. It teaches nothing by itself and changes no rule.</p></Show>
           </Show>
         }>
           <p style={{ margin: 0 }}>{labelText(stored()!)}</p>
