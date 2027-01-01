@@ -42,7 +42,7 @@ The 27 saved tables of the UNSW smart-home recordings, the same that doc 122 rea
 ## 5. What an outcome would and would not mean
 
 - A longer new time **raises the thief's waiting time and nothing more**: a thief who waits W days and a minute is unseen again. It also does nothing against a thief who uses a place the device already knows.
-- "W days keep the bars" would be an estimate on 27 devices of one home laboratory from 2016 to 2019, on data already used. **Only the sum's outcome** would be a reason to set the bench counter's new time to W and read it on a real box. If only the 24-hour rule keeps the bars, the kernel would first need a count per place and hour, which is a design question for the kernel session and no result of this count. Neither is a reason for an alert.
+- "W days keep the bars" would be an estimate on 27 devices of one home laboratory, recorded from September 2016 to April 2017, on data already used. **Only the sum's outcome** would be a reason to set the bench counter's new time to W and read it on a real box. If only the 24-hour rule keeps the bars, the kernel would first need a count per place and hour, which is a design question for the kernel session and no result of this count. Neither is a reason for an alert.
 - **Where the count and the kernel differ.** In the kernel a name whose /24 the device already uses is never new; in this count it is new from the first frame to that exact address. The kernel is quieter there, and blind if the thief's first frame comes before the DNS answer.
 - A longer new time costs the kernel memory: its table of new places (512, all devices) holds each place W times as long. How full it gets is reported by the bench counter ("full: new places"), not by this count.
 - "Breaks the bars" would close this remedy at 1 MB. The lines for 2 and 5 MB would then say whether a higher limit for the later days is worth a plan of its own; they decide nothing here.
@@ -103,7 +103,7 @@ Bars: 0.01 per device-day, no device above 0.14.
 
 **Limits, beside section 5**
 
-- An estimate on used data: 27 devices, one home laboratory, 2016 to 2019. Both of doc 122's parts had been read for the 24-hour rule.
+- An estimate on used data: 27 devices, one home laboratory, recorded from September 2016 to April 2017. Both of doc 122's parts had been read for the 24-hour rule.
 - Five alerts in 2,012 device-days is a small number. One more camera with a weekly upload to a new address would change the 24-hour figure.
 - A thief who waits past the new time, or who uses a place the device already knows, stays unseen at any W.
 - Not looked at: which places the alerts went to.
