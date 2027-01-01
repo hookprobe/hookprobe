@@ -34,4 +34,5 @@ required-features = ["graphtab"]
 panic = "abort"
 opt-level = 3
 lto = true
+overflow-checks = true  # as the servers on the device (el0-graph, el0-neuro), so the tests see what would stop them
 codegen-units = 1

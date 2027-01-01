@@ -963,3 +963,54 @@ fn a_record_outside_the_format_is_refused_by_the_kernel_side() {
     }
     assert!(decode_info(&[&info[..], &[0]].concat()).is_none());
 }
+
+/// The servers on the device are built with overflow checks: a sum that grows too large stops the server, and the graph starts
+/// again empty. So no input may do that. `Cargo.toml` sets the checks for this build too, or this test would prove nothing.
+#[test]
+fn no_command_makes_a_number_overflow() {
+    let on = std::panic::catch_unwind(|| std::hint::black_box(u32::MAX) + std::hint::black_box(1)).is_err();
+    assert!(on, "this build has no overflow checks");
+    static S: Mutex<Small> = Mutex::new(Server::zeroed());
+    let mut g = S.lock().unwrap();
+    let s = &mut *g;
+    let mut r = Rng(0x0089_000F);
+    // the ends of each range, and the steps of the clock: hours, the window, and where the 16 bits of an hour start again
+    const W: u32 = 7 * 86_400;
+    const TIMES: [u32; 14] = [0, 1, 3599, 3600, W - 1, W, W + 1, 65_535 * 3600, 65_536 * 3600, 0x7FFF_FFFF, 0x8000_0000, u32::MAX - W, u32::MAX - 1, u32::MAX];
+    let (mut ok, mut refused) = (0u32, 0u32);
+    for i in 0..400_000u32 {
+        let x = r.next();
+        let ts = TIMES[x as usize % 14].wrapping_add((x >> 8) as u32 % 3).wrapping_sub(1);
+        let id = |v: u64| [v % 40, u64::MAX - v % 40, v][(v >> 32) as usize % 3];
+        let (a, b, dev) = (id(r.next()), id(r.next()), [(x >> 16) as u8 % 6, 255, (x >> 16) as u8][(x >> 24) as usize % 3]);
+        let port = [0, 1, 443, 65_535, (x >> 40) as u16][(x >> 56) as usize % 5];
+        let (c, mut inb): (u32, Vec<u8>) = match r.next() % 16 {
+            0..=6 => {
+                let kind = 1 + (x >> 32) as u8 % 6;
+                let one = [port, 0][(x >> 60) as usize % 2];
+                let Some(e) = encode_event(kind, dev, one, ts, a, b).or(encode_event(kind, dev, 0, ts, a, 0)).or(encode_event(EV_TCP, dev, port, ts, a, 0)) else { continue };
+                (if x >> 63 == 1 { CMD_EVENTS } else { CMD_EVENTS_INFERRED }, e.repeat(1 + (x >> 50) as usize % 4))
+            }
+            7 => (CMD_SWEEP, ts.to_le_bytes().to_vec()),
+            8 => (CMD_WALK, [[dev, 0, 0, 0], ts.to_le_bytes()].concat()),
+            9 => (CMD_EXPLAIN, [&[dev, 0, 0, 0][..], &ts.to_le_bytes(), &a.to_le_bytes()].concat()),
+            10 => (CMD_USERS, [&[dev % 2, 0, 0, 0, 0, 0, 0, 0][..], &a.to_le_bytes()].concat()),
+            11 => (if i % 50 == 0 { CMD_FORGET } else { CMD_DEVICE }, vec![dev]),
+            12 => (CMD_LABEL, encode_label(1 + dev % 3, a, 1 + port as u8 % 3, 1 + (port >> 8) as u8 % 5, ts).to_vec()),
+            13 => (CMD_ACCESS_EVENTS, encode_access(1 + dev % 6, a, port as u8 % 8, b, (port >> 8) as u8 % 16, dev % 4, ts).to_vec()),
+            14 => (CMD_ACCESS, [&[dev % 4, port as u8 % 8, 0, 0][..], &ts.to_le_bytes(), &a.to_le_bytes()].concat()),
+            _ => ([CMD_STATS, CMD_LABELS, CMD_INFO, CMD_OUTCOME, CMD_LABELS_LOAD][x as usize % 5], ts.to_le_bytes().to_vec()),
+        };
+        if x % 97 == 0 && !inb.is_empty() {
+            let at = b as usize % inb.len();
+            inb[at] ^= (a as u8) | 1;
+        }
+        match cmd(s, c, &inb).0 {
+            ST_OK => ok += 1,
+            _ => refused += 1,
+        }
+    }
+    assert!(ok > 250_000 && refused > 1_000, "{ok} {refused}");
+    let x = stats(s);
+    assert!(x.edges > 100 && x.counters.iter().any(|&c| c > 0), "the table was in use");
+}

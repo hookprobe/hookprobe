@@ -117,7 +117,7 @@ async function yourAnswers(t) {
     det(7, 1200150, 'Slow address sweep', label('wrong', 'expected_service')), det(6, 1200150, 'Slow address sweep', label('unsure', 'other')), det(5, 1200117, 'Lateral movement')];
   const incs = [{ id: ID, ts: 1795000009, title: 'Port scan from 198.51.100.1 (3 detections)', device_ip: '198.51.100.1', priority: 'Medium', status: 'open', threat_score: 0.6, ...label('right', 'test_traffic') }];
   let asked = [];
-  const device = async (grant, detections, incidents, status = 200) => {
+  const device = async (grant, detections, incidents, status = 200, kept = null, keptStatus = 404) => {
     asked = [];
     await page.unroute('**/api/**').catch(() => {});
     await page.route('**/api/**', (r) => {
@@ -125,6 +125,7 @@ async function yourAnswers(t) {
       if (p === '/api/health') return r.fulfill(json({ substrate: 'heqk', mode: 'standalone', capabilities: ['ids'] }));
       if (p === '/api/capabilities') return r.fulfill(json({ source: 'manifest', schema: 2, granted: ['ids'], ...(grant ? { graph_labels: true } : {}), denied: {} }));
       if (u.search === '?limit=500') asked.push(p);
+      if (p === '/api/graph/answers') return r.fulfill(kept ? json(kept) : json({}, keptStatus));
       if (p === '/api/detections') return r.fulfill(json({ count: detections.length, detections }));
       if (p === '/api/incidents') return r.fulfill(u.search === '?limit=500' && status !== 200 ? json({}, status) : json({ count: incidents.length, incidents }));
       return r.fulfill(json({}, 404));
@@ -159,4 +160,18 @@ async function yourAnswers(t) {
   await device(true, dets, incs, 503);
   await show.click();
   ok(await seen(card.locator('text=The device did not answer.'), 5000) && !(await vis(card.locator('table'))), 'Your answers: one list missing, so no half count');
+
+  // a device with GET /api/graph/answers, as heqk writes it: rules without the 1,200,000, and the listed answers once more
+  const row = (rule, seen, verdict, reason, at = 1795000300) => ({ about: 'detection', rule, seen, verdict, reason, at, clock: true });
+  const kept = { kept: 'the newest 64 across restarts', answers: [row(113, 1795000009, 'right', 'real_attack'), row(150, 1795000008, 'wrong', 'own_device'),
+    { about: 'incident', rule: null, seen: null, verdict: 'right', reason: 'test_traffic', at: 1795000300, clock: true }, row(150, 1794000000, 'wrong', 'test_traffic', 1794000500), row(160, 1793000000, 'right', 'other', 1793000500)] };
+  const table = () => card.locator('tbody tr').evaluateAll((l) => l.map((r) => [...r.cells].map((c) => c.textContent).join('|')).join('#'));
+  await device(true, dets, incs, 200, kept);
+  await show.click();
+  ok(await seen(card.locator('tbody tr').first(), 5000) && await table() === 'Slow address sweep · 1200150|0|3|1#Port scan · 1200113|1|0|0#Rule · 1200160|1|0|0', `Your answers: older ones count too, and the listed ones only once (${await table()})`);
+  ok(await vis(card.locator('text=your newest 64 answers')) && await vis(card.locator('text=One more answer is about an incident.')), 'Your answers: says what is counted');
+
+  await device(true, dets, incs, 200, null, 503);
+  await show.click();
+  ok(await seen(card.locator('text=The device did not answer.'), 5000) && !(await vis(card.locator('table'))), 'Your answers: the older ones did not come, so no short count');
 }

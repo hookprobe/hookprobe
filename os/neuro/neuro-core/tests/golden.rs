@@ -106,3 +106,25 @@ fn driver_names_the_largest_part() {
     let s = Score { score: 900, vol: 10, fan: 900, novel: 3, dns: 0, act: 0 };
     assert_eq!(s.driver(), Driver::FanOut);
 }
+
+/// As in `graphsrv.rs`: no traffic may stop the server. Volumes and counts at the ends of their ranges, over two years of hours.
+#[test]
+fn no_hour_makes_a_number_overflow() {
+    let big = [0u64, 1, 1 << 20, (1 << 48) - 1, u64::MAX];
+    for seed in 0..6u64 {
+        let (mut mem, mut agg) = (neuro_core::Dna::new(), neuro_core::HourAgg::new());
+        let mut x = seed;
+        for h in 0..17_520usize {
+            x = neuro_core::splitmix64(x);
+            let n = [0, 1, 40, 3_000][(x >> 20) as usize % 4] >> if h % 40 == 0 { 0 } else { 3 };
+            for i in 0..n {
+                let y = neuro_core::splitmix64(x ^ i);
+                let fp = if y >> 63 == 0 { y as u32 } else { y as u32 % 50 };
+                agg.add_flow(&mem, (y >> 62 & 1 == 0).then_some(fp), big[(y >> 40) as usize % 5], big[(y >> 45) as usize % 5]);
+                agg.add_dns(&mem, fp, y >> 61 & 1 == 0);
+            }
+            mem.close_hour(h % 24, &agg);
+            agg.reset();
+        }
+    }
+}
