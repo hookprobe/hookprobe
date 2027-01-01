@@ -1,0 +1,14 @@
+{
+  "id": "let-a-name-through",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3497", "seal": "e061e935e40abc40"},
+  "claim": "If Shield, the DNS filter of HookProbe OS, blocks a name that you need, you can let it through for an hour.",
+  "status": "Built, not proven",
+  "evidence": [
+    {"file": "os/kernel/kernel/src/shield.rs", "ref": "a session-made, TTL-bound exception for exactly this name", "shows": "code"},
+    {"file": "os/mission-control/src/components/ShieldApp.tsx", "ref": "Let this name through for 1 hour (device password required)", "shows": "code"}
+  ],
+  "checked": "2027-01-01",
+  "never": ["opens every page", "switches the filter off"],
+  "about": "HookProbe OS"
+}
