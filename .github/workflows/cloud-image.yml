@@ -20,6 +20,10 @@ on:
       - "os/kernel/hal/src/pagestore.rs"
       - "os/kernel/kernel/src/clouddisk.rs"
       - "os/kernel/kernel/src/vmcert.rs"
+      - "os/kernel/kernel/src/sitepages.rs"
+      - "os/kernel/kernel/src/visitors.rs"
+      - "os/kernel/el0-pages/**"
+      - "os/kernel/site/**"
 
 permissions:
   contents: read

@@ -135,7 +135,7 @@ pub struct Site<'a> {
     lines: &'a str,
     list: &'a str,
     generation: u64,
-    front: usize,
+    front: &'a [u8],
     digest: [u8; 32],
 }
 
@@ -228,7 +228,7 @@ impl<'a> Site<'a> {
         let list = part(text, lines_len, list_len).and_then(|l| core::str::from_utf8(l).ok()).filter(|l| is_list(l)).ok_or(Refusal::List)?;
         let whole = u64_at(front, 16).and_then(|n| usize::try_from(n).ok()).ok_or(Refusal::Shape)?;
         let generation = u64_at(front, 8).ok_or(Refusal::Shape)?;
-        let site = Self { entries, text, whole, lines, list, generation, front: front.len(), digest: Sha256::digest(front).into() };
+        let site = Self { entries, text, whole, lines, list, generation, front, digest: Sha256::digest(front).into() };
         let (mut last, mut next) = ("", front.len());
         for i in 0..count {
             let page = site.read(i)?;
@@ -255,7 +255,7 @@ impl<'a> Site<'a> {
     /// Whether the pages in `package` are the ones that were packed. Takes as long as reading it once.
     pub fn holds(&self, package: &[u8]) -> bool {
         let mut pages = self.pages();
-        package.get(self.front..).is_some_and(|p| {
+        package.get(self.front.len()..).is_some_and(|p| {
             pages.feed(p);
             pages.done()
         })
@@ -281,6 +281,16 @@ impl<'a> Site<'a> {
     /// Rises with every package, so that an old one cannot be put back.
     pub fn generation(&self) -> u64 {
         self.generation
+    }
+
+    /// The front it was opened with.
+    pub fn front(&self) -> &'a [u8] {
+        self.front
+    }
+
+    /// How long the whole package is, as its front says.
+    pub fn whole(&self) -> usize {
+        self.whole
     }
 
     pub fn len(&self) -> usize {

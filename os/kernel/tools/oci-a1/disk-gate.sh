@@ -164,7 +164,7 @@ pages() {
   disks pages-data 1
   local first=$(( $(sgdisk -i 2 "$OUT/pages-data.img" | awk '/First sector/{print $3}') / 2048 ))   # MiB
   start pages 0 '[P-pages]' "${MORE[@]}"; want pages '\[P-pages\] PASS found version 0 after 0 damaged; version 1 is in'
-  want pages '\[P-pages-signed\] PASS'
+  want pages '\[P-pages-signed\] PASS'; want pages '\[P-visitors\] PASS'
   start pages 0 '[P-pages]' "${MORE[@]}"; want pages '\[P-pages\] PASS found version 1 after 0 damaged; version 2 is in'
   # version 2 stands in the second half: one byte in the middle of it
   printf '\377' | dd of="$OUT/pages-data.img" bs=1 seek="$(( (first + 64 + 1 + 32) * 1048576 + 1234567 ))" conv=notrunc status=none
