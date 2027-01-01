@@ -1,0 +1,7 @@
+{
+ "$about": {"note": "The owner isolates the television for an hour. Made up, in the format that the device writes, and laid over the file in `$from`. Whoever shows it says 'Sample data'"},
+ "$from": "home-devices.json",
+ "POST /api/actions": [
+  {"if": {"kind": "isolate", "target": "02:00:00:00:00:23", "ttl": "3600"}, "say": {"ok": true, "id": 1}, "then": {"/api/actions": {"active": [{"id": 1, "kind": "isolate", "target": "02:00:00:00:00:23", "expires_in_s": 3596}], "audit": [{"session": "3f1c09a2", "kind": "isolate", "target": "02:00:00:00:00:23", "ttl_s": 3600, "ok": true, "result": "accepted", "reason": "Acts strangely, I will check it"}]}}}
+ ]
+}

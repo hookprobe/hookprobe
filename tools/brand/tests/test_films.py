@@ -682,6 +682,33 @@ class Pages(unittest.TestCase):
             finally:
                 site.close()
 
+    def test_sample_data_can_lie_over_other_sample_data(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for name, data in (("home", {"/api/a": 1, "/api/b": 1}), ("camera", {"$from": "home.json", "/api/b": 2})):
+                with open(os.path.join(folder, f"{name}.json"), "w", encoding="utf-8") as fh:
+                    json.dump(data, fh)
+            self.assertEqual(film_page.answers(folder, {"answers": "camera.json"}), {"/api/a": 1, "/api/b": 2})
+
+    def test_something_can_happen_between_two_steps(self):
+        class Page:                                                          # a browser that only remembers what the device said
+            def open(self, _):
+                seen.append(site.answers["/api/waiting"])
+
+            def js(self, _):
+                pass
+
+            def picture(self, _):
+                pass
+        told, seen = {"/api/waiting": []}, []
+        with tempfile.TemporaryDirectory() as folder:
+            site = film_page.Site(folder, told)
+            try:
+                film_screen.act(Page(), {}, {"steps": [{"at": 0, "open": "/"}, {"at": 1, "open": "/", "then": {"/api/waiting": ["a phone"]}}]}, folder, site)
+            finally:
+                site.close()
+        self.assertEqual(seen, [[], ["a phone"]])
+        self.assertEqual(told, {"/api/waiting": []})                         # the next film starts from the beginning
+
     def test_the_steps_of_a_guide_have_time_words_and_a_picture(self):
         for change, said in (({"see": 9}, "is not its own"), ({"see": None}, "is not its own"), ({"text": "word " * 20}, "reading takes"), ({"alt": "A page"}, "what its picture shows")):
             f = copy.deepcopy(FILMS["camera-access"])

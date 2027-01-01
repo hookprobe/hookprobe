@@ -34,7 +34,7 @@ const at_=s=>{for(const a of all)a.currentTime=s*1000;return getComputedStyle(q(
 Promise.all([document.fonts.ready,...[...document.images].map(i=>i.decode())]).then(()=>document.documentElement.dataset.ready=1)</script></html>"""
 
 
-def act(browser, page, film, folder, url):
+def act(browser, page, film, folder, site):
     """Do the steps on the real page. Returns one state for each answer: from when it is seen, its photograph, the hand, the look."""
     out = []
 
@@ -51,12 +51,13 @@ def act(browser, page, film, folder, url):
         browser.js(f"new Promise(r => setTimeout(r, {step.get('settle', 350)}))")
     for step in film["steps"]:
         at, more = step["at"], {}
+        site.answers.update(step.get("then", {}))        # something happens in the meantime, and the device reports it from now on
         if "look" in step:
             x, y, w, h = film_page.find(browser, step["look"]) if isinstance(step["look"], dict) else step["look"]
             pad = step.get("air", 24)
             more["look"] = {"at": at, "box": [x - pad, y - pad, w + 2 * pad, h + 2 * pad]}
         if "open" in step:
-            browser.open(url + step["open"])
+            browser.open(site.url + step["open"])
             wait(step)
             shoot(at, **more)
         elif "click" in step:
