@@ -47,7 +47,6 @@ const AccessRecord: Component = () => {
         </div>
         <Show when={list().length > 0}><p class="pcard-note">The file stays on this computer. It holds only what happened since the last start.</p></Show>
         <p class="pcard-note">Kept in memory. It begins again after each restart.</p>
-        <p class="pcard-note">A plan that you only looked at is listed as accepted too.</p>
       </div>
     )}</Show>
   );

@@ -46,7 +46,7 @@ export default async function (t) {
   const all = await text(), at = [11, 12, 13, 14, 15, 16, 17, 18].map((n) => all.indexOf(`10.99.0.${n}`));
   ok(at.every((p, i) => p >= 0 && (i === 0 || p > at[i - 1])), 'every row, with its address, in the order of the device');
   ok(!/signed_in|signed_out|session_moved|key_refused|slowed_down|\bdenied\b|something_new/.test(all) && /Another event/.test(all), 'all seven kinds in words, and an unknown one as "Another event"');
-  ok(/Accepted: one of your rules/.test(all) && !/Changed: /.test(all) && /A plan that you only looked at is listed as accepted too\./.test(all), 'a request that was let through is "accepted": the device counts a plan the same way, so the page does not say that something changed');
+  ok(/Accepted: one of your rules/.test(all) && !/Changed: /.test(all) && !/plan that you only looked at/.test(all), 'a request that was let through is "accepted"; a plan leaves no row, and the page no longer says that it does');
   ok(/\b3 times\b|×\s?3|3×/.test(all), 'a wrong key tried three times says so');
   ok(!/\/api\/(login|actions|owner-rules)\b/.test(all) && all.includes('/api/brand-new'), 'known requests in words, an unknown one as the device sent it');
   ok(all.includes('no <b>token</b>') && await card.locator('b', { hasText: 'token' }).count() === 0, 'the reason is plain text, never markup');
