@@ -44,7 +44,7 @@ const TimelineApp: Component = () => {
     return e.ts >= since;
   };
   const matches = (e: StoryEvent) => {
-    const q = find().toLowerCase();
+    const q = find().trim().toLowerCase();
     return e.title.toLowerCase().includes(q) || e.sub.toLowerCase().includes(q);
   };
   const shown = createMemo(() => storyEvents().filter((e) => (filter() === 'All' || e.cat === filter()) && inPeriod(e) && matches(e)));
@@ -106,7 +106,7 @@ const TimelineApp: Component = () => {
               </div>
             </div>
             <Show when={days().length > 0} fallback={
-              <p class="l0-muted">{storySource() === 'loading' ? 'Loading…' : find() && storyEvents().length > 0 ? 'No event matches.' : 'Nothing to show yet. Events appear here as they happen.'}</p>
+              <p class="l0-muted">{storySource() === 'loading' ? 'Loading…' : find().trim() && storyEvents().length > 0 ? 'No event matches.' : 'Nothing to show yet. Events appear here as they happen.'}</p>
             }>
               <For each={days()}>{([key, items]) => (
                 <div class="tl-day">
