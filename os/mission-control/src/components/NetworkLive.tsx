@@ -84,7 +84,8 @@ const COLUMNS: { key: SortKey; label: string; compare: (a: DeviceRow, b: DeviceR
 const matches = (d: DeviceRow, text: string) =>
   [nameOf(d), d.ip, d.mac, d.vendor, d.category, d.mdns_model, d.model].some((v) => v?.toLowerCase().includes(text));
 
-/** The list as a file. What the device did not report stays an empty cell, so no fallback of the screen is used here. */
+/** The list as a file. What the device did not report stays an empty cell, so no fallback of the screen is used here. The mark
+ *  in front says UTF-8: without it Excel garbles a name such as "Frigider Ștefan". */
 function saveList(list: DeviceRow[]): void {
   const utc = (ts: number) => (isUnsynced(ts) ? '' : new Date(ts * 1000).toISOString());
   const lines = ['name,what the name rests on,address,hardware address,maker,kind,zone,first seen (UTC),last seen (UTC),status', ...list.map((d) => {
@@ -95,7 +96,7 @@ function saveList(list: DeviceRow[]): void {
       d.active === undefined ? '' : statusOf(d),
     ].map(csvCell).join(',');
   })];
-  download(`hookprobe-devices-${new Date().toISOString().slice(0, 10)}.csv`, lines.join('\n') + '\n', 'text/csv');
+  download(`hookprobe-devices-${new Date().toISOString().slice(0, 10)}.csv`, '\ufeff' + lines.join('\n') + '\n', 'text/csv');
 }
 
 type View = 'zones' | 'map' | 'list';
