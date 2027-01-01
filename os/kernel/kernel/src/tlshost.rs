@@ -875,7 +875,7 @@ pub fn bring_up<D: hal::BlockDev>(dev: Option<&D>) {
     unsafe { PROVISIONED = have };
     let Some(scalar) = device_tls_scalar(0) else {
         kprint!(" [MC-TLS] OFF — no device root key (SRK): refusing a guessable TLS key\n");
-        return;
+        #[cfg(all(feature = "cloud", not(feature = "cm5")))] crate::clouddisk::offer(); return;
     };
     let (chain, n) = cert_chain(&file);
     // L-02: what the certificate covers (names, addresses, expiry), for Mission Control's certificate facts

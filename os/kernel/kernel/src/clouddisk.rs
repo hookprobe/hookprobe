@@ -1,15 +1,21 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
-//! The disk of a cloud machine (Oracle A1, virtio-scsi): opened once. What Mission Control reads from the boot partition of a
-//! CM5 (`OWNER.TXT`, `MCTLS.CRT`) it reads here from the machine's EFI partition, which is never written.
+//! The two disks of a cloud machine (Oracle A1, virtio-scsi), each opened once.
 //!
-//! **The root secret** (ADR 0097) has a partition of its own, and that is the only one opened for writing. Everything about
+//! **The system disk** holds what is in an image and nothing else, and is never written. What Mission Control reads from the boot
+//! partition of a CM5 (`OWNER.TXT`, `MCTLS.CRT`) it reads here from the EFI partition. It is the disk that `efiboot` says it
+//! started from, never the first one in some order.
+//!
+//! **The data disk** (ADR 0097 A1) holds what only this machine has, so that a new image takes nothing away. It is known by its
+//! partition types alone. heqk makes its table once, on an empty disk, when the owner says so at the serial console.
+//!
+//! **The root secret** (ADR 0097) has a partition of its own there, and that is the only one opened for writing. Everything about
 //! the two copies is in the crate `heqk-rootsecret`; here are only the sectors and the random numbers.
 //!
-//! This disk is on purpose not what `VirtioBlk::open()` gives: the self-tests behind `p15-write` write from sector 8192 on,
-//! which is inside the boot partition here.
+//! The system disk is on purpose not what `VirtioBlk::open()` gives: the self-tests behind `p15-write` write from sector 8192
+//! on, which is inside the boot partition here.
 
 use arch_aarch64::virtio_scsi::VirtioScsi;
-use hal::{gpt, BlockDev};
+use hal::{gpt, scsi, BlockDev};
 use heqk_rootsecret as rootsecret;
 
 enum Slot {
@@ -58,8 +64,147 @@ pub fn boot_start<D: BlockDev>(dev: &D, mbr: u64) -> u64 {
     gpt::find(dev, &gpt::ESP).ok().flatten().map_or(mbr, |p| p.first())
 }
 
-/// The type of the root secret's partition; tools/oci-a1/mkdisk.sh makes it.
-const ROOT_KIND: [u8; 16] = *b"HEQK-ROOT-SECRET";
+/// Core 0 only.
+static mut DATA: Slot = Slot::New;
+/// Why there is no data disk, when an empty one may become it.
+const NO_DATA_DISK: &str = "no data disk";
+/// How long a data disk may come later than the system disk. Waited for only when there is no second disk at all.
+const LATE_MS: u64 = 10_000;
+
+fn holds_data<D: BlockDev>(d: &D) -> bool {
+    [gpt::SECRET, gpt::PROGRAMS, gpt::RECORDS].iter().any(|k| matches!(gpt::find(d, k), Ok(Some(_))))
+}
+
+/// How many disks there are beside the system disk, and how many of them hold data. One that does not answer is an error: it
+/// could be the one.
+fn beside_system(system: &VirtioScsi) -> Result<(u32, u32), &'static str> {
+    let (mut others, mut data) = (0, 0);
+    match system.another(|d| {
+        others += 1;
+        data += u32::from(holds_data(d));
+        false
+    }) {
+        Err(scsi::NO_DISK | scsi::NOT_THE_ONE) => Ok((others, data)),
+        Err(why) => Err(why),
+        Ok(_) => Err("not possible"),
+    }
+}
+
+/// The data disk. It is looked for once in a start: a disk that does not answer costs 20 s and ends the controller.
+fn data() -> &'static mut Slot {
+    let s = unsafe { &mut *core::ptr::addr_of_mut!(DATA) };
+    if let Slot::New = s {
+        *s = match find_data() {
+            Ok(d) => {
+                let u = d.unit();
+                kprint!(" [DISK] the data disk of this machine: {}:{}, {} MiB\n", u.target, u.lun, d.block_count() / gpt::MIB);
+                Slot::Open(d)
+            }
+            Err(why) => {
+                kprint!(" [DISK] {}\n", why);
+                Slot::None(why)
+            }
+        };
+    }
+    s
+}
+
+fn find_data() -> Result<VirtioScsi, &'static str> {
+    let Slot::Open(system) = slot() else { return Err("this machine has no usable system disk") };
+    let mut seen = beside_system(system)?;
+    if seen.0 == 0 && !holds_data(system) {
+        kprint!(" [DISK] no second disk yet: looking for {} s\n", LATE_MS / 1000);
+        let (tick, from) = (crate::clock::freq() / 1000, crate::clock::ticks());
+        let mut next = 500;
+        while seen.0 == 0 && next <= LATE_MS {
+            if crate::clock::ticks() - from >= next * tick {
+                next += 500;
+                seen = beside_system(system)?;
+            }
+            core::hint::spin_loop();
+        }
+    }
+    match (holds_data(system), seen.1) {
+        (true, 0) => Err("the system disk has places for data, so it was made by an older mkdisk.sh: put the disk of a new image in its place"),
+        (true, _) => Err("places for data on the system disk and on a second one: nothing is used. Put the disk of a new image in the place of the system disk"),
+        (false, 0) => Err(NO_DATA_DISK),
+        (false, 1) => system.another(|d| holds_data(d)),
+        (false, _) => Err("more than one data disk: nothing is used. Leave only the one that belongs to this machine"),
+    }
+}
+
+/// Whether the data disk was found. Asks nothing of the disks, so that the web server may ask.
+pub fn has_data() -> bool {
+    matches!(unsafe { &*core::ptr::addr_of!(DATA) }, Slot::Open(_))
+}
+
+/// The one disk that may become the data disk: the only one beside the system disk, and empty.
+#[cfg(feature = "mctls")]
+fn empty_one() -> Result<VirtioScsi, &'static str> {
+    if !matches!(data(), Slot::None(NO_DATA_DISK)) {
+        return Err("this machine has a data disk, or the disks are not in order: see [DISK] above");
+    }
+    let Slot::Open(system) = slot() else { return Err("this machine has no usable system disk") };
+    match beside_system(system)? {
+        (1, 0) => {}
+        (0, _) => return Err("attach one empty disk and start the machine again"),
+        (_, 0) => return Err("there is more than one other disk: leave only the one that is to be the data disk"),
+        _ => return Err("there is a data disk now: start the machine again"),
+    }
+    let d = system.another(|_| true)?;
+    gpt::unused(&d).map(|_| d).map_err(|why| {
+        kprint!(" [DISK] the other disk cannot become the data disk: {}. Attach a new one\n", why);
+        "nothing was changed"
+    })
+}
+
+/// At the start of a machine without a data disk: what the owner can do.
+#[cfg(feature = "mctls")]
+pub fn offer() {
+    if !matches!(data(), Slot::None(NO_DATA_DISK)) {
+        return;
+    }
+    match empty_one() {
+        Ok(d) => {
+            let (u, mib) = (d.unit(), d.block_count() / gpt::MIB);
+            kprint!(" [DISK] an empty disk is there: {}:{}, {} MiB. As its data disk it gives this machine a NEW IDENTITY. If this machine had one before,\n", u.target, u.lun, mib);
+            kprint!(" [DISK] stop: then this is the wrong disk. To go on, type here:  new identity {}\n", mib);
+        }
+        Err(why) => kprint!(" [DISK] {}\n", why),
+    }
+}
+
+/// On the owner's word, with the size of the disk in it. Then the machine starts again and finds its data disk.
+#[cfg(feature = "mctls")]
+pub fn new_identity(size: &str) {
+    let mut d = match empty_one() {
+        Ok(d) => d,
+        Err(why) => {
+            kprint!("\n [DISK] no: {}\n", why);
+            return;
+        }
+    };
+    let mib = d.block_count() / gpt::MIB;
+    if size.parse() != Ok(mib) {
+        kprint!("\n [DISK] no: the empty disk has {} MiB. Nothing was changed\n", mib);
+        return;
+    }
+    // the numbers of the table are public. The root secret draws its own at the next start
+    let mut number = [0; rootsecret::SECRET];
+    let mut seed = [0; 16];
+    if !random(&mut number) {
+        kprint!("\n [DISK] no: the hypervisor gives no random numbers. Nothing was changed\n");
+        return;
+    }
+    seed.copy_from_slice(&number[..16]);
+    match d.lay_out(seed) {
+        Ok(()) => {
+            kprint!("\n [DISK] the data disk is ready. The machine starts again now\n");
+            arch_aarch64::smccc::system_reset();
+        }
+        Err(why) => kprint!("\n [DISK] the disk did not become the data disk: {}. Start the machine again and look what it says\n", why),
+    }
+}
 
 enum Root {
     New,
@@ -103,7 +248,7 @@ fn random(out: &mut [u8; rootsecret::SECRET]) -> bool {
 }
 
 /// The root secret of this machine, a software key (ADR 0097 D3); `None`: no HTTPS, and the console says why. Drawn at the
-/// very first call on a new disk, read once in a start.
+/// very first call on a new data disk, read once in a start.
 pub fn root_secret() -> Option<[u8; rootsecret::SECRET]> {
     let r = unsafe { &mut *core::ptr::addr_of_mut!(ROOT) };
     if let Root::New = r {
@@ -117,14 +262,18 @@ pub fn root_secret() -> Option<[u8; rootsecret::SECRET]> {
 
 fn open_root() -> Option<[u8; rootsecret::SECRET]> {
     use rootsecret::{How, Stop};
-    let Slot::Open(d) = slot() else {
-        kprint!(" [ROOT] no secret: this machine has no usable disk\n");
-        return None;
+    let d = match data() {
+        Slot::Open(d) => d,
+        Slot::None(why) => {
+            kprint!(" [ROOT] no secret, so no HTTPS: {}\n", why);
+            return None;
+        }
+        Slot::New => return None,
     };
-    let part = match gpt::find(d, &ROOT_KIND) {
+    let part = match gpt::find(d, &gpt::SECRET) {
         Ok(Some(p)) if p.last() - p.first() + 1 >= 2 * (rootsecret::BLOCK / 512) as u64 => p,
         Ok(_) => {
-            kprint!(" [ROOT] no secret: the disk has no partition for it (made by an older mkdisk.sh)\n");
+            kprint!(" [ROOT] no secret: the data disk has no place for it\n");
             return None;
         }
         Err(why) => {
@@ -168,7 +317,7 @@ fn open_root() -> Option<[u8; rootsecret::SECRET]> {
 #[cfg(feature = "mctls")]
 fn beside() -> Option<Place<'static>> {
     root_secret()?;
-    match slot() {
+    match data() {
         Slot::Open(d) => Some(Place { d, first: unsafe { ROOT_FIRST } }),
         _ => None,
     }
@@ -214,6 +363,7 @@ fn cache(d: &VirtioScsi) -> &'static str {
 /// `[P-scsi]`: the disk is there, its boot partition is readable, and a long read gives what single ones give.
 pub fn selftest() -> bool {
     let _ok = rows();
+    let _ = data(); // said early in the log, before the network
     // a `scsigate` build has no other task, and its rows say how it went. A rented machine is switched off here: the
     // self-tests that follow are for the QEMU board, and their failure would start it again and again
     #[cfg(feature = "scsigate")]
@@ -244,31 +394,40 @@ fn rows() -> bool {
     kprint!(" [P-scsi] {} disk {}:{}, {} MiB, boot partition at sector {} (FAT32 {}), long read = single reads {}, past the end refused {}, write cache {}\n",
         if ok { "PASS" } else { "FAIL" }, u.target, u.lun, d.block_count() / 2048, first, fat, same, past, cache(d));
     #[cfg(feature = "scsigate")]
-    return write_gate(d) & ok & root_gate();
+    return write_gate(d, data()) & ok & root_gate();
     #[cfg(not(feature = "scsigate"))]
     ok
 }
 
 /// `[P-scsi-write]` (feature `scsigate`, QEMU gate only): what one start writes and flushes, the next one finds. Only in a
-/// partition of a type that nothing but the gate's own disk has.
+/// partition of a type that nothing but the gate's own data disk has, and never on the system disk.
 #[cfg(feature = "scsigate")]
-fn write_gate(d: &mut VirtioScsi) -> bool {
+fn write_gate(system: &mut VirtioScsi, data: &mut Slot) -> bool {
     const KIND: [u8; 16] = *b"HEQK-SCSI-GATE-1";
     const N: usize = 64 * 1024;
     static mut BUF: [u8; N] = [0; N];
     let buf = unsafe { &mut *core::ptr::addr_of_mut!(BUF) };
+    let mut s = [0u8; 512];
+    // the system disk: its one partition cannot be opened, it cannot be laid out, and no write is taken
+    let Ok(Some(esp)) = gpt::find(system, &gpt::ESP) else { return false };
+    let mut bad = system.open_writes(&esp) as u32 + system.lay_out([1; 16]).is_ok() as u32;
+    for l in [0, 1, esp.first(), esp.last(), system.block_count() - 1] {
+        bad += system.write(l, &s).is_ok() as u32;
+    }
+    kprint!(" [P-scsi-write] system disk: writes refused {}\n", bad == 0);
+    let Slot::Open(d) = data else {
+        kprint!(" [P-scsi-write] SKIP no data disk\n");
+        return bad == 0;
+    };
     let Ok(Some(p)) = gpt::find(d, &KIND) else {
         kprint!(" [P-scsi-write] SKIP no gate partition\n");
-        return true;
+        return bad == 0;
     };
-    let Ok(Some(esp)) = gpt::find(d, &gpt::ESP) else { return false };
-    let mut s = [0u8; 512];
-    let mut bad = 0u32;
-    // closed before it is opened; the boot partition cannot be opened
+    // closed before it is opened, and a disk in use is not laid out again
     bad += d.write(p.first(), &s).is_ok() as u32;
-    bad += d.open_writes(&esp) as u32;
+    bad += d.lay_out([1; 16]).is_ok() as u32;
     bad += !d.open_writes(&p) as u32;
-    for l in [0, 1, esp.first(), p.first() - 1, p.last() + 1] {
+    for l in [0, 1, gpt::MIB, p.first() - 1, p.last() + 1] {
         bad += d.write(l, &s).is_ok() as u32;
     }
     bad += d.write(p.last(), &buf[..1024]).is_ok() as u32;

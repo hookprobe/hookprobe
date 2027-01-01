@@ -18,6 +18,7 @@ on:
       - "os/kernel/hal/src/scsi.rs"
       - "os/kernel/hal/src/gpt.rs"
       - "os/kernel/kernel/src/clouddisk.rs"
+      - "os/kernel/kernel/src/vmcert.rs"
 
 permissions:
   contents: read
@@ -86,14 +87,14 @@ jobs:
             [ "$code" = "$2" ] && grep -qF "$3" "$RUNNER_TEMP/body" || { echo "::error::$1 answered '$code', expected $2 with: $3"; exit 1; }
           }
           ask /api/health 503 'no HTTPS certificate yet'
-          ask / 503 'no HTTPS certificate yet'
+          ask / 503 'no data disk'
           ask /api/detections 503 'no HTTPS certificate yet'
           pkill -P "$Q" qemu-system || true
           grep -a '\[P-scsi\]' "$L" && grep -qaF '[P-scsi] PASS' "$L" || { echo "::error::heqk did not find its disk"; exit 1; }
-      - name: The disk of that machine, written and found again after a restart (a test build, not the image above)
+      - name: The two disks of that machine, its key after a restart and with a new system disk (a test build, not the image above)
         shell: bash   # with pipefail, so that a failure is not lost in the pipe
         run: os/kernel/tools/oci-a1/disk-gate.sh "$PWD/target/cloud-disk" | tee out/cloud/disk-gate.log
-      - name: The first certificate of that machine, asked for and pasted over its console (a test build too)
+      - name: Setting that machine up over its console, an empty disk and the first certificate (a test build too)
         shell: bash
         run: os/kernel/tools/oci-a1/cert-gate.sh "$PWD/target/cloud-cert" | tee out/cloud/cert-gate.log
       - if: always()

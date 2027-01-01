@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
-//! What the owner types or pastes at the serial console of a cloud machine (ADR 0097 D5). It knows two things and no more:
-//! the line `certificate <name> [<name> ...]`, which asks for a request, and a certificate as text. All else is dropped.
+//! What the owner types or pastes at the serial console of a cloud machine (ADR 0097 D5, A1). It knows three things and no more:
+//! the line `certificate <name> [<name> ...]`, which asks for a request; a certificate as text; and the line
+//! `new identity <size>`, which gives the machine an empty data disk. All else is dropped.
 
 /// Room for one certificate with its two marks; the largest that is kept has 5,500 letters.
 pub const ROOM: usize = 8192;
 const COMMAND: &str = "certificate ";
+const IDENTITY: &str = "new identity ";
 const BEGIN: &str = "-----BEGIN CERTIFICATE-----";
 const END: &str = "-----END CERTIFICATE-----";
 
@@ -13,6 +15,8 @@ pub enum Got<'a> {
     Nothing,
     /// The names, with spaces between them; not checked.
     Names(&'a str),
+    /// The size of the disk, as it was typed; not checked.
+    Identity(&'a str),
     /// The text with both marks; not checked.
     Certificate(&'a str),
     /// A certificate began and did not end in the room there is. It was dropped.
@@ -94,13 +98,16 @@ impl Paste {
             (self.inside, self.given) = (false, true);
             return core::str::from_utf8(&self.text[..self.n]).map_or(Got::Nothing, Got::Certificate);
         }
-        if !line.starts_with(COMMAND) {
+        if !line.starts_with(COMMAND) && !line.starts_with(IDENTITY) {
             self.clear();
             return Got::Nothing;
         }
         self.given = true;
         let line = core::str::from_utf8(&self.text[from..to]).unwrap_or("").trim();
-        Got::Names(line.strip_prefix(COMMAND).unwrap_or("").trim())
+        match line.strip_prefix(IDENTITY) {
+            Some(size) => Got::Identity(size.trim()),
+            None => Got::Names(line.strip_prefix(COMMAND).unwrap_or("").trim()),
+        }
     }
 
     fn too_long(&mut self) -> Got<'_> {
@@ -126,6 +133,7 @@ mod tests {
             .filter_map(|b| match p.push(*b) {
                 Got::Nothing => None,
                 Got::Names(n) => Some(format!("names {n}")),
+                Got::Identity(n) => Some(format!("identity {n}")),
                 Got::Certificate(c) => Some(c.to_string()),
                 Got::TooLong => Some("too long".into()),
             })
@@ -142,6 +150,17 @@ mod tests {
         for other in ["certificate", "certificates a.b", "reboot", "", "Certificate a.b", "x certificate a.b"] {
             assert!(all(format!("{other}\n").as_bytes()).is_empty(), "{other}");
         }
+    }
+
+    #[test]
+    fn a_new_identity_needs_its_whole_line() {
+        assert_eq!(all(b"new identity 51200\r\n"), ["identity 51200"]);
+        assert_eq!(all(b" new identity  51200 MiB \n"), ["identity 51200 MiB"]);
+        for other in ["new identity", "new identity ", "new identit", "New identity 51200", "newidentity 51200", "yes new identity 51200"] {
+            assert!(all(format!("{other}\n").as_bytes()).is_empty(), "{other}");
+        }
+        // inside a certificate it is a line of the certificate, and no command
+        assert_eq!(all(ONE.replace("AAAA", "new identity 51200").as_bytes()).len(), 1);
     }
 
     #[test]
