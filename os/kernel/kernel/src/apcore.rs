@@ -1003,7 +1003,7 @@ pub fn siem_export<N: ApNic>(nic: &mut N, ex: &hal::policy::Export, st: &crate::
         let det = crate::siem::Det {
             seq: d.seq, ts_ms: ms, rule_id: crate::rulecat::HEQK_RULE_BAND + d.rule_id as u32, msg: info.msg,
             category: info.category, mitre: info.mitre, severity: info.severity, src: d.src, dst: d.dst,
-            dport: d.dport, action: if d.verdict == 2 { "dropped" } else { "observed" },
+            dport: d.dport, stored_ms: d.stored_ms(), action: if d.verdict == 2 { "dropped" } else { "observed" },
         };
         let mut msg = [0u8; crate::siem::MSG_MAX];
         let n = if ex.json { crate::siem::ocsf_json(&det, "heqk-ap", &mut msg) } else { crate::siem::rfc5424(&det, "heqk-ap", &mut msg) };
