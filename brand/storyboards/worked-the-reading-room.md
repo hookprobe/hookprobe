@@ -15,7 +15,7 @@ This film has no decision about traffic. **It waits for one yes:** the side room
 | `subject` | Where HookProbe OS reads the messages that strangers send to it |
 | `meaning` | A device that guards a network has to read what anybody sends. The part that reads is the part that a crafted message is aimed at |
 | `conflict` | The audience thinks the reader is the strongest part of a security device. In most devices it has every right the device has |
-| `takeaway` | DNS, DHCP and Wi-Fi sign-in messages are read in a process of its own, without the rights of the kernel. If it falls, it is reset and counted, and the rest keeps running |
+| `takeaway` | DNS queries for Shield and DHCP requests are read in a process of its own, without the rights of the kernel. If it falls, it is reset and counted, and the rest keeps running |
 | `feeling` | A small shock, then calm: something fell, and nothing else moved |
 | `idea` | Beside the floors there is a small room with one door. A crooked message knocks the room over. Only the room falls |
 | `arc` | From an evening in which some messages take a door at the side, to the room at work, to the room dark and the stream unbroken, to the room at work again |
@@ -26,7 +26,7 @@ This film has no decision about traffic. **It waits for one yes:** the side room
 | We see | It means |
 |---|---|
 | White points that fall through three floors | Ordinary traffic, and the questions the software asks of each packet |
-| A short row of dots that leaves the stream and goes to a door at the side | A message that has to be read and understood: a question for a name, a request for an address, a step of a Wi-Fi sign-in |
+| A short row of dots that leaves the stream and goes to a door at the side | A message that has to be read and understood: a question for a name, or a request for an address |
 | A small room of dots beside the floors, with one door | The process that reads such messages. It is apart from the kernel and has none of its rights |
 | A short note that comes out of the room and goes to the floors | What the reader found, in a fixed form. The decision is made at the floors, not in the room |
 | A row whose dots do not stand in line | A message that is built to trip its reader |
@@ -41,8 +41,8 @@ Forty-five seconds, thirty pictures a second. There is no `door` of the port, no
 |---|---|---|---|---|
 | 1 | `night` | 0 to 4 | illustration | `brand/09-channels.md` |
 | 2 | `arrival` | 4 to 12 | illustration | `router-and-access-point` |
-| 3 | `method` | 12 to 30 | architecture | `network-messages-isolated`, `os/kernel/kernel/src/lansvc.rs:dns_query`, `os/kernel/kernel/src/el0srv.rs:BACKOFF_MS` |
-| 4 | `decision` | 30 to 38 | architecture | `network-messages-isolated`, `os/kernel/kernel/src/lansvc.rs:runtime_counts` |
+| 3 | `method` | 12 to 30 | architecture | `message-readers-without-kernel-rights`, `os/kernel/kernel/src/lansvc.rs:dns_query`, `os/kernel/kernel/src/el0srv.rs:BACKOFF_MS` |
+| 4 | `decision` | 30 to 38 | architecture | `message-readers-without-kernel-rights`, `os/kernel/kernel/src/lansvc.rs:runtime_counts` |
 | 5 | `ending` | 38 to 45 | illustration | `no-account-no-cloud` |
 
 ### 1 · `night`, 0 to 4
@@ -123,18 +123,17 @@ Labels in the picture, four words at most each:
 
 ## Before the rough film
 
-- **Which messages.** Questions for names and their answers, requests for an address, and the steps of a Wi-Fi sign-in (`lansvc.rs`). Not every part of the device is apart in
-  this way, and no film says "all drivers are isolated".
+- **Which messages.** Questions for names that Shield decides on, and requests for an address (`lansvc.rs`). The Wi-Fi password is checked in a second process, `el0-wpa`, and this
+  film does not show it. Not every part of the device is apart in this way, and no film says "all DNS is read here" or "all drivers are isolated".
 - **The room decides nothing.** The reader gives back a short record in a fixed form, and the kernel checks that record again before it uses it. Every decision stays with the
   kernel. So the note goes to the floors, and no ring ever closes at the room.
 - **What a fault does.** The reader's memory is reset, the fault is counted, and after faults in a row the next call is held off for a time that doubles, up to a limit
   (`el0srv.rs:BACKOFF_MS`). The row that waits at the door in the film stands for that. A message that takes too long is treated as a fault as well.
-- **The room is not empty of secrets.** The part that reads a Wi-Fi sign-in handles keys. The scenario said the room has "nothing to steal", and it is corrected: the film says
-  that the reader has none of the kernel's rights, and it says nothing about what is in the room.
+- **What is in the room.** The scenario said the room has "nothing to steal", and it is corrected: the film says that the reader has none of the kernel's rights, and it says
+  nothing about what is in the room.
 - **What happens to the crooked message.** The reader starts again, and the message counts as one that could not be read. What follows depends on what it was (the kernel
   side, 2026-12-31). A question for a name is passed on without having been looked at, so a fault never cuts the internet. A request for an address gets no answer, and the device
-  at home asks again. A step of a Wi-Fi sign-in is refused, and the device at home begins its sign-in again. So "passes on unread" is true of names only. The film does not show
-  where the crooked row goes, and a film that does must say which of the three it is.
+  at home asks again. So "passes on unread" is true of names only. The film does not show where the crooked row goes, and a film that does must say which of the two it is.
 - **It shows a fault. It does not show an attack that fails.** Nothing here says that a certain attack is stopped, and the crooked row is white, not Raspberry.
 - **"Everything else kept running"** is what the design is for, and the device proves it at every start: its own test makes the reader fault once, on purpose, and goes on
   (`lansvc.rs:selftest`). A fault caused by a message from outside was not made on hardware for a film to quote.
