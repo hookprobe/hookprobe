@@ -82,7 +82,7 @@ button { cursor: pointer; font-family: inherit; border: none; background: none; 
   border-bottom: 1px solid var(--hp-border);
   backdrop-filter: blur(12px);   /* the standard form alone: of two forms the build keeps the last, and then no current browser blurs */
 }
-@supports not (backdrop-filter: blur(1px)) { .topbar { background: var(--hp-bg); } }
+@supports not (backdrop-filter: blur(1px)) { .topbar { background: var(--hp-canvas); } }
 
 .topbar-spacer { flex: 1; }
 
