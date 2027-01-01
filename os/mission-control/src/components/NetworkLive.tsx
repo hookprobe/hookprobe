@@ -24,8 +24,11 @@ import OwnerChangePlan from './OwnerChangePlan';
 import NewDevicesCard from './NewDevicesCard';
 import ForgetDevice from './ForgetDevice';
 import { ownerRules, refreshOwnerRules, checkLabel } from '../store/ownerRules';
-import { named } from '../store/deviceNames';
+import { named, NAME_BASIS } from '../store/deviceNames';
 import { traceHref } from '../store/routes';
+import { csvCell } from '../store/csv';
+import { download } from '../store/signing';
+import { isUnsynced } from '../store/story';
 
 const ZONES: { key: string; label: string; blurb: string }[] = [
   { key: 'full', label: 'Full access', blurb: 'Internet and the local network.' },
@@ -80,6 +83,21 @@ const COLUMNS: { key: SortKey; label: string; compare: (a: DeviceRow, b: DeviceR
 ];
 const matches = (d: DeviceRow, text: string) =>
   [nameOf(d), d.ip, d.mac, d.vendor, d.category, d.mdns_model, d.model].some((v) => v?.toLowerCase().includes(text));
+
+/** The list as a file. What the device did not report stays an empty cell, so no fallback of the screen is used here. The mark
+ *  in front says UTF-8: without it Excel garbles a name such as "Frigider Ștefan". */
+function saveList(list: DeviceRow[]): void {
+  const utc = (ts: number) => (isUnsynced(ts) ? '' : new Date(ts * 1000).toISOString());
+  const lines = ['name,what the name rests on,address,hardware address,maker,kind,zone,first seen (UTC),last seen (UTC),status', ...list.map((d) => {
+    const n = named(d);
+    return [
+      n?.name ?? '', n ? NAME_BASIS[n.basis] : '', d.ip, d.mac ?? '', d.vendor ?? '', d.category ?? '',
+      ZONES.find((z) => z.key === d.policy)?.label ?? '', utc(d.first_seen), utc(d.last_seen),
+      d.active === undefined ? '' : statusOf(d),
+    ].map(csvCell).join(',');
+  })];
+  download(`hookprobe-devices-${new Date().toISOString().slice(0, 10)}.csv`, '\ufeff' + lines.join('\n') + '\n', 'text/csv');
+}
 
 type View = 'zones' | 'map' | 'list';
 function viewFor(path: string): View {
@@ -209,6 +227,12 @@ const NetworkLive: Component<{ path?: string }> = (props) => {
                   </tbody>
                 </table>
               </div>
+              <Show when={!sample() && listed().length > 0}>
+                <div>
+                  <button class="hp-btn" onClick={() => saveList(listed())}>Save {listed().length} device{listed().length === 1 ? '' : 's'} as CSV</button>
+                  <p class="l0-card-sub">The file stays on this computer and holds hardware addresses.</p>
+                </div>
+              </Show>
             </>
           }>
             <div class="zones">
