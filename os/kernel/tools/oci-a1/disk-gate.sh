@@ -11,6 +11,8 @@
 #   5. another system disk with the same layout, on the lower unit: not used and not written (the loader names its partition)
 #   6. ADR 0097 A1: a NEW SYSTEM DISK with the same data disk has the same secret. No data disk, two of them, or places for data on
 #      the system disk, or a data disk whose tables are gone: no secret, and nothing is written. A data disk that comes later than the system disk is found
+#   7. the two places for pages (hal::pagestore): each start finds the package of the one before and brings in the next while that one is
+#      read; a damaged one gives way to the one before it; a new system disk changes nothing; only the place for pages is written
 # Laying out an empty disk needs the serial console: cert-gate.sh.
 # Usage: disk-gate.sh [out-dir]     env: OCI_ACCEL=hvf|kvm as in run-oci-a1.sh; HEQK_EFI=<BOOTAA64.EFI> already built
 #        with --features scsigate; WAIT (seconds for one start, 240)
@@ -41,7 +43,7 @@ start() {   # name, unit, row that ends the wait, more for qemu: starts the disk
   if kill -0 "$run" 2>/dev/null || grep -qaF '[heqk-exit]' "$OUT/$name.log"; then echo "[disk-gate] did not switch itself off" >>"$OUT/$name.log"; fi
   kill "$(cat "$OUT/$name.pid" 2>/dev/null)" 2>/dev/null || true
   wait "$run" 2>/dev/null || true
-  grep -aE '\[(P-scsi|P-root|ROOT|DISK)' "$OUT/$name.log" | sed "s/^/[$name]/" || true
+  grep -aE '\[(P-scsi|P-root|P-pages|ROOT|DISK)' "$OUT/$name.log" | sed "s/^/[$name]/" || true
 }
 with() { printf '%s\n' -drive "if=none,id=$1,format=raw,file=$OUT/$1.img" -device "scsi-hd,drive=$1,bus=scsi0.0,lun=$2"; }   # one more disk, and its unit
 disks() { mapfile -t MORE < <(while [ $# -gt 0 ]; do with "$1" "$2"; shift 2; done); }
@@ -156,6 +158,29 @@ PY
   want late '\[DISK\] the data disk of this machine: 0:1,'
   want late '\[ROOT\] a new secret was drawn'
 }
+pages() {
+  cp "$OUT/base.img" "$OUT/pages.img"; "$HERE/mkdata.sh" "$OUT/pages-data.img" 140; cp "$OUT/pages-data.img" "$OUT/pages-was.img"
+  disks pages-data 1
+  local first=$(( $(sgdisk -i 2 "$OUT/pages-data.img" | awk '/First sector/{print $3}') / 2048 ))   # MiB
+  start pages 0 '[P-pages]' "${MORE[@]}"; want pages '\[P-pages\] PASS found version 0 after 0 damaged; version 1 is in'
+  start pages 0 '[P-pages]' "${MORE[@]}"; want pages '\[P-pages\] PASS found version 1 after 0 damaged; version 2 is in'
+  # version 2 stands in the second half: one byte in the middle of it
+  printf '\377' | dd of="$OUT/pages-data.img" bs=1 seek="$(( (first + 64 + 1 + 32) * 1048576 + 1234567 ))" conv=notrunc status=none
+  start pages 0 '[P-pages]' "${MORE[@]}"; want pages '\[P-pages\] PASS found version 1 after 1 damaged; version 2 is in'
+  cp "$OUT/base.img" "$OUT/pages.img"; sgdisk -G "$OUT/pages.img" >/dev/null 2>&1
+  start pages 0 '[P-pages]' "${MORE[@]}"; want pages '\[P-pages\] PASS found version 2 after 0 damaged; version 3 is in'
+  want pages '\[ROOT\] the secret of this machine is there'
+  local gate; gate=$(sgdisk -i 4 "$OUT/pages-data.img" | awk '/First sector/{print $3}')
+  python3 -I - "$OUT/pages-was.img" "$OUT/pages-data.img" "$(( first + 64 ))" "$(( gate / 2048 ))" <<'PY' || { echo "[pages] FAIL: written outside the place for pages"; exit 1; }
+import sys
+a, b = (bytearray(open(f, "rb").read()) for f in sys.argv[1:3])
+at, gate = int(sys.argv[3]) << 20, int(sys.argv[4]) << 20
+assert a[at:at + (65 << 20)] != b[at:at + (65 << 20)], "nothing was written"
+for lo, n in (1 << 20, 1 << 20), (at, 65 << 20), (gate, 2 << 20):   # the secret, the pages, the partition of [P-scsi-write]
+    a[lo:lo + n] = b[lo:lo + n] = bytes(n)
+assert a == b
+PY
+}
 name_of() { sed -n 's/.*\[P-root\] name \([0-9a-f]\{16\}\).*/\1/p' "$OUT/$1.log" | tail -1; }
 hit() { printf '\377' | dd of="$OUT/root-data.img" bs=1 seek="$(( ROOT * 512 + $1 ))" conv=notrunc status=none; }   # one byte
 same() { cmp -s <(dd if="$OUT/root-data.img" bs=512 skip="$ROOT" count=2048 status=none) "$OUT/root.was"; }
@@ -190,6 +215,6 @@ rc=0
 together() { local p pids=(); for p in "$@"; do $p & pids+=($!); done; for p in "${pids[@]}"; do wait "$p" || rc=1; done; }   # three machines at a time
 together "twice unit0 0" "twice unit1 1" second
 together other root without
-together two older late
+together two older late pages
 [ "$rc" = 0 ] && echo "[oci-a1] disk gate: PASS"
 exit "$rc"
