@@ -8,7 +8,7 @@ that. The kernel now stops instead, and the device restarts.
 They are named one by one in `os/kernel/Cargo.toml`, because HBoot is built from the same workspace and its bytes are pinned.
 Not included: `boot-abi` (shared with HBoot), the cryptographic crates, and the Rust core library.
 `tools/ci/overflow_checks.py` (gate g1) fails when a crate of ours is missing from the list. The programs outside the kernel
-(`el0-*`) have had the checks for longer, except `el0-neuro` and `el0-graph`, which do not have them yet.
+(`el0-*`) have had the checks for longer; `el0-neuro` and `el0-graph` have them since 2027-01-01 (ADR 0089 A6.3c).
 
 **What it costs.** Measured on a CM5 on 2027-01-01, one hour of mixed traffic each, the same version without and with checks.
 This first measurement had them in every crate of the kernel, so it is the upper end.

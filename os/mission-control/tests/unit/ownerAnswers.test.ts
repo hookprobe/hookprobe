@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { answersCsv, answersOf, byRule } from '../../src/store/ownerAnswers.ts';
+import { allAnswers, answersCsv, answersOf, byRule } from '../../src/store/ownerAnswers.ts';
 
 const det = (rule_id: number, rule_msg: string, label?: unknown, ts = 1795000000) =>
   ({ id: 'det:heqk:1', ts, rule_id, rule_msg, category: '', severity: 2, mitre: '', src_ip: '10.0.0.7', dst_ip: '203.0.113.9', dst_port: 1, confidence: 0.8, label });
@@ -25,4 +25,31 @@ test('a time without a clock stays empty, and no cell is a formula', () => {
   const lines = answersCsv(answersOf([det(7, '=1+1, "x"', { ...wrong, at: 30, clock: false }, 44), det(8, 'Scan', wrong)], [])).split('\n');
   assert.equal(lines[1], `detection,7,"'=1+1, ""x""",2,0.8,"No, a false alarm",It is my own device,,`);
   assert.ok(lines[2].endsWith(',2026-11-18T11:06:40.000Z,2026-11-18T11:11:40.000Z'), lines[2]);
+});
+
+test('an answer in two lists counts once, and an older one keeps its rule', () => {
+  const own = (at: number, x = {}) => ({ verdict: 'wrong', reason: 'own_device', at, clock: true, ...x });
+  const kept = (rule: number | null, seen: number | null, label: object, x = {}) => ({ about: 'detection', rule, seen, ...label, ...x });
+  const a = own(1795000300), b = own(1795000400), early = own(50, { clock: false });
+  const listed = [det(1200113, 'Port scan (PASS, suspicious)', a, 1795000001.999), det(1200113, 'Port scan (PASS, suspicious)', undefined), det(1200007, 'Flood (DROP, confirmed)', early, 44.5)];
+  const all = allAnswers(listed, [inc('Port scan from 10.0.0.7 (1 detections)', '10.0.0.7')], [
+    kept(113, 1795000002, a), // the listed one: read back after a restart, a millisecond later and so in the next second
+    kept(113, 1795000001, b), // the same rule and second, answered at another time: another device's, no longer listed
+    kept(150, 1794000000, a), // the same second of the owner, another rule
+    kept(null, null, early), // without a clock the device knows neither rule nor time
+    { about: 'incident', rule: null, seen: null, verdict: 'right', reason: 'other', at: 5, clock: false },
+    { about: 'incident', rule: null, seen: null, verdict: 'right', reason: 'other', at: 1794000000, clock: true },
+    kept(1, 1, own(9, { verdict: 'maybe' })), { about: 'x' }, null,
+  ]);
+  assert.deepEqual(byRule(all), [
+    { rule: 1200113, what: 'Port scan', right: 0, wrong: 2, unsure: 0 }, { rule: 1200007, what: 'Flood', right: 0, wrong: 1, unsure: 0 }, { rule: 1200150, what: '', right: 0, wrong: 1, unsure: 0 }]);
+  assert.equal(all.filter((x) => x.about === 'incident').length, 2);
+  assert.equal(allAnswers(listed, []).length, 2, 'a device without the third list');
+});
+
+test('with the number of the detection, two answers that look the same are told apart', () => {
+  const k = { about: 'detection', rule: 7, seen: 1795000000, ...wrong, clock: true };
+  const d = { ...det(1200007, 'Scan', wrong), id: 'det:heqk:5' };
+  assert.equal(allAnswers([d], [], [{ ...k, id: 'det:heqk:5' }]).length, 1);
+  assert.equal(allAnswers([d], [], [{ ...k, id: 'det:heqk:5' }, { ...k, id: null }]).length, 2);
 });
