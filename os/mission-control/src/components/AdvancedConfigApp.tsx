@@ -22,7 +22,7 @@ import { networkView, startNetworkLive } from '../store/networkLive';
 import { uploadView, refreshUploads, uploadPack } from '../store/packUpload';
 import { ownerKey, loadOwnerKey, signPack, signPolicy, signBundle, ownerKeyId, PACKS, download } from '../store/signing';
 import {
-  buildWan, checkWan, buildWifi, checkWifi, buildPolicyText, parsePolicyText, checkPolicy, wanFormFrom, wifiFormFrom, unknownKeys, WAN_KEYS, WIFI_KEYS, stagePolicy, lineDiff,
+  buildWan, checkWan, buildWifi, checkWifi, buildPolicyText, parsePolicyText, checkPolicy, checkLogServer, logServerOf, withLogServer, NO_LOG_SERVER, wanFormFrom, wifiFormFrom, unknownKeys, WAN_KEYS, WIFI_KEYS, stagePolicy, lineDiff,
   type WanForm, type WifiForm, type PolicyForm, type AclRow, wanFormNow, wanNow,
 } from '../store/configBuild';
 import AppShell, { normPath } from './AppShell';
@@ -81,6 +81,23 @@ const AdvancedConfigApp: Component<{ path?: string }> = (props) => {
   // firewall is re-sent verbatim (byte-for-byte), never rebuilt.
   const devPolicy = () => (configView()?.sections?.policy?.present ? configView()!.policy_text ?? null : null);
   const [polEditable, setPolEditable] = createSignal(true);
+  // The log server is one line of the policy, kept apart from the rules: setting it sends neither the example rules nor
+  // rules that this editor cannot read, and leaves those in force as they are.
+  const [logServer, setLogServer] = createSignal(NO_LOG_SERVER);
+  const [logBase, setLogBase] = createSignal(NO_LOG_SERVER);
+  const logDirty = () => JSON.stringify(logServer()) !== JSON.stringify(logBase()) && !!(logServer().ip.trim() || logBase().ip);
+  /** Why it cannot be set here. A policy section replaces the POLICY.TXT of the boot card as a whole (`load_policy_to`), and the
+   *  device says only that such a file is there, not what is in it. */
+  const logBlocked = (): string => (configView()?.sections?.policy?.present ? (devPolicy() ? '' : 'The device did not send its firewall, and a change from here would remove it. Reload the page.')
+    : networkView()?.policy?.state === 'none' ? ''
+    : networkView()?.policy ? 'This device has a firewall file from its boot card, and a change from here would replace all of it. Add the log server to that file, or set the whole firewall here first.'
+    : 'The device does not say whether it has a firewall file, so this cannot be changed safely here.');
+  /** The policy to send, or null when there is nothing in it: the rules (edited, or in force), and the log server. */
+  const policyOut = (): string | null => {
+    if (!polDirty() && !logDirty()) return devPolicy();
+    const t = withLogServer(polDirty() ? buildPolicyText(pol()) : devPolicy() ?? 'HQPOL1\n', logServer());
+    return t.replace(/^HQPOL1\n/, '').trim() ? t : null;
+  };
   const [fromDevice, setFromDevice] = createSignal(false);
   // Both forms start from today's settings: the bundle in force when the device sends its keys, else what it is running
   // now. Either answer may come first or late, so what the owner has already changed on the page stays on top.
@@ -98,7 +115,7 @@ const AdvancedConfigApp: Component<{ path?: string }> = (props) => {
       if (c.wifi_keys) { wifiFilled = true; loadWifi(wifiFormFrom(c.wifi_keys)); }
       const t = devPolicy();
       // Edits of the example give way: they were made on rules that this device does not have.
-      if (t) { const parsed = parsePolicyText(t); if (parsed) { setPol(parsed); setPolBase(JSON.stringify(parsed)); } else setPolEditable(false); }
+      if (t) { setLogBase(logServerOf(t)); if (!logServer().ip) setLogServer(logServerOf(t)); const parsed = parsePolicyText(withLogServer(t, NO_LOG_SERVER)); if (parsed) { setPol(parsed); setPolBase(JSON.stringify(parsed)); } else setPolEditable(false); }
     });
   });
   createEffect(() => {
@@ -124,16 +141,17 @@ const AdvancedConfigApp: Component<{ path?: string }> = (props) => {
 
   const sample = () => healthChecked() && !substrate();
   /** The firewall form still shows the built-in example: signing it would replace the owner's firewall with it. */
-  const exampleOnly = () => sec() === 'firewall' && !polDirty() && !devPolicy();
+  const exampleOnly = () => sec() === 'firewall' && !polDirty() && !logDirty() && !devPolicy();
 
   // The builders refuse (throw) rather than emit a file the device would reject; show that as a problem.
   const built = createMemo(() => {
-    try { return { t: sec() === 'internet' ? buildWan(wan()) : sec() === 'wifi' ? buildWifi(wifi()) : !polEditable() && devPolicy() ? devPolicy()! : buildPolicyText(pol()), err: '' }; }
+    try { return { t: sec() === 'internet' ? buildWan(wan()) : sec() === 'wifi' ? buildWifi(wifi()) : policyOut() ?? buildPolicyText(pol()), err: '' }; }
     catch (e) { return { t: '', err: e instanceof Error ? e.message : String(e) }; }
   });
   const text = () => built().t;
+  const logProblems = (): string[] => (logDirty() ? [...(logBlocked() ? [`Log server: ${logBlocked()}`] : []), ...checkLogServer(logServer(), networkView()?.lan?.cidr, !!networkView()?.management || wan().mgmtOn)] : []);
   const errors = createMemo(() => {
-    const e = sec() === 'internet' ? checkWan(wan()) : sec() === 'wifi' ? checkWifi(wifi()) : checkPolicy(pol());
+    const e = sec() === 'internet' ? checkWan(wan()) : sec() === 'wifi' ? checkWifi(wifi()) : [...(polDirty() || !logDirty() ? checkPolicy(pol()) : []), ...logProblems()];
     return built().err && !e.length ? [...e, built().err] : e;
   });
   const nowWan = createMemo(() => {
@@ -214,7 +232,8 @@ const AdvancedConfigApp: Component<{ path?: string }> = (props) => {
     const e: string[] = [];
     if (carry('wan')) checkWan(wan()).forEach((x) => e.push(`Internet: ${x}`));
     if (carry('wifi')) checkWifi(wifi()).forEach((x) => e.push(`Wi-Fi: ${x}`));
-    if (!carry('wan') && !carry('wifi') && !polDirty() && !devPolicy()) e.push('Nothing to send: change a setting first.');
+    if (!carry('wan') && !carry('wifi') && !polDirty() && !logDirty() && !devPolicy()) e.push('Nothing to send: change a setting first.');
+    e.push(...logProblems());
     if (polDirty()) checkPolicy(pol()).forEach((x) => e.push(`Firewall: ${x}`));
     // A bundle is the WHOLE configuration (metal, 12 Nov): over a bundle in force, a section left out is REMOVED,
     // not kept. The device does not report the firewall in force, so the owner must supply it.
@@ -235,7 +254,7 @@ const AdvancedConfigApp: Component<{ path?: string }> = (props) => {
   const bundleSections = (): { wan?: string; wifi?: string; policy?: string } => ({
     ...(carry('wan') ? { wan: fromLegacy('wan', buildWan(wan())) } : {}),
     ...(carry('wifi') ? { wifi: fromLegacy('wifi', buildWifi(wifi())) } : {}),
-    ...(polDirty() ? { policy: fromLegacy('policy', buildPolicyText(pol())) } : devPolicy() ? { policy: fromLegacy('policy', devPolicy()!) } : {}) });
+    ...(policyOut() ? { policy: fromLegacy('policy', policyOut()!) } : {}) });
   /** A section as the device has it in force (same canonical form as the bundle), or null when not reported. */
   const mask = (t: string) => t.replace(/(pppoe_pass|psk)=.*/g, '$1=••••••••');
   const inForce = (k: 'wan' | 'wifi' | 'policy'): string | null => {
@@ -402,7 +421,23 @@ const AdvancedConfigApp: Component<{ path?: string }> = (props) => {
 
             <Show when={sec() === 'firewall'}>
               <p class="pcard-note" style={{ margin: 0 }}>Which devices may talk to each other is easier with zones in <a href="/network/zones">My Network</a>; use these rules for ports, addresses and routes.</p>
-              <Show when={!polDirty() && !devPolicy()}>
+              <div class="pcard" aria-label="Log server">
+                <p class="l0-label">Log server · syslog</p>
+                <p class="l0-card-sub" style={{ margin: 0 }}>The device sends each new detection to one server of yours. It is plain UDP: not encrypted, and a message that gets lost is not sent again.</p>
+                <Show when={sample() || !logBlocked()} fallback={<p class="gate-reason" role="note" style={{ margin: 0 }}>{logBlocked()}</p>}>
+                  <div style={{ display: 'flex', gap: '8px', 'flex-wrap': 'wrap' }}>
+                    <label class="l0-card-sub" style={{ display: 'flex', 'flex-direction': 'column', gap: '4px', flex: '1 1 180px' }}>Address (IPv4, empty for none)
+                      <input style={field} value={logServer().ip} onInput={(e) => setLogServer({ ...logServer(), ip: e.currentTarget.value.trim() })} placeholder="192.0.2.20" /></label>
+                    <label class="l0-card-sub" style={{ display: 'flex', 'flex-direction': 'column', gap: '4px', flex: '0 1 100px' }}>Port
+                      <input style={field} inputmode="numeric" value={logServer().port} onInput={(e) => setLogServer({ ...logServer(), port: e.currentTarget.value.trim() })} /></label>
+                    <label class="l0-card-sub" style={{ display: 'flex', 'flex-direction': 'column', gap: '4px', flex: '1 1 180px' }}>Sent through
+                      <select style={field} value={logServer().via} onChange={(e) => setLogServer({ ...logServer(), via: e.currentTarget.value as 'wan' | 'mgmt' })}><option value="wan">the internet port</option><option value="mgmt">the management network</option></select></label>
+                  </div>
+                  <label class="l0-card-sub" style={{ display: 'flex', gap: '8px', 'align-items': 'center', 'min-height': '44px' }}><input type="checkbox" checked={logServer().json} onChange={(e) => setLogServer({ ...logServer(), json: e.currentTarget.checked })} /> Send JSON in place of text</label>
+                </Show>
+              </div>
+              <Show when={logDirty() && !polDirty() && !devPolicy()}><p class="pcard-note" role="note" style={{ margin: 0 }}>Only the log server is sent. The rules below are an example and are not.</p></Show>
+              <Show when={!polDirty() && !logDirty() && !devPolicy()}>
                 <p class="plan-diff-warn" role="note" style={{ margin: 0 }}>These rules are an <b>example</b> to start from, not your device's current firewall (the device does not report it). Signing them replaces the device's firewall, so change them to what you want first.</p>
               </Show>
               <Show when={devPolicy() && polEditable() && !polDirty()}>
@@ -569,11 +604,11 @@ const AdvancedConfigApp: Component<{ path?: string }> = (props) => {
               <Show when={k === 'policy' || carry(k)} fallback={
                 <p class="l0-card-sub" aria-label={`${k} not included`} style={{ margin: 0 }}>Not included: it keeps its settings from the device's own files (the bundle in force has none for it). Change it in its tab to include it.</p>
               }>
-              <Show when={k !== 'policy' || polDirty() || !!devPolicy()} fallback={
+              <Show when={k !== 'policy' || polDirty() || logDirty() || !!devPolicy()} fallback={
                 <p class="l0-card-sub" aria-label="Firewall not included" style={{ margin: 0 }}>Not included: the device keeps the firewall from its own files (no bundle is in force). To replace it, edit the Firewall tab first.</p>
               }>
                 <Show when={sectionDiff(k)} fallback={<>
-                  <p class="pcard-note" style={{ margin: 0 }}>{k === 'policy' ? (polDirty() ? 'Replaced by your edits in the Firewall tab.' : 'Kept: sent again exactly as in force.') : 'Replaces the device\u2019s current setting (the device does not report it, so no comparison).'}</p>
+                  <p class="pcard-note" style={{ margin: 0 }}>{k === 'policy' ? (polDirty() ? 'Replaced by your edits in the Firewall tab.' : logDirty() ? 'Only the log server. The firewall stays as it is.' : 'Kept: sent again exactly as in force.') : 'Replaces the device\u2019s current setting (the device does not report it, so no comparison).'}</p>
                   <pre style={{ margin: 0, font: '12px/1.6 var(--hp-font-mono)', 'white-space': 'pre-wrap' }}>{(() => { try { return mask(bundleSections()[k] ?? ''); } catch (e) { return String((e as Error).message); } })()}</pre>
                 </>}>{(d) => (
                   <Show when={d().removed.length || d().added.length} fallback={<p class="pcard-note" aria-label={`${k} unchanged`} style={{ margin: 0 }}>Unchanged: sent again exactly as in force{k !== 'policy' ? ' (the password, which the device never shows, is sent again as typed)' : ''}.</p>}>

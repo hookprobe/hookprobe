@@ -252,6 +252,31 @@ export function buildPolicyText(f: PolicyForm): string {
   return l.join('\n') + '\n';
 }
 
+/** The one log server of a policy: `export syslog <ipv4> <port> via wan|mgmt [json]` (hal policy.rs). Empty `ip` = none. */
+export interface LogServer { ip: string; port: string; via: 'wan' | 'mgmt'; json: boolean }
+export const NO_LOG_SERVER: LogServer = { ip: '', port: '514', via: 'wan', json: false };
+const LOG_LINE = /^export syslog (\S+) (\d+) via (wan|mgmt)( json)?$/;
+export function logServerOf(text: string): LogServer {
+  const m = text.split('\n').map((l) => LOG_LINE.exec(l.trim())).find(Boolean);
+  return m ? { ip: m[1], port: m[2], via: m[3] as LogServer['via'], json: !!m[4] } : NO_LOG_SERVER;
+}
+/** The same policy with this log server and no other (the device refuses a second one). Every other line stays as it is. */
+export function withLogServer(text: string, s: LogServer): string {
+  const l = text.split('\n').filter((x) => x && !LOG_LINE.test(x.trim()));
+  if (s.ip.trim()) l.push(`export syslog ${s.ip.trim()} ${s.port.trim()} via ${s.via}${s.json ? ' json' : ''}`);
+  return l.join('\n') + '\n';
+}
+/** `lan`: the device's own network, which `via wan` does not reach (it always goes to the internet gateway). */
+export function checkLogServer(s: LogServer, lan: string | undefined, management: boolean): string[] {
+  if (!s.ip.trim()) return [];
+  const e: string[] = [], ip = quad(s.ip), [net, bits] = (lan ?? '').split('/'), n = quad(net);
+  if (ip === null || ip === 0 || ip >>> 24 >= 224) e.push('Log server: an IPv4 address, for example 192.0.2.20. A name does not work.');
+  if (!/^\d{1,5}$/.test(s.port.trim()) || +s.port < 1 || +s.port > 65535) e.push('Log server: the port is a number from 1 to 65535.');
+  if (s.via === 'mgmt' && !management) e.push('Log server: this device has no management network, so nothing would be sent that way.');
+  if (s.via === 'wan' && ip !== null && n !== null && +bits > 0 && (ip >>> (32 - +bits)) === (n >>> (32 - +bits))) e.push("Log server: the device cannot send to an address in its own network. Use a server on the internet side or in the management network.");
+  return e;
+}
+
 /** The exact 4096-byte staged file (newline-padded, as os/build/make-cm5-heqk-disk.sh stages it). */
 export function stagePolicy(text: string): Uint8Array {
   const b = new TextEncoder().encode(text);
