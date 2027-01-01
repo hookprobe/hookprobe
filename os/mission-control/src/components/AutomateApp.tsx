@@ -43,7 +43,7 @@ const SAMPLE_STAGES: Stage[][] = [
   [
     { name: 'Detect', state: 'done', auto: true, count: '2', why: 'The kitchen camera resolved a known C2 domain and then scanned the LAN (INC-0142).' },
     { name: 'Validate', state: 'done', auto: true, count: '1 IOC', why: 'HYDRA matches the domain to the signed IOC pack: confirmed, not a guess.' },
-    { name: 'Contain', state: 'done', auto: true, count: '1 device', why: 'Confirmed C2 contact: the camera was isolated for 1 hour (DHCP and DNS keep working); it ends by itself.' },
+    { name: 'Contain', state: 'done', auto: false, count: '1 device', why: 'You isolated the camera for 1 hour (DHCP and DNS keep working); it ends by itself. The device does not isolate anything on its own.' },
     { name: 'Notify', state: 'done', auto: true, count: '1', why: 'The owner was notified with the evidence and the story.' },
     { name: 'Recover', state: 'waiting', auto: false, count: '—', why: 'Release the camera after a firmware update, or keep it isolated: your choice.' },
     { name: 'Verify', state: 'idle', auto: true, count: '—', why: 'Watch the camera for 24 hours after release.' },
@@ -189,8 +189,9 @@ const AutomateApp: Component = () => {
             <button class={`l0-chip${form().format === f ? ' is-on' : ''}`} aria-pressed={form().format === f} onClick={() => setForm({ ...form(), format: f })}>{f}</button>
           )}</For>
         </div>
+        <p class="pcard-note">The device sends over plain HTTP, so use a server in your own network. HTTPS addresses do not work yet.</p>
         <label class="l0-card-sub" style={{ display: 'flex', 'flex-direction': 'column', gap: '4px' }}>Server address (IPv4)
-          <input style={field} value={form().ip} onInput={(e) => setForm({ ...form(), ip: e.currentTarget.value.trim() })} placeholder="10.0.0.20" /></label>
+          <input style={field} value={form().ip} onInput={(e) => setForm({ ...form(), ip: e.currentTarget.value.trim() })} placeholder="10.99.0.20" /></label>
         <label class="l0-card-sub" style={{ display: 'flex', 'flex-direction': 'column', gap: '4px' }}>Port
           <input style={field} type="number" value={form().port} onInput={(e) => setForm({ ...form(), port: Number(e.currentTarget.value) })} /></label>
         <label class="l0-card-sub" style={{ display: 'flex', 'flex-direction': 'column', gap: '4px' }}>Path

@@ -25,7 +25,7 @@
 import { type Component, For, Show, createSignal, createEffect, onMount } from 'solid-js';
 import LiveState from './LiveState';
 import ProposalPanel from './ProposalPanel';
-import { promptAndRun } from '../store/actions';
+import { HOLD_MEANS, NO_HOLD_IPV6, promptAndRun } from '../store/actions';
 import { confidencePct } from '../store/explain';
 import { needsReview, statusText } from '../store/review';
 import { setCopilotOpen, substrate } from '../store/mock';
@@ -39,7 +39,7 @@ type Tone = 'green' | 'amber' | 'red' | 'blue' | 'purple' | 'cyan' | 'orange' | 
 import { formatTime, formatBytes, mitreName, mitreLabel, mitreTactic, type ProcessTreeNode } from '../store/api';
 import AppShell from './AppShell';
 import { incidentHref, traceHref } from '../store/routes';
-import { sourceText } from '../store/sourceName';
+import { sourceText, standIn } from '../store/sourceName';
 import {
   startInvestigateLive, incidents, queueStatus, queueError, queueKnown, acknowledge,
   detail, detailStatus, detailError, fetchIncidentDetail, mitreForRelatedEvents,
@@ -280,7 +280,7 @@ const InvestigateApp: Component = () => {
             <div class="inv-queue-list">
               <Show when={!sample()} fallback={
                 <a class="inv-q-item" href="/investigate/incident" style={{ 'text-decoration': 'none', color: 'inherit', display: 'block' }}>
-                  <div class="inv-q-top"><span class="inv-pri pri--high">HIGH</span><span class="inv-q-time">{sampleWhen(CAMERA.isolated)}</span></div>
+                  <div class="inv-q-top"><span class="inv-pri pri--high">HIGH</span><span class="inv-q-time">{sampleWhen(CAMERA.scan)}</span></div>
                   <div class="inv-q-title">Kitchen camera contacted a malware host</div>
                   <div class="inv-q-meta">10.66.0.42 · open · sample</div>
                 </a>
@@ -353,8 +353,9 @@ const InvestigateApp: Component = () => {
                           <button class="inv-status" disabled={!needsReview(d)}
                             onClick={async () => { setActMsg(await acknowledge(d)); }}>Acknowledge</button>
                           {' '}
-                          <button class="inv-status" title="Hold internet traffic from and to this address for 1 hour (ends by itself). Traffic between two devices in your network goes on."
+                          <button class="inv-status" disabled={!!standIn(d.device_ip)} title={standIn(d.device_ip) ? NO_HOLD_IPV6 : HOLD_MEANS}
                             onClick={async () => { setActMsg(await promptAndRun('hold_ip', d.device_ip, 3600)); }}>Hold source 1 h</button>
+                          <Show when={standIn(d.device_ip)}>{' '}<span role="note">{NO_HOLD_IPV6}</span></Show>
                         </Show>
                       </div>
                       <Show when={actMsg()}><div class="inv-id" role="status">{actMsg()}</div></Show>

@@ -64,7 +64,7 @@ export default async function (t) {
   await page.click('button:has-text("Make the device trust this key")'); await t.approve({ key: 'label-key' }); await page.waitForTimeout(800);
   ok(await page.locator('button:has-text("Continue")').isEnabled(), 'bundle setup: enrolled → can continue');
   await page.click('button:has-text("Continue")'); await page.waitForTimeout(200);
-  ok(await vis(page.locator('text=goes back to the previous settings by itself')) && await vis(page.locator("text=The Wi-Fi isn't checked that way")),
+  ok(await vis(page.locator('text=goes back to the previous settings by itself')) && await vis(page.locator("text=If it tries them at once, you have 5 minutes:")),
     'review: explains the trial (internet health-checked, Wi-Fi not)');
 
   await page.click('button:has-text("Launch")'); await t.approve({ key: 'label-key' }); await page.waitForTimeout(2500);

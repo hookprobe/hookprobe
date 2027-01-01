@@ -35,9 +35,9 @@ const BLOCKED = new Set(['blocked', 'blocked-cname', 'tcp53-refused']);
 const at = (ip: string, port: number) => (port ? `${ip}:${port}` : ip);
 const now = SAMPLE_NOW;
 const SAMPLE: Ev[] = [
-  { id: 's1', ts: CAMERA.isolated, src: 'Detections', entity: 'Kitchen camera', sev: 'high', sum: 'Device isolated by policy', facts: [['Action', 'Isolate 1 h'], ['Reason', 'Contacted a known C2 domain']] },
+  { id: 's1', ts: CAMERA.isolated, src: 'Detections', entity: 'Kitchen camera', sev: 'high', sum: 'Device isolated by you', facts: [['Action', 'Isolate 1 h'], ['Reason', 'Contacted a malware host']] },
   { id: 's2', ts: CAMERA.scan, src: 'Connections', entity: 'Kitchen camera', sev: 'high', sum: '6 connection attempts to LAN hosts', facts: [['Protocol', 'tcp'], ['Targets', '6 local devices']] },
-  { id: 's3', ts: CAMERA.dns, src: 'DNS', entity: 'Kitchen camera', sev: 'medium', sum: 'First-seen domain resolved', facts: [['Verdict', 'blocked']] },
+  { id: 's3', ts: CAMERA.dns, src: 'DNS', entity: 'Kitchen camera', sev: 'medium', sum: 'First-seen domain resolved', facts: [['Verdict', 'allowed']] },
   { id: 's4', ts: now - 230, src: 'TLS', entity: 'Alina MacBook', sev: 'info', sum: 'TLS 1.3 to cloud storage', facts: [['JA4', 't13d1516h2_8daaf6152771_02713d6af862']] },
   { id: 's5', ts: now - 376, src: 'DNS', entity: 'Smart TV', sev: 'low', sum: '38 tracker lookups blocked', facts: [] },
   { id: 's6', ts: now - 778, src: 'Devices', entity: 'Ana iPad', sev: 'info', sum: 'Joined the network', facts: [] },
