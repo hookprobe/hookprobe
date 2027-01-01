@@ -1473,7 +1473,7 @@ How to get it: finish the setup with the HookProbe flasher, then restart the dev
 const NO_CERTIFICATE: &str = "HookProbe OS: this device has no HTTPS certificate yet.\n\n\
 Mission Control opens only over an encrypted connection, so that nobody on the network can read your sign-in key. \
 The protection of the network does not depend on it.\n\n\
-How to get one: type  certificate <name>  at the serial console of this machine (ADR 0097), and open this address again.\n";
+How to get one: type  certificate <name>  at the serial console of this machine (ADR 0097), and open this address again.\n"; #[cfg(all(feature = "cloud", not(feature = "cm5")))] const NO_DATA_DISK: &str = "HookProbe OS: this machine has no data disk, so it has no HTTPS.\n\nThe data disk holds the key of this machine. The serial console says what is missing and what to do (ADR 0097).\n";
 
 /// The answer of a plain-HTTP request that is not served (0 = it is served, or the answer did not fit).
 pub fn plain_answer(rule: PlainRule, r: &Req, out: &mut [u8]) -> usize {
@@ -1484,9 +1484,9 @@ pub fn plain_answer(rule: PlainRule, r: &Req, out: &mut [u8]) -> usize {
         PlainRule::RefusePost => ("403 Forbidden", "{\"ok\":false,\"refused\":\"use https: this request was sent unencrypted. If it carried a sign-in key, change the key\"}"),
         PlainRule::Closed => ("503 Service Unavailable", "{\"ok\":false,\"refused\":\"this device has a certificate but HTTPS did not start: Mission Control is not served without encryption. Renew MCTLS.CRT (tools/mctls-provision.py)\"}"),
         PlainRule::NoCertificate if r.post || r.path.starts_with("/api/") => ("503 Service Unavailable", "{\"ok\":false,\"refused\":\"this device has no HTTPS certificate yet: Mission Control is not served without encryption. If this request carried a sign-in key, change the key\"}"),
-        PlainRule::NoCertificate => ("503 Service Unavailable", NO_CERTIFICATE),
+        #[cfg(all(feature = "cloud", not(feature = "cm5")))] PlainRule::NoCertificate if !crate::clouddisk::has_data() => ("503 Service Unavailable", NO_DATA_DISK), PlainRule::NoCertificate => ("503 Service Unavailable", NO_CERTIFICATE),
     };
-    let ctype = if why == NO_CERTIFICATE { "text/plain; charset=utf-8" } else { "application/json" };
+    let ctype = if why == NO_CERTIFICATE { "text/plain; charset=utf-8" } else { "application/json" }; #[cfg(all(feature = "cloud", not(feature = "cm5")))] let ctype = if why == NO_DATA_DISK { "text/plain; charset=utf-8" } else { ctype };
     let mut w = JsonBuf::new(out);
     let _ = write!(w, "HTTP/1.1 {}\r\nContent-Type: {}\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", st, ctype, why.len(), why);
     if w.overflow { 0 } else { w.len }
