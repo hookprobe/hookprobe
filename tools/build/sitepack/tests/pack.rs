@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! A folder in, the same pages out through the page server of heqk.
 use heqk_site::{answer, Kind, OUT};
-use sitepack::{open, open_both, pack, pack_open, read_folder, read_redirects, unzip};
+use sitepack::{open, open_both, pack, pack_for, pack_open, read_folder, read_redirects, unzip};
 use std::path::PathBuf;
 
 fn folder(name: &str, files: &[(&str, &[u8])]) -> PathBuf {
@@ -77,6 +77,30 @@ fn a_wrong_redirect_or_line_stops_it() {
     item.get_mut("/a/").unwrap().kind = Kind::Moved;
     assert!(pack(&item, "", 1).is_err());
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_package_says_which_website_it_is() {
+    let dir = folder("names", &[("index.html", b"<p>one</p>")]);
+    let items = read_folder(&dir).unwrap();
+    let p = pack_for("example.org\nwww.example.org\n", &items, "X-Frame-Options: DENY\r\n", "text/html /blog/*\n", 1).unwrap();
+    let site = open(&p).unwrap();
+    assert_eq!(site.names().collect::<Vec<_>>(), ["example.org", "www.example.org"]);
+    assert!(site.is_for("WWW.Example.org") && !site.is_for("") && !site.is_for("ample.org") && !site.is_for("example.org.") && get(&p, "/").0 == 200);
+    assert!(open(&pack(&items, "", 1).unwrap()).unwrap().names().next().is_none(), "none is named, so it is for nobody");
+    for bad in ["example.org", "localhost\n", "*.example.org\n", "Example.org\n", "a..b\n", "-a.b\n", "a.b-\n", "a.b\n\n", "a.b:443\n", "a b.c\n"] {
+        assert!(pack_for(bad, &items, "", "", 1).is_err(), "{bad:?}");
+    }
+    let long = |n: usize| format!("{}.org\n", "a".repeat(n - 4));
+    assert!(pack_for(&long(63), &items, "", "", 1).is_ok() && pack_for(&long(64), &items, "", "", 1).is_err());
+    assert!(pack_for(&"a.b\n".repeat(8), &items, "", "", 1).is_ok() && pack_for(&"a.b\n".repeat(9), &items, "", "", 1).is_err());
+    // only the signed package says it
+    assert!(open_both(&p, &pack_for("other.org\n", &pack_items(), "", "", 1).unwrap()).is_err());
+    assert!(open_both(&p, &pack(&pack_items(), "", 1).unwrap()).is_ok());
+}
+
+fn pack_items() -> sitepack::Items {
+    read_folder(&folder("names-blog", &[("blog/new/index.html", b"<p>new</p>")])).unwrap()
 }
 
 #[test]

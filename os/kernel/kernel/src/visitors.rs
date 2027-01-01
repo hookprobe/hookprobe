@@ -6,7 +6,7 @@
 //! - **The kernel sends the page**, from the disk, and believes nothing: the page has to be one of this package, whole
 //!   (`heqk_site::sending`), and its last piece goes only if its sum is right.
 //! - **Only a package that went through [`crate::sitepages::proven`]** gets here, at each start and after each upload.
-//! - A connection that was made for this website and asks for another one gets 421.
+//! - **The package says which website it is**: its names are signed with its pages. A request for another name gets 421.
 //!
 //! Not here: connections, TLS, and how many of them there may be.
 use crate::apps::{self, Answer as Ran, Program};
@@ -27,6 +27,8 @@ pub enum Not {
     Package(Why),
     Program(apps::Why),
     Store(Refusal),
+    /// The package names no website.
+    NoName,
 }
 
 /// The website that is served now.
@@ -58,6 +60,9 @@ impl Website {
     /// goes on. `front` has [`FRONT`] bytes.
     pub fn open<M: Medium + ?Sized>(m: &M, store: &mut Store, c: Checked, front: &'static mut [u8], room: &mut [u8]) -> Result<Self, Not> {
         let site = proven(m, &c, front, room).map_err(Not::Package)?;
+        if site.names().next().is_none() {
+            return Err(Not::NoName);
+        }
         let program = apps::built_in(PROGRAM, site.front(), IO_PAGES).map_err(Not::Program)?;
         let mut w = Self { site, program };
         if let Err(why) = store.serve(m, c) {
@@ -65,6 +70,11 @@ impl Website {
             return Err(Not::Store(why));
         }
         Ok(w)
+    }
+
+    /// Whether a connection for `host` is for this website.
+    pub fn is_for(&self, host: &str) -> bool {
+        self.site.is_for(host)
     }
 
     /// The page server ends and gives its memory back. `false`: not now, ask again.
@@ -77,10 +87,10 @@ impl Website {
         self.program.faults + self.program.wrong
     }
 
-    /// One request of a connection that was made for `name`. The head of the answer goes to `out`.
-    pub fn ask(&mut self, store: &mut Store, name: &str, request: &[u8], out: &mut [u8; ANSWER_MAX]) -> Say {
+    /// One request of a connection that was made for this website. The head of the answer goes to `out`.
+    pub fn ask(&mut self, store: &mut Store, request: &[u8], out: &mut [u8; ANSWER_MAX]) -> Say {
         let request = &request[..request.len().min(exchange::REQUEST_MAX)];
-        if heqk_site::host(request).is_some_and(|host| !host.eq_ignore_ascii_case(name)) {
+        if heqk_site::host(request).is_some_and(|host| !self.is_for(host)) {
             out[..MISDIRECTED.len()].copy_from_slice(MISDIRECTED);
             return Say::Send { head: MISDIRECTED.len(), page: None, keep: false, used: 0 };
         }
@@ -154,7 +164,7 @@ pub fn gate<M: Medium>(m: &mut M, s: &mut Store, c: Checked, file: &[u8], room: 
     };
     /// Asks, and compares what goes out with `page`: the status, whether all of it came, and whether the connection stays open.
     fn get<M: Medium>(w: &mut Website, m: &M, s: &mut Store, request: &[u8], page: &[u8], out: &mut [u8; ANSWER_MAX], room: &mut [u8]) -> Option<(u16, bool, bool)> {
-        let Say::Send { head, page: p, keep, .. } = w.ask(s, "www.example", request, out) else { return None };
+        let Say::Send { head, page: p, keep, .. } = w.ask(s, request, out) else { return None };
         let status = core::str::from_utf8(out.get(9..12)?).ok()?.parse().ok()?;
         let mut whole = out[..head].ends_with(b"\r\n\r\n");
         let mut at = 0;
@@ -174,9 +184,10 @@ pub fn gate<M: Medium>(m: &mut M, s: &mut Store, c: Checked, file: &[u8], room: 
     let picture = b"GET /picture.png HTTP/1.1\r\nHost: WWW.example:443\r\n\r\n";
     row("the first page, and a picture of 20,000 bytes in pieces", get(&mut w, m, s, home, HOME, out, room) == Some((200, true, true)) && get(&mut w, m, s, picture, PICTURE, out, room) == Some((200, true, true)));
     row("only the head of it", get(&mut w, m, s, b"HEAD /picture.png HTTP/1.1\r\nHost: www.example\r\n\r\n", b"", out, room) == Some((200, true, true)));
+    row("its names and no other", w.is_for("www.example") && w.is_for("example.org") && !w.is_for("control.example") && !w.is_for(""));
     row("another website over the same connection", get(&mut w, m, s, b"GET / HTTP/1.1\r\nHost: control.example\r\n\r\n", b"", out, room) == Some((421, true, false)));
     row("a request that changes something", get(&mut w, m, s, b"POST / HTTP/1.1\r\nHost: www.example\r\n\r\n", b"", out, room) == Some((405, true, false)));
-    row("half a request", matches!(w.ask(s, "www.example", b"GET / HTTP/1.1\r\nHost: www.exa", out), Say::More));
+    row("half a request", matches!(w.ask(s, b"GET / HTTP/1.1\r\nHost: www.exa", out), Say::More));
     // the disk loses a bit after the start: in the last piece of the picture, then in its first
     let base = [HEAD, HEAD + HALF].into_iter().find(|b| m.read(*b, &mut room[..512]).is_ok() && room[..512] == file[..512]);
     let from = file.windows(PICTURE.len()).position(|p| p == PICTURE);

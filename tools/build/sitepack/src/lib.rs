@@ -3,7 +3,7 @@
 //!
 //! `a/index.html` becomes the page `/a/`, every other file keeps its name. Text is stored compressed. What lies under
 //! `/_astro/` has its content's sum in its name and may be kept for a year. It signs nothing.
-use heqk_site::{are_lines, front, is_address, is_list, is_path, Kind, Served, Site, ENTRY, HEADER, MAGIC, TYPES};
+use heqk_site::{are_lines, are_names, front, is_address, is_list, is_path, Kind, Served, Site, ENTRY, HEADER, MAGIC, TYPES};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -115,6 +115,14 @@ pub fn pack(items: &Items, lines: &str, generation: u64) -> Result<Vec<u8>, Stri
 
 /// The same, with the list of what a second package may bring: lines of `type path`, each ending in LF.
 pub fn pack_open(items: &Items, lines: &str, list: &str, generation: u64) -> Result<Vec<u8>, String> {
+    pack_for("", items, lines, list, generation)
+}
+
+/// The same for a public machine, which shows it under `names` and no other: lines too, each ending in LF.
+pub fn pack_for(names: &str, items: &Items, lines: &str, list: &str, generation: u64) -> Result<Vec<u8>, String> {
+    if !are_names(names) {
+        return Err("not the names of a website".into());
+    }
     if !are_lines(lines) {
         return Err("a header line that is not allowed".into());
     }
@@ -122,7 +130,7 @@ pub fn pack_open(items: &Items, lines: &str, list: &str, generation: u64) -> Res
         return Err("not a list of what a second package may bring".into());
     }
     let small = |n: usize| u32::try_from(n).map(u32::to_le_bytes).map_err(|_| "too large".to_string());
-    let (mut entries, mut text, mut pages) = (Vec::new(), [lines, list].concat().into_bytes(), Vec::new());
+    let (mut entries, mut text, mut pages) = (Vec::new(), [lines, list, names].concat().into_bytes(), Vec::new());
     for (path, item) in items {
         let page = item.kind == Kind::Page;
         let packed = if page && is_text(item.content_type) { gzip(&item.body) } else { Vec::new() };
@@ -148,6 +156,7 @@ pub fn pack_open(items: &Items, lines: &str, list: &str, generation: u64) -> Res
     package.extend(small(text.len())?);
     package.extend(small(lines.len())?);
     package.extend(small(list.len())?);
+    package.extend(small(names.len())?);
     package.resize(HEADER, 0);
     package.extend(entries);
     package.extend(text);
