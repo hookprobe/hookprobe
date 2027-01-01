@@ -140,12 +140,12 @@ by mistake would otherwise get a new secret, and the machine a new identity.
 
 **Open, for the kernel session:**
 
-1. **A disk that is attached while heqk reads or writes: not tested.** In the one try in QEMU a request was not answered for 20 s, and then the controller is given up, for the system disk too. Whether
-   QEMU or the driver is the cause is not known. Until it is, attach disks while the machine is off.
+1. **A disk that is attached while heqk reads or writes: not tested.** QEMU 8.2.2 cannot show it: it hangs in its own `device_add` while the machine runs and hands on no request. heqk waits
+   20 s for an answer and then gives the controller up, for the system disk too, so a real controller that pauses as long would end the same way. Attach disks while the machine is off.
 2. **What ends a trial start that hangs?** The loader stops the firmware's timer. Whether the A1 names a watchdog in its tables is not known. Needed for system slots only.
 
 **How it is proven,** on the model, every night (`cloud-image.yml`). `disk-gate.sh`: a new system disk with the same data disk has the same secret; no data disk, two of them, and places for data on
-the system disk give no secret and write nothing; a data disk that comes 1.5 s later is found, if no request is on its way while it is plugged in. `cert-gate.sh`: an empty disk is laid out on the right word only, `sgdisk` finds no fault with the table,
+the system disk give no secret and write nothing; a data disk that comes 1.5 s later is found (QEMU stands still while it is plugged in). `cert-gate.sh`: an empty disk is laid out on the right word only, `sgdisk` finds no fault with the table,
 one that was begun is finished, and after a new system disk HTTPS answers with the same key and certificate. Host tests in `hal`: a cut after every write and in every order that the
 disk may choose. **The data disk of another machine is not noticed:** it brings that machine's identity with it, which is what makes moving possible (D4).
 Open: once on a real A1, with the operator's yes.
