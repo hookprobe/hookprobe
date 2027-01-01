@@ -32,7 +32,7 @@ const WHAT: Record<string, string> = {
   key_refused: 'Wrong device password',
   slowed_down: 'Told to wait after too many tries',
   denied: 'Refused',
-  // Every request that may change something and was not refused: also a plan that was only looked at (`outcome` in access.rs).
+  // Every request that may change something and was not refused. A plan that was only looked at is not among them (`outcome` in access.rs).
   changed: 'Accepted',
 };
 export const whatText = (what: string) => (Object.hasOwn(WHAT, what) ? WHAT[what] : 'Another event');
