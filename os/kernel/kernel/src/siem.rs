@@ -128,25 +128,33 @@ pub fn rfc5424(d: &Det, host: &str, out: &mut [u8]) -> usize {
     if w.over { 0 } else { w.n }
 }
 
-/// One OCSF-style (Detection Finding, class 2004) JSON object.
+/// The sender's buffer: every rule of the catalogue fits in both formats, with the longest addresses and numbers.
+pub const MSG_MAX: usize = 1100;
+
+/// One OCSF 1.4.0 Detection Finding (class 2004) as JSON: the eight required fields of the class, those of `metadata`
+/// and `device`, and the two ends inside `evidences`, where the class has them.
 pub fn ocsf_json(d: &Det, host: &str, out: &mut [u8]) -> usize {
     let mut w = W { b: out, n: 0, over: false };
-    let _ = write!(w, "{{\"class_uid\":2004,\"category_uid\":2,\"severity_id\":{},\"time\":{},\"metadata\":{{\"product\":{{\"name\":\"HookProbe OS\",\"vendor_name\":\"HookProbe\"}},\"uid\":\"det:heqk:{}\"}},\"device\":{{\"hostname\":",
+    let _ = write!(w, "{{\"class_uid\":2004,\"category_uid\":2,\"activity_id\":1,\"type_uid\":200401,\"severity_id\":{},\"time\":{},\"metadata\":{{\"version\":\"1.4.0\",\"profiles\":[\"security_control\"],\"product\":{{\"name\":\"HookProbe OS\",\"vendor_name\":\"HookProbe\"}},\"uid\":\"det:heqk:{}\"}},\"device\":{{\"type_id\":9,\"hostname\":",
         match d.severity { 1 => 5, 2 => 4, 3 => 3, 4 => 2, _ => 1 }, d.ts_ms, d.seq);
     js(&mut w, host);
     let _ = write!(w, "}},\"finding_info\":{{\"uid\":\"{}\",\"title\":", d.rule_id);
     js(&mut w, d.msg);
     let _ = w.write_str(",\"types\":[");
     js(&mut w, d.category);
-    let _ = w.write_str("],\"attacks\":[{\"technique\":{\"uid\":");
-    js(&mut w, d.mitre);
-    let _ = w.write_str("}}]},\"src_endpoint\":{\"ip\":\"");
+    let _ = w.write_str("]");
+    if !d.mitre.is_empty() {
+        let _ = w.write_str(",\"attacks\":[{\"technique\":{\"uid\":");
+        js(&mut w, d.mitre);
+        let _ = w.write_str("}}]");
+    }
+    let _ = w.write_str("},\"evidences\":[{\"src_endpoint\":{\"ip\":\"");
     ip(&mut w, d.src);
     let _ = w.write_str("\"},\"dst_endpoint\":{\"ip\":\"");
     ip(&mut w, d.dst);
-    let _ = write!(w, "\",\"port\":{}}},\"disposition\":", d.dport);
-    js(&mut w, d.action);
-    let _ = w.write_str("}");
+    // action: 2 Denied / 3 Observed; disposition: 6 Dropped / 15 Detected (the schema's own numbers and words)
+    let (action, disp, word) = if d.action == "dropped" { (2, 6, "Dropped") } else { (3, 15, "Detected") };
+    let _ = write!(w, "\",\"port\":{}}}}}],\"action_id\":{},\"disposition_id\":{},\"disposition\":\"{}\"}}", d.dport, action, disp, word);
     if w.over { 0 } else { w.n }
 }
 
@@ -156,7 +164,8 @@ pub fn selftest() -> bool {
         seq: 42, ts_ms: 1_800_000_000_123, rule_id: 1_200_113, msg: "Port scan (answered probes)", category: "port_scan",
         mitre: "T1046", severity: 2, src: 0x0A64_004D, dst: 0x0A64_0087, dport: 22, action: "dropped",
     };
-    let mut b = [0u8; 600];
+    let mut b = [0u8; MSG_MAX];
+    let mut b2 = [0u8; MSG_MAX];
     let n = rfc5424(&d, "heqk-ap", &mut b);
     let s = core::str::from_utf8(&b[..n]).unwrap_or("");
     let r_ok = s.starts_with("<131>1 2027-01-15T08:00:00.123Z heqk-ap heqk - DET42 [hookprobe@32473 rule=\"1200113\" category=\"port_scan\" mitre=\"T1046\" severity=\"2\" action=\"dropped\" src=\"10.100.0.77\" dst=\"10.100.0.135\" dport=\"22\" seq=\"42\"] ")
@@ -165,12 +174,17 @@ pub fn selftest() -> bool {
     let esc = { let d3 = Det { category: "a\"b]c\\d", ..d }; let n3 = rfc5424(&d3, "h", &mut b); core::str::from_utf8(&b[..n3]).unwrap_or("").contains("category=\"a\\\"b\\]c\\\\d\"") };
     let n4 = ocsf_json(&d, "heqk-ap", &mut b);
     let j = core::str::from_utf8(&b[..n4]).unwrap_or("");
-    let j_ok = j.starts_with("{\"class_uid\":2004,\"category_uid\":2,\"severity_id\":4,\"time\":1800000000123,") && j.contains("\"src_endpoint\":{\"ip\":\"10.100.0.77\"}")
-        && j.contains("\"technique\":{\"uid\":\"T1046\"}") && j.ends_with("\"disposition\":\"dropped\"}");
+    let j_ok = j == "{\"class_uid\":2004,\"category_uid\":2,\"activity_id\":1,\"type_uid\":200401,\"severity_id\":4,\"time\":1800000000123,\"metadata\":{\"version\":\"1.4.0\",\"profiles\":[\"security_control\"],\"product\":{\"name\":\"HookProbe OS\",\"vendor_name\":\"HookProbe\"},\"uid\":\"det:heqk:42\"},\"device\":{\"type_id\":9,\"hostname\":\"heqk-ap\"},\"finding_info\":{\"uid\":\"1200113\",\"title\":\"Port scan (answered probes)\",\"types\":[\"port_scan\"],\"attacks\":[{\"technique\":{\"uid\":\"T1046\"}}]},\"evidences\":[{\"src_endpoint\":{\"ip\":\"10.100.0.77\"},\"dst_endpoint\":{\"ip\":\"10.100.0.135\",\"port\":22}}],\"action_id\":2,\"disposition_id\":6,\"disposition\":\"Dropped\"}";
+    let j_ok = j_ok && { let d6 = Det { action: "observed", ..d }; let n6 = ocsf_json(&d6, "h", &mut b2); core::str::from_utf8(&b2[..n6]).unwrap_or("").ends_with("\"action_id\":3,\"disposition_id\":15,\"disposition\":\"Detected\"}") };
     let jesc = { let d5 = Det { msg: "x\"y\n", ..d }; let n5 = ocsf_json(&d5, "h", &mut b); core::str::from_utf8(&b[..n5]).unwrap_or("").contains("\"title\":\"x\\\"y\\u000a\"") };
+    let fits = (1..=2000u16).all(|id| {
+        let i = crate::rulecat::lookup_or_generic(id);
+        let w = Det { seq: u64::MAX, ts_ms: 253_402_300_799_999, rule_id: 1_200_000 + id as u32, msg: i.msg, category: i.category, mitre: i.mitre, severity: i.severity, src: !0, dst: !0, dport: 65535, action: "observed" };
+        rfc5424(&w, "heqk-ap", &mut b2) > 0 && ocsf_json(&w, "heqk-ap", &mut b2) > 0
+    });
     let small = rfc5424(&d, "heqk-ap", &mut [0u8; 40]) == 0 && ocsf_json(&d, "heqk-ap", &mut [0u8; 40]) == 0;
     let leap = civil(19_782) == (2024, 2, 29) && civil(0) == (1970, 1, 1);
-    let pass = r_ok && nil && esc && j_ok && jesc && small && leap;
+    let pass = r_ok && nil && esc && j_ok && jesc && fits && small && leap;
     arch_aarch64::_print(format_args!(
         " [P-siem] {} — local SIEM export formats (parity G15): RFC 5424 with structured data + RFC 3339 UTC time + UTF-8 BOM={} unset clock -> NILVALUE={} SD-PARAM escaping={} | OCSF Detection Finding JSON={} JSON escaping={} | too-small buffer -> 0 (never truncated)={} civil date incl. leap day={}\n",
         if pass { "PASS" } else { "FAIL" }, r_ok, nil, esc, j_ok, jesc, small, leap
