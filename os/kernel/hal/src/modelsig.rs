@@ -15,8 +15,8 @@
 //! `sha256(container)` @24..56, 8 reserved zero bytes @56..64, Ed25519 signature @64..128, SLH-DSA-SHA2-128s signature
 //! @128..7,984, zero to 8,192.
 //!
-//! Signed: `sha256("HQ-model-v1" ‖ LE64(gen) ‖ sha256(HNX prefix))`, both schemes over the same 32 bytes, with the boot
-//! trust root (interim, release gate TC-09). The HNX prefix is the container's `[p_off, p_off + p_len)`, which binds
+//! Signed: `sha256("HQ-model-v1" ‖ LE64(gen) ‖ sha256(HNX prefix))`, both schemes over the same 32 bytes, with the
+//! models' own key (`trustkeys.rs`; QEMU: the boot root). The HNX prefix is the container's `[p_off, p_off + p_len)`, which binds
 //! the Merkle root of every bundle segment, so one signature over it covers the whole model. The 51-byte preimage can
 //! never equal the 40-byte boot-image preimage or the 54-byte HQW1 one, so no signature is accepted for another kind.
 

@@ -437,8 +437,8 @@ fn sign(keydir: &str, payload: &str, svn: u64, ed_out: &str, pq_out: &str) {
 
 /// ADR 0074 D1: build and sign an HQW1 workload package. The layout and the signed digest come from
 /// `hal::workload` (one definition, shared with the kernel's admission); both signatures are over that digest, with
-/// the same keys and SLH-DSA context as the OS image (interim, operator decision 2026-11-30: the boot trust root
-/// until release engineering mints a dedicated workload key). Fail-closed: any bad flag or manifest exits non-zero.
+/// the SLH-DSA context of the OS image. The key: kind 2 (the engine) the boot pair, kind 1 the workloads' own pair, the only
+/// one a CM5 takes (`trustkeys.rs`); a QEMU build takes the development boot pair. Fail-closed: any bad flag or manifest exits non-zero.
 fn workload(keydir: &str, elf_path: &str, out: &str, flags: &[String]) {
     use hal::workload as wl;
     let flag = |name: &str| -> Option<&str> {
@@ -488,6 +488,9 @@ fn workload(keydir: &str, elf_path: &str, out: &str, flags: &[String]) {
         mem_max: num("--mem-max"),
         budget_us: flag("--budget-us").map(|_| num("--budget-us") as u32).unwrap_or(0),
     };
+    if m.kind != wl::KIND_ENGINE {
+        own_key_or_stop("workload", keydir);
+    }
     let elf = fs::read(elf_path).expect("read ELF");
     if elf.get(..4) != Some(b"\x7fELF") {
         eprintln!("workload: {elf_path} is not an ELF");
@@ -603,8 +606,8 @@ fn workload_verify(keydir: &str, path: &str) {
 }
 
 /// P4 phase 2: wrap an HQMODEL1 container in an HQMSIG1 package (16-sector signature block + the container) for one
-/// p3 half. Both signatures are over `hal::modelsig::signed_digest(gen, HNX prefix)` with the boot key pair and the
-/// boot SLH-DSA context (interim, release gate TC-09). Self-verified before anything is written.
+/// p3 half. Both signatures are over `hal::modelsig::signed_digest(gen, HNX prefix)` with the models' own key pair
+/// (`trustkeys.rs`; a QEMU build takes the development boot pair) and the boot SLH-DSA context. Self-verified before anything is written.
 fn model(keydir: &str, container: &str, out: &str, flags: &[String]) {
     use hal::modelsig as ms;
     let gen: u64 = flags.iter().position(|f| f == "--gen").and_then(|i| flags.get(i + 1)).and_then(|v| v.parse().ok()).unwrap_or_else(|| {
@@ -615,6 +618,7 @@ fn model(keydir: &str, container: &str, out: &str, flags: &[String]) {
         eprintln!("model: --gen must be >= 1");
         std::process::exit(2);
     }
+    own_key_or_stop("model", keydir);
     let c = fs::read(container).expect("read container");
     let (p_off, p_len) = ms::container_prefix(&c, c.len() as u64).unwrap_or_else(|why| {
         eprintln!("model: {container} is not an HQMODEL1 container of its own length: {why:?}");
@@ -763,6 +767,31 @@ fn refuse_boot_keydir(dir: &str) -> Result<(), String> {
     }
 }
 
+/// The production boot key signs the OS image and the engine (ADR 0074 D4) and nothing else. Programs and models have a key of
+/// their own; pages will get one (until then a device takes no pages). Stop here, before this key is used for a second purpose.
+/// `root` = the text of `boot-abi/src/release_root.rs`.
+fn not_the_boot_key(keydir: &str, root: &str) -> Result<(), String> {
+    let code: String = root.lines().map(|l| l.split("//").next().unwrap_or("")).collect::<Vec<_>>().join(" ");
+    let keys: Vec<u8> = code.split(|c: char| !c.is_ascii_alphanumeric()).filter_map(|t| u8::from_str_radix(t.strip_prefix("0x")?, 16).ok()).collect();
+    match (keys.len(), code.matches("= None;").count()) {
+        (0, 2) | (64, 0) => {}
+        _ => return Err("the production boot keys in release_root.rs cannot be read, so this cannot be checked".into()),
+    }
+    for (file, key) in ["ed25519.pk", "slhdsa.pk"].iter().zip(keys.chunks(32)) {
+        if fs::read(format!("{keydir}/{file}")).map_err(|e| format!("{keydir}/{file}: {e}"))? == key {
+            return Err(format!("{keydir} holds the production boot key; this kind of package is not signed with it"));
+        }
+    }
+    Ok(())
+}
+const RELEASE_ROOT: &str = include_str!("../../../kernel/boot-abi/src/release_root.rs");
+fn own_key_or_stop(what: &str, keydir: &str) {
+    if let Err(why) = not_the_boot_key(keydir, RELEASE_ROOT) {
+        eprintln!("{what}: {why}");
+        std::process::exit(2)
+    }
+}
+
 fn write_secret(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
     use std::io::Write;
     let mut o = fs::OpenOptions::new();
@@ -871,6 +900,7 @@ fn checkpoint_verify(pubdir: &str, file: &str, ed_sig: &str, pq_sig: &str) {
 /// A website's package of pages (`sitepack`), signed. Everything in it is checked first, and the result again before it is written.
 fn pages(keydir: &str, package: &str, out: &str) -> Result<String, String> {
     use heqk_site::{signed, Site};
+    not_the_boot_key(keydir, RELEASE_ROOT)?;
     let pkg = fs::read(package).map_err(|e| format!("{package}: {e}"))?;
     let front = heqk_site::front(&pkg).and_then(|n| pkg.get(..n)).ok_or("not a package of pages")?;
     let site = Site::open(front).map_err(|why| format!("not a package of pages: {why:?}"))?;
@@ -1136,6 +1166,30 @@ mod checkpoint_tests {
         assert!(checkpoint_sign_digest(&k, &[0u8; 32]).unwrap_err().contains("slhdsa.sk"));
         fs::remove_dir_all(&boot).ok();
         fs::remove_dir_all(&k).ok();
+    }
+
+    #[test]
+    fn packages_are_not_signed_with_the_boot_key() {
+        let folder = |tag: &str, b: u8| {
+            let d = tmpdir(tag);
+            fs::create_dir_all(&d).unwrap();
+            fs::write(format!("{d}/ed25519.pk"), [b; 32]).unwrap();
+            fs::write(format!("{d}/slhdsa.pk"), [b + 1; 32]).unwrap();
+            d
+        };
+        let (dir, other) = (folder("own-key", 3), folder("own-key-b", 7));
+        let half = |d: &str, f: &str| fs::read(format!("{d}/{f}")).unwrap().iter().map(|b| format!("0x{b:02x}")).collect::<Vec<_>>().join(", ");
+        let root = |d: &str| format!("//! 0xff in a comment\npub const A: Option<[u8; 32]> = Some([{}]);\npub const B: Option<[u8; 32]> = Some([{}]);\n", half(d, "ed25519.pk"), half(d, "slhdsa.pk"));
+        assert!(not_the_boot_key(&dir, RELEASE_ROOT).is_ok(), "the file as it is in the source can be read");
+        assert!(not_the_boot_key(&dir, &root(&other)).is_ok());
+        assert!(not_the_boot_key(&dir, &root(&dir)).is_err());
+        // one half is enough
+        fs::copy(format!("{other}/slhdsa.pk"), format!("{dir}/slhdsa.pk")).unwrap();
+        assert!(not_the_boot_key(&dir, &root(&other)).unwrap_err().contains("production boot key"));
+        // what it cannot read, it does not pass
+        for bad in ["", "= None;", "= Some([1, 2]); = Some([3]);"] {
+            assert!(not_the_boot_key(&dir, bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

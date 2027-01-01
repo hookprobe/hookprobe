@@ -69,6 +69,7 @@ os/kernel/hboot/src/attest_keys.rs
 # release claims to be.
 os/kernel/boot-abi/src/verify.rs
 os/kernel/boot-abi/src/release_root.rs
+os/kernel/kernel/src/trustkeys.rs
 os/build/heqk_boot_root.py
 os/kernel/flashstub/src/release.rs
 os/kernel/hal/src/release.rs

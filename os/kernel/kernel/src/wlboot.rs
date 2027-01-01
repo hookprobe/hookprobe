@@ -13,8 +13,8 @@
 //!   `elf::parse` + the window / `mem_max` / W^X checks; the host loads the chosen image into a fresh address space
 //!   (`harness::load_from`) and registers it with the supervisor.
 //!
-//! Both kinds verify under the boot trust root only (`boot_abi::verify`, the key pair that signs the OS image; kind 1
-//! is the interim operator decision of 2026-11-30, kind 2 is fixed by D3), over the `HQ-workload-v1` digest.
+//! Kind 2 verifies under the boot trust root (`boot_abi::verify`, the key pair that signs the OS image; fixed by D3), kind 1
+//! under the workloads' own key (`trustkeys.rs`; QEMU: the boot root), both over the `HQ-workload-v1` digest.
 //!
 //! The architect's conditions:
 //! - **K2.** The per-name SVN floor lives in the store's floor table (store sectors 4/5, two alternating sealed

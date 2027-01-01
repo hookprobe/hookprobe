@@ -10,7 +10,9 @@ browser-flashable via WebUSB + rpiboot (eMMC as USB mass storage)"); the rest of
 re-enumeration handling, the host side of the HQFL protocol and a development page, tested offline against mock
 devices (`node --test`, CI g1). The first stub implementation: `os/kernel/flashstub/` (a detached crate) holds the
 DWC2 device-mode driver, the HQFL server and the stub image (`--features flashstub`), tested on the host against
-a register-level DWC2 model and the real verifier (`cargo test`, CI g1). **Nothing here has run on a CM5.**
+a register-level DWC2 model and the real verifier (`cargo test`, CI g1). On 2026-11-24 nothing of this had run on a CM5. **Since
+2026-11-29 the stub starts on one and is seen over USB; checking and writing an image from a browser is not proven there**
+([record](../design/metal-evidence/20261129-flashstub-first-boot.md)).
 
 **Relates to:** [0047](0047-heqk-everywhere-on-device-mission-control.md) (no Linux on the device), [0056](0056-device-upload-interface.md)
 (the OTA upload path whose checks the stub repeats), [0067](0067-heqk-efficiency-programme-and-ip-hygiene.md)
@@ -119,7 +121,9 @@ The stub is a separate heqk build (cargo feature `flashstub`). It does one thing
      partition switch. It writes the user area only.
 
    A full write does overwrite the reserved keystore window (LBA 2016..2047) with the image's zeros. Like
-   `flash-image.sh` today, a reflash gives the device a new identity.
+   `flash-image.sh` today, a reflash clears the stored owner data and floors as far as the written image reaches.
+   The device's identity stays if the device has its secret in OTP, because it comes from there; without one there is
+   no identity to keep (corrected 2027-01-01).
 7. **Not signed today, honestly.** The disk image as a whole is not signed. `config.txt` and `OWNER.TXT` are
    patched per device. The signed config files (`*.SIG`) and the Wi-Fi firmware hashes are checked by the kernel
    at boot, not by the stub.

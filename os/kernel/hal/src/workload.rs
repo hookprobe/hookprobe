@@ -30,8 +30,8 @@
 //! | 72 | 136 | an installed program's rights (ADR 0095). Zero in every other package: [`parse_header`] refuses anything else, and only `hal::apps` reads it |
 //!
 //! Signed: `sha256("HQ-workload-v1" ‖ LE64(svn) ‖ sha256(magic ‖ manifest ‖ ELF))`, the same 32-byte digest under
-//! both schemes and the same trust root as the OS image (interim, operator decision 2026-11-30; kind 2 is fixed to
-//! the boot root). The 54-byte preimage can never equal the 40-byte boot-image preimage, so neither signature is
+//! both schemes. Kind 1 is checked with the workloads' own key (`trustkeys.rs`; QEMU: the boot root), kind 2 with
+//! the boot root. The 54-byte preimage can never equal the 40-byte boot-image preimage, so neither signature is
 //! accepted for the other.
 
 use boot_abi::sha256;

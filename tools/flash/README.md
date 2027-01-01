@@ -12,9 +12,9 @@ bundled `usbboot` (`os/kernel/tools/usbboot/`) by relative path.
 | Script | Use |
 |---|---|
 | `flash-image.sh <img> --backup <file>` | **Recommended.** Guarded whole-eMMC write of a factory image, with read-back verification |
-| `flash-now.sh` | Copy only the boot set (`config.txt`, `heqk8.img`, `tryboot.txt`) onto the boot partition |
+| `flash-now.sh` | Copy only the boot set (`config.txt`, `heqk8.img`, `tryboot.txt`) onto the boot partition. Old layout only: it stops on a disk with the slots `heqk8-a.img` / `heqk8-b.img` |
 | `flash-clean.sh` | Archive the existing Linux partitions, then install heqk |
-| `ab-update.sh` | Stage slot B and set up a tryboot |
+| `ab-update.sh` | Stage slot B and set up a tryboot. Old layout only, like `flash-now.sh` |
 
 All of them erase or modify the device, so the operator runs them (`sudo`). Serial console:
 see [`tools/diagnostics/`](../diagnostics/).

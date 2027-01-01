@@ -99,7 +99,7 @@ The **HQCFG1 bundle** (assessment §B.4) becomes the native form:
 
 | Key | Role |
 |---|---|
-| K_boot (Ed25519 + SLH-DSA) | Signs HBoot and the kernel. Anchored in HBoot, and in Pi OTP once SEC-3 lands. |
+| K_boot (Ed25519 + SLH-DSA) | Signs the kernel. Anchored in HBoot. HBoot itself has no signature until SEC-3 lands; then the Raspberry Pi firmware checks it with a separate customer key, anchored in Pi OTP. |
 | K_vend (TOFU-pinned) | Signs content packs and the factory baseline configuration. |
 | K_own | Enrolled by the owner and held off-device. Signs configuration, delegations, rotations and transfers. |
 | K_adm,i | Delegated administrators. Each holds a certificate signed by K_own that lists the sections it may sign. All certificates are revoked at once by bumping an owner-signed epoch. The table is bounded to 8 entries. |

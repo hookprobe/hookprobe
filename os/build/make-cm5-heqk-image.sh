@@ -245,6 +245,6 @@ echo "== [M1] staged CM5 heqk boot set -> $OUT"
 ls -la "$OUT" | sed 's/^/     /'
 echo "== [M1] heqk8.img sha256=$SHA"
 echo "== NEXT (Red / operator): put the CM5 in rpiboot, then run:"
-echo "     sudo $HEQK/cm5-boot/flash-now.sh"
+echo "     sudo $HEQK/cm5-boot/flash-now.sh   (old layout only; for a disk with heqk8-a.img see tools/flash/README.md)"
 echo "   (device_tree=bcm2712-rpi-cm5-cm5io.dtb + the CYW43455 firmware must be present on the"
 echo "    boot partition; the WiFi/BT blobs are staged by $HEQK/cm5-boot/stage-wifi-firmware.sh)"
