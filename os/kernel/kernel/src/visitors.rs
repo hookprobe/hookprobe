@@ -91,7 +91,7 @@ impl Website {
     /// comes back with [`Over`].
     pub fn open<M: Medium + ?Sized>(m: &mut M, store: &mut Store, c: Checked, front: &'static mut [u8], room: &mut [u8]) -> Result<Self, (Not, Over)> {
         let front: *mut [u8] = front;
-        let over = |why, program| Err((why, Over { program, front }));
+        let over = move |why, program| Err((why, Over { program, front }));
         // SAFETY: the only reference; it goes into `site`, and whoever gives `front` back has no `site` any more
         let site = match proven(m, &c, unsafe { &mut *front }, room) {
             Ok(site) => site,

@@ -123,14 +123,6 @@ pub(super) fn is_website(host: &str) -> bool {
     all().site.as_ref().is_some_and(|w| w.is_for(name))
 }
 
-/// What one subscriber has for sure: an IPv4 address, or the front half of an IPv6 address.
-fn one_side(a: IpAddress) -> IpAddress {
-    match a {
-        IpAddress::Ipv6(a) => IpAddress::Ipv6((u128::from(a) >> 64 << 64).into()),
-        a => a,
-    }
-}
-
 enum Who {
     /// Not all of the first message is there.
     NotYet,
@@ -509,7 +501,7 @@ impl McNode {
 
     /// Whoever comes to `d` has not too many doors that wait. Of more than that the one that has waited longest closes, if it had its time, else this one.
     fn in_turn(&mut self, t: &Doors, d: usize, now: i64) {
-        let from = |d: usize| self.sockets.get::<tcp::Socket>(t.socket[d]?).remote_endpoint().map(|e| one_side(e.addr));
+        let from = |d: usize| self.sockets.get::<tcp::Socket>(t.socket[d]?).remote_endpoint().map(|e| e.addr);
         let waits = |k: usize| match t.door[k] { Door::Waiting(since) if from(k) == from(d) => Some((since, k)), _ => None };
         if (0..DOORS).filter_map(waits).count() <= WAITING {
             return;
