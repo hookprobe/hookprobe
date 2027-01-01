@@ -1,6 +1,7 @@
 {
   "id": "connection-list",
-  "state": "approved",
+  "state": "superseded",
+  "supersededBy": "connections-to-the-internet",
   "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3187", "seal": "00e684c8a76e9a9c"},
   "claim": "HookProbe OS lists the current connections of your devices, with the bytes in each direction.",
   "status": "Built, not proven",

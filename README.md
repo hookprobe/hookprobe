@@ -9,7 +9,7 @@
 
 <p align="center">
   <strong>HookProbe OS turns one device you own into a security operations centre for your network.</strong><br/>
-  It watches the traffic, shows the evidence behind its alerts, and blocks only what your policy allows it to block.<br/>
+  It watches the traffic, shows the evidence behind its alerts, and blocks only by fixed rules and your policy.<br/>
   No account. No cloud. The brand line above is our long-term aim: devices do not share detections yet.
 </p>
 

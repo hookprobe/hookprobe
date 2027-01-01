@@ -1,0 +1,13 @@
+{
+  "id": "new-connections-limited-in-a-flood",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3466", "seal": "22d2724faed15ee2"},
+  "claim": "HookProbe OS limits new connections during a flood, and stops limiting by itself.",
+  "status": "Tested in QEMU",
+  "evidence": [
+    {"file": "os/kernel/validate.sh", "ref": "[P8-synsrc] PASS", "shows": "qemu"}
+  ],
+  "checked": "2027-01-01",
+  "never": ["DDoS protection", "stops every flood", "limits traffic when its own resources run short"],
+  "about": "HookProbe OS"
+}
