@@ -113,7 +113,7 @@ const InvestigateApp: Component = () => {
     .sort((a, b) => PRIORITY_ORDER.indexOf(a) - PRIORITY_ORDER.indexOf(b))];
   const countOf = (p: string) => incidents().filter((i) => p === '' || i.priority === p).length;
   const shown = () => {
-    const text = find().toLowerCase();
+    const text = find().trim().toLowerCase();
     return incidents().filter((i) => (priority() === '' || i.priority === priority())
       && [i.title, i.device_ip, sourceText(i.device_ip)].some((v) => v.toLowerCase().includes(text)));
   };
