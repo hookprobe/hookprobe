@@ -888,7 +888,6 @@ It is the graph as described here, observe only; no new kinds of edges, and not 
 
 | Open | What it means until then | Whose |
 |---|---|---|
-| The test of D10 that a walk with `Inferred` edges raises no alert and changes no verdict | The sources are checked in CI since 2026-12-30 (below). **The alert half passes in QEMU** (HomePods, 2027-01-01): `[P-graph]` walks, explains and looks up an `Inferred` edge, and the ring that every detection passes through has neither gained nor lost an entry. It is not on `main` yet. Verdicts are covered by the check of the sources only | HomePods, with the next kernel pull request |
 | Reuse of a device's slot, and many clients at once, on the CM5 | On a host and in QEMU only. The full table is measured (below) | HomePods, when more clients are at hand |
 | The QUIC tap is not in the shipping image | A name over HTTP/3 is `Inferred` from the DNS answer, never said by the connection | HomePods, with check 3 |
 | Wired devices are not in the feed; `explain` takes IPv4 destinations only | For them "Network history" says that nothing is kept | HomePods |
@@ -913,6 +912,8 @@ It is the graph as described here, observe only; no new kinds of edges, and not 
 | Filling the table, 59,856 events | | 19 ms |
 
 A call may take 5,000 µs; the worst one takes 8 % of that. No fault and no timeout. *Not in it:* a real week. The clock was moved, the code is the one that a week would run. The image was `main` with open kernel changes and the bench feature `graphtab`, not the shipping image.
+
+**An `Inferred` edge raises no alert** (D10; HomePods, 2027-01-01, on `main` with #3477). `[P-graph]` in QEMU walks, explains and looks up such an edge, and the ring that every detection passes through has neither gained nor lost an entry. That no verdict changes is covered by the check of the sources (below) and not by this row.
 
 **Closed by K-NIR on 2026-12-30:**
 - **"Only observes" is checked on every pull request** (`tools/ci/graph_observe_check.py`, gate g0, under a second). It holds two lists against the kernel's sources: what the graph's
