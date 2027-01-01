@@ -5646,6 +5646,13 @@ fn cm5_p10_probe() {
                                         }
                                         if auth.ptk_set && auth.authorized {
                                             keyed += 1;
+                                            // A returning device asks for our address at once, often before its port is open: that
+                                            // question is lost and it asks again a full second later. So it is told the answer.
+                                            if let Some(ip) = dh.lease_for(&sta) {
+                                                let mut a = [0u8; 64];
+                                                let n = arch_aarch64::mgmtproto::arp_frame(&mut a, 2, &ap.bssid, &our_ip, &sta, &ip, &sta);
+                                                let _ = wifi_send!(&a[..n]);
+                                            }
                                             match cyw43::take_join_ms(&sta) {
                                                 Some((ms, sae)) => kprint!(" [P11-AP3] keyed + authorized — join took {} ms at the AP ({} first auth frame -> keyed); awaiting the client's DHCP\n", ms, if sae { "SAE" } else { "open-auth" }),
                                                 None => kprint!(" [P11-AP3] keyed + authorized — awaiting the client's DHCP\n"),
