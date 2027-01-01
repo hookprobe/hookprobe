@@ -214,7 +214,7 @@ pub struct EngineLoad {
     pub bundle_len: u64,
     pub pk: [u8; 32],
     pub model: [u8; 32],
-    /// 0 = scalar kernels; 1 = NEON + DotProd (refused where ID_AA64ISAR0_EL1.DP is 0).
+    /// 0 = scalar kernels; 1 = the fastest the worker's own core has (NEON with or without DotProd).
     pub simd: u32,
     pub max_answer: u32,
     /// 0 = copy the bundle into the worker's arena and verify it there (a model in the kernel image);

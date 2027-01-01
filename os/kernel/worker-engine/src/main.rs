@@ -174,9 +174,12 @@ unsafe fn load(params: u64, env: &EngineEnv) -> (u32, u64) {
     } else {
         HDR
     };
-    if p.simd > 1 || (p.simd == 1 && !has_dotprod()) {
-        return (status::UNSUPPORTED, 0);
-    }
+    // KR-17: 0 asks for the scalar kernels, 1 for the fastest this core has. The core itself is asked, here and in every load.
+    let kernels = match p.simd {
+        0 => path::SCALAR,
+        1 => own_path(),
+        _ => return (status::UNSUPPORTED, 0),
+    };
     // The model's bytes are read-only for this worker: in the signed kernel image, or in the published model region.
     let prefix: &[u8] = unsafe { core::slice::from_raw_parts(p.prefix as usize as *const u8, p.prefix_len as usize) };
     let bundle: &[u8] = unsafe { core::slice::from_raw_parts(p.bundle as usize as *const u8, p.bundle_len as usize) };
@@ -216,7 +219,7 @@ unsafe fn load(params: u64, env: &EngineEnv) -> (u32, u64) {
         }
         let head = &mut arena[at..at + ROLE_AT + 4];
         head[8..16].copy_from_slice(&(bundle.len() as u64).to_le_bytes());
-        head[16..20].copy_from_slice(&((if p.simd == 1 { path::SDOT } else { path::SCALAR }) | product).to_le_bytes());
+        head[16..20].copy_from_slice(&(kernels | product).to_le_bytes());
         head[20..24].copy_from_slice(&p.max_answer.to_le_bytes());
         head[MODEL_AT..MODEL_AT + 8].copy_from_slice(&p.bundle.to_le_bytes());
         head[ID_AT..ID_AT + 16].copy_from_slice(&id);
@@ -250,7 +253,7 @@ unsafe fn load(params: u64, env: &EngineEnv) -> (u32, u64) {
         return (LOAD_REFUSED | 7, need);
     }
     head[8..16].copy_from_slice(&(bundle.len() as u64).to_le_bytes());
-    head[16..20].copy_from_slice(&((if p.simd == 1 { path::SDOT } else { path::SCALAR }) | product).to_le_bytes());
+    head[16..20].copy_from_slice(&(kernels | product).to_le_bytes());
     head[20..24].copy_from_slice(&p.max_answer.to_le_bytes());
     head[MODEL_AT..MODEL_AT + 8].fill(0); // 0 = the model follows the header (a copy)
     head[ID_AT..ID_AT + 16].copy_from_slice(&id);
@@ -356,6 +359,15 @@ unsafe fn gemv(params: u64, env: &EngineEnv) -> u32 {
         }
         _ => status::UNSUPPORTED,
     }
+}
+
+/// KR-17: the fastest kernels of the engine that THIS core can run, from its own ID registers. On a chip with two kinds of
+/// cores each worker asks for itself. The answers are the same on every path.
+fn own_path() -> u32 {
+    let (pfr0, isar0): (u64, u64);
+    // SAFETY: two reads of ID registers.
+    unsafe { core::arch::asm!("mrs {}, id_aa64pfr0_el1", "mrs {}, id_aa64isar0_el1", out(reg) pfr0, out(reg) isar0, options(nomem, nostack)) };
+    conductor_engine_entry::path::for_core(pfr0, isar0)
 }
 
 /// ID_AA64ISAR0_EL1.DP (bits 47:44) >= 1.

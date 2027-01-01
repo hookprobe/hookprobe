@@ -270,7 +270,6 @@ fn vstep() {
     if port.idx != NODE_CORE {
         return fail("the node's worker core did not start");
     }
-    let (_, isar0) = port.cpacr_isar0();
     let load = job::EngineLoad {
         prefix: wpa + p_off as u64,
         prefix_len: p_len as u64,
@@ -278,7 +277,7 @@ fn vstep() {
         bundle_len: b_len as u64,
         pk: *crate::engine_gate::PK,
         model: [0; 32],
-        simd: u32::from((isar0 >> 44) & 0xF >= 1),
+        simd: 1,
         max_answer: plan::EXPLAIN_MAX_ANSWER,
         in_place: 1,
         slot: 0,
