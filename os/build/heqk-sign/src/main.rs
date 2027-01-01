@@ -11,6 +11,8 @@
 //!   heqk-sign model <keydir> <model.container> <out.hqm> --gen N
 //!                                        -> an HQMSIG1 signed model package (P4 phase 2, `hal::modelsig`)
 //!   heqk-sign model-verify <keydir> <in.hqm>      -> parse + digest + both signatures against <keydir>'s public keys
+//!   heqk-sign pages <keydir> <site.pkg> <out>     -> a website's signed package (`heqk_site::signed`). Its key signs nothing else
+//!   heqk-sign pages-verify <keydir> <file>        -> every check the machine makes, against <keydir>'s public keys
 //!
 //! `keygen` and `akgen` never overwrite a file, and write secret keys with mode 0600.
 //!
@@ -866,6 +868,50 @@ fn checkpoint_verify(pubdir: &str, file: &str, ed_sig: &str, pq_sig: &str) {
     }
 }
 
+/// A website's package of pages (`sitepack`), signed. Everything in it is checked first, and the result again before it is written.
+fn pages(keydir: &str, package: &str, out: &str) -> Result<String, String> {
+    use heqk_site::{signed, Site};
+    let pkg = fs::read(package).map_err(|e| format!("{package}: {e}"))?;
+    let front = heqk_site::front(&pkg).and_then(|n| pkg.get(..n)).ok_or("not a package of pages")?;
+    let site = Site::open(front).map_err(|why| format!("not a package of pages: {why:?}"))?;
+    if !site.holds(&pkg) {
+        return Err("a page is not the one that was packed".into());
+    }
+    let digest = site.digest();
+    let secret = |name: &str| fs::read(format!("{keydir}/{name}")).map_err(|e| format!("{keydir}/{name}: {e}"));
+    let ed = SecretKey::from_slice(&secret("ed25519.sk")?).map_err(|e| format!("ed25519.sk: {e}"))?.sign(digest, Some(Noise::default()));
+    let sk: [u8; slh_dsa_sha2_128s::SK_LEN] = secret("slhdsa.sk")?.try_into().map_err(|_| "slhdsa.sk: wrong length")?;
+    let slh = slh_dsa_sha2_128s::PrivateKey::try_from_bytes(&sk)?.try_sign(&digest, signed::CONTEXT, true)?;
+    let file = [&signed::place(&ed, &slh)[..], &pkg].concat();
+    let what = pages_read(keydir, &file)?;
+    fs::write(out, &file).map_err(|e| format!("{out}: {e}"))?;
+    Ok(what)
+}
+
+/// What a signed package is, if both signatures fit the public keys in `keydir` and every page is the one that was signed.
+fn pages_read(keydir: &str, file: &[u8]) -> Result<String, String> {
+    use heqk_site::signed;
+    let public = |name: &str| -> Result<[u8; 32], String> { fs::read(format!("{keydir}/{name}")).map_err(|e| format!("{keydir}/{name}: {e}"))?.try_into().map_err(|_| format!("{name}: wrong length")) };
+    let (ed, slh) = (PublicKey::new(public("ed25519.pk")?), slh_dsa_sha2_128s::PublicKey::try_from_bytes(&public("slhdsa.pk")?)?);
+    let first = signed::begins(file).and_then(|n| file.get(..n)).ok_or("not a signed package of pages")?;
+    let generation = heqk_site::Site::open(&first[signed::PLACE..]).map_err(|why| format!("not a signed package of pages: {why:?}"))?.generation();
+    let good = |digest: &[u8; 32], e: &[u8; 64], s: &[u8; signed::SLHDSA]| ed.verify(digest, &Signature::new(*e)).is_ok() && slh.verify(digest, s, signed::CONTEXT);
+    let mut proof = signed::Proof::begin(first, file.len() as u64, generation, good).map_err(|why| format!("REFUSED: {why:?}"))?;
+    proof.feed(&file[first.len()..]).map_err(|why| format!("REFUSED: {why:?}"))?;
+    let site = proof.done().map_err(|why| format!("REFUSED: {why:?}"))?;
+    Ok(format!("generation {generation}, {} addresses, {} bytes, digest {}", site.len(), file.len(), hex(&site.digest())))
+}
+
+fn said(what: &str, r: Result<String, String>) {
+    match r {
+        Ok(text) => println!("{what}: both signatures OK, {text}"),
+        Err(why) => {
+            eprintln!("{what}: {why}");
+            std::process::exit(1)
+        }
+    }
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     let arg = |i: usize| a.get(i).map(String::as_str).unwrap_or("");
@@ -890,6 +936,9 @@ fn main() {
         Some("model") if a.len() >= 5 => model(&a[2], &a[3], &a[4], &a[5..]),
         // model-verify <keydir> <in.hqm>
         Some("model-verify") if a.len() >= 4 => model_verify(&a[2], &a[3]),
+        // a website's package of pages, with a key that signs nothing else
+        Some("pages") if a.len() == 5 => said("pages", pages(&a[2], &a[3], &a[4])),
+        Some("pages-verify") if a.len() == 4 => said("pages-verify", fs::read(&a[3]).map_err(|e| format!("{}: {e}", a[3])).and_then(|f| pages_read(&a[2], &f))),
         // ADR 0085 A1.2: signed factory checkpoints (own key, own context)
         Some("checkpoint-keygen") if a.len() == 3 => checkpoint_keygen(&a[2]),
         Some("checkpoint-sign") if a.len() == 6 => checkpoint_sign(&a[2], &a[3], &a[4], &a[5]),
@@ -899,9 +948,43 @@ fn main() {
             std::process::exit(2);
         }
         _ => {
-            eprintln!("usage:\n  heqk-sign keygen <keydir>\n  heqk-sign sign   <keydir> <payload> <svn> <ed.sig> <pq.sig>\n  heqk-sign verify <keydir> <payload> <svn> <floor> <ed.sig> <pq.sig>\n  heqk-sign attest-verify <enroll_dir> <bundle-file>\n  heqk-sign attest-selftest\n  heqk-sign workload <keydir> <elf> <out.hqw> --kind 1|2 --name N --version V --svn S --target cm5-a76|qemu-virt --abi A --window-lo LO --window-hi HI --mem-max M [--budget-us B]\n  heqk-sign workload-verify <keydir> <in.hqw>\n  heqk-sign model <keydir> <model.container> <out.hqm> --gen N\n  heqk-sign model-verify <keydir> <in.hqm>");
+            eprintln!("usage:\n  heqk-sign keygen <keydir>\n  heqk-sign sign   <keydir> <payload> <svn> <ed.sig> <pq.sig>\n  heqk-sign verify <keydir> <payload> <svn> <floor> <ed.sig> <pq.sig>\n  heqk-sign attest-verify <enroll_dir> <bundle-file>\n  heqk-sign attest-selftest\n  heqk-sign workload <keydir> <elf> <out.hqw> --kind 1|2 --name N --version V --svn S --target cm5-a76|qemu-virt --abi A --window-lo LO --window-hi HI --mem-max M [--budget-us B]\n  heqk-sign workload-verify <keydir> <in.hqw>\n  heqk-sign model <keydir> <model.container> <out.hqm> --gen N\n  heqk-sign model-verify <keydir> <in.hqm>\n  heqk-sign pages <keydir> <site.pkg> <out>\n  heqk-sign pages-verify <keydir> <file>");
             std::process::exit(2);
         }
+    }
+}
+
+#[cfg(test)]
+mod pages_tests {
+    use super::*;
+
+    #[test]
+    fn signed_pages_fit_their_key_and_no_other() {
+        let dir = std::env::temp_dir().join(format!("heqk-sign-pages-{}", std::process::id()));
+        fs::remove_dir_all(&dir).ok();
+        let at = |n: &str| dir.join(n).to_str().unwrap().to_string();
+        keygen(&at("one"));
+        keygen(&at("two"));
+        // a website without a page: only the header
+        let mut pkg = [0u8; heqk_site::HEADER];
+        pkg[..8].copy_from_slice(heqk_site::MAGIC);
+        pkg[8] = 3;
+        pkg[16] = 64;
+        fs::write(at("site.pkg"), pkg).unwrap();
+        pages(&at("one"), &at("site.pkg"), &at("out")).unwrap();
+        let mut file = fs::read(at("out")).unwrap();
+        assert!(pages_read(&at("one"), &file).unwrap().starts_with("generation 3, 0 addresses"));
+        assert_eq!(pages_read(&at("two"), &file).unwrap_err(), "REFUSED: Signature");
+        // one right half is not enough
+        for (half, other) in [("ed25519.pk", "slhdsa.pk"), ("slhdsa.pk", "ed25519.pk")] {
+            fs::create_dir_all(at(half)).unwrap();
+            fs::copy(at("one") + "/" + half, at(half) + "/" + half).unwrap();
+            fs::copy(at("two") + "/" + other, at(half) + "/" + other).unwrap();
+            assert_eq!(pages_read(&at(half), &file).unwrap_err(), "REFUSED: Signature", "{half}");
+        }
+        file[heqk_site::signed::PLACE + 8] = 4; // another generation than the one that was signed
+        assert_eq!(pages_read(&at("one"), &file).unwrap_err(), "REFUSED: Signature");
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
 

@@ -137,6 +137,14 @@ dependencies = [
  "ed25519-compact",
  "fips205",
  "hal",
+ "heqk-site",
+ "sha2",
+]
+
+[[package]]
+name = "heqk-site"
+version = "0.0.26"
+dependencies = [
  "sha2",
 ]
 
