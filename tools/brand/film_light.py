@@ -56,7 +56,7 @@ class Night(Stage):
         for one in (self.air, self.back):                # the stage lets the eye see a brighter dark than the things get. At night there is one dark
             one.inputs[0].default_value, one.inputs[1].default_value = self.paint(self.GROUND), self.L["air"]
         self.things, self.floor = bpy.data.collections.new("what the lamp behind lights"), bpy.data.collections.new("what the lamp on the floor lights")
-        self.lamps = {}
+        self.lamps, self.flags = {}, []
         self.ground()
         self.horizon()
         for lamp in self.L["lamps"]:
@@ -68,8 +68,12 @@ class Night(Stage):
         return [1 + (v - 1) * share for v in self.dark]
 
     def thing(self, o):
-        """A thing that the lamp behind may light. The ground is not one: it mirrors, and would show that lamp as a white sheet."""
+        """A thing that the lamp behind may light. The ground is not one: it mirrors, and would show that lamp as a white sheet.
+        A lamp with a flag lights it too, unless the flag names it."""
         self.things.objects.link(o)
+        for off, some in self.flags:
+            if not o.name.startswith(off):
+                some.objects.link(o)
         return o
 
     # what stands there
@@ -100,11 +104,23 @@ class Night(Stage):
         self.add("horizon", d).visible_shadow = False
 
     def above(self, lamp):
-        d = bpy.data.lights.new(lamp["id"], "AREA")      # large and soft, as through a diffuser
-        d.shape, d.size, d.energy, d.color, d.spread = "DISK", lamp["size"], lamp["watts"], self.cool(lamp["cool"]), math.radians(lamp["cone"])
+        spot = lamp.get("kind") == "spot"
+        d = bpy.data.lights.new(lamp["id"], "SPOT" if spot else "AREA")
+        d.energy, d.color = lamp["watts"], self.cool(lamp["cool"])
+        if spot:                                         # near and narrow: strongest on one thing, and it falls off around it
+            d.spot_size, d.spot_blend, d.shadow_soft_size = math.radians(lamp["cone"]), lamp["blend"], lamp["size"]
+        else:                                            # large and soft, as through a diffuser
+            d.shape, d.size, d.spread = "DISK", lamp["size"], math.radians(lamp["cone"])
         o = self.add(lamp["id"], d)
         self.aim(o, lamp["at"], lamp["to"])
-        o.light_linking.receiver_collection = {"things": self.things, "ground": self.floor}[lamp["on"]]
+        lit = {"things": self.things, "ground": self.floor}[lamp["on"]]
+        if lamp.get("off"):                              # a flag, as on a set: this lamp lights the things, but not the ones that its flag names
+            off, lit = tuple(lamp["off"]), bpy.data.collections.new("what the lamp " + lamp["id"] + " lights")
+            for x in self.things.objects:
+                if not x.name.startswith(off):
+                    lit.objects.link(x)
+            self.flags.append((off, lit))
+        o.light_linking.receiver_collection = lit
         self.lamps[lamp["id"]] = d
         return o
 
@@ -126,7 +142,8 @@ class Night(Stage):
     def worn(self, m, kind, mm=1.0):
         """No surface of a real thing is even. `surfaces` of `look` in brand/motion.json says how much a kind of surface changes: its shine
         swings softly, as a hand or a cloth leaves it; rolled sheet has fine lines along one direction; a moulded part and a satin lid
-        have a fine grain; and an edge is round, never a knife. `mm` is how long a millimetre is in the thing's own measure."""
+        have a fine grain; an edge is round, never a knife; and a sheet is never flat, so what it mirrors bends a little.
+        `mm` is how long a millimetre is in the thing's own measure."""
         S = craft.look()["surfaces"]
         skin, (n, link) = S["skins"].get(kind), (m.node_tree.nodes, m.node_tree.links.new)
         b = next((x for x in n if x.type == "BSDF_PRINCIPLED"), None)
@@ -172,6 +189,15 @@ class Night(Stage):
             if normal is not None:
                 link(normal, bump.inputs["Normal"])
             normal = bump.outputs[0]
+        if skin.get("wave"):                             # no sheet is flat: wide and shallow waves, which only a mirror image shows
+            wide, swell = n.new("ShaderNodeTexNoise"), n.new("ShaderNodeBump")
+            wide.inputs["Scale"].default_value, wide.inputs["Detail"].default_value, wide.inputs["Roughness"].default_value = 1 / (S["wide"] * mm), 1.5, 0.5
+            swell.inputs["Strength"].default_value, swell.inputs["Distance"].default_value = skin["wave"], S["swell"] * mm
+            link(where.outputs["Object"], wide.inputs["Vector"])
+            link(wide.outputs[0], swell.inputs["Height"])
+            if normal is not None:
+                link(normal, swell.inputs["Normal"])
+            normal = swell.outputs[0]
         if normal is not None:
             link(normal, b.inputs["Normal"])
         return m
@@ -382,13 +408,13 @@ def one_light(s):
 def device_at_night(s):
     """The device on a table at night, and the one place on it that is watched. No word in it.
     The amber dot is our sign for that place. The device has no such lamp: on a screen this film says "Illustration".
-    The device is the real board of film_board.py, and metal that faces the camera mirrors the navy card of the light.
+    The device is the real board of film_board.py, and metal that faces the camera mirrors the grey card of the light.
 
     0.0  very near and low, most of the picture dark. The near corner of the processor is sharp, with a line of light on its edge;
          the rest of the lid is soft. The camera already comes nearer, and is in the middle of its way at the cut
     1.0  the sharp place travels along the lid, from its corner to its middle. The camera does not turn
     2.4  it is there. A picture later the dot arrives on the lid and warms to amber: fast at first, then calm. The lid mirrors it
-    2.9  its light reaches the parts beside it, and the light answers: the lamp behind gives half as much again
+    2.9  its light reaches the parts beside it, and the light answers: every lamp gives half as much again
     4.4  cut, while the camera moves. From further away: the lid among its neighbours, the pins of the board soft in front, the housing of
          the network ports soft behind, and the dot on the same spot of the picture
     7.0  the camera is still coming nearer, slowly, and the film ends on that movement. Nothing pulses"""
@@ -397,7 +423,7 @@ def device_at_night(s):
     bpy.data.objects["ground"].location.z = -L["ground"]["under"]       # the table lies under the board
     board.real(s)
     bpy.context.view_layer.update()
-    for o in bpy.data.objects:                           # the lamp behind lights the device and never the table: that one mirrors
+    for o in bpy.data.objects:                           # the lamps light the device and never the table: that one mirrors
         if o.type in ("MESH", "CURVE") and o.name not in ("ground", "horizon"):
             s.thing(o)
     board.mirror(s, L["card"])
@@ -429,7 +455,7 @@ def map_to_table(s):
     match cut one stage is taken away and the other is there. No word in it.
     The amber dot on the device is our sign and no lamp of the device: on a screen this film says "Illustration".
     The device is the real board of film_board.py. Both views of it look down at its table, so the far wall is the tall one of the
-    light and the table is navy and not black, and metal that faces the camera mirrors the navy card of the light.
+    light and the table is navy and not black, and metal that faces the camera mirrors the grey card of the light.
 
     0.0  the dot field at night from a little above, most of the picture dark. The camera already comes nearer
     0.5  one dot warms to amber and grows to a node: fast at first, then calm. A picture later its light lies on the ground and on its neighbours
@@ -437,7 +463,7 @@ def map_to_table(s):
     4.8  the match cut. The dot has not moved and has not changed its size: around it is the lid of the processor, seen from above its
          near corner, soft as the field was
     5.1  the lens closes, slowly at first: the lid, its near corner and the small parts of the board come out sharp. It is closed at 6.5
-    5.3  the light answers: the lamp behind gives more, and the edges of the parts come out of the dark
+    5.3  the light answers: every lamp gives more, and the edges of the parts come out of the dark
     7.0  cut while the camera moves: the whole device on its table from higher up, small, with the dot at the same place of the picture
     10.0 the camera is still coming nearer, slowly, and the film ends on that movement"""
     import film_board as board                           # here and not above: a film without a device keeps the code that was tested

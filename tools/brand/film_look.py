@@ -65,7 +65,7 @@ def shots(s):
             fills.append(wide / max(1e-9, (point - place).length * SENSOR / shot["lens"]))
             eye = Vector(((place - point).x, (place - point).y))
             for o in bpy.data.objects:
-                if o.type == "LIGHT" and o.data.type == "AREA" and there(o):
+                if o.type == "LIGHT" and o.data.type in ("AREA", "SPOT") and there(o):
                     lamp = Vector(((o.matrix_world.translation - point).x, (o.matrix_world.translation - point).y))
                     if eye.length > 1e-6 and lamp.length > 1e-6:
                         sides.append(round(math.degrees(eye.angle(lamp)), 1))

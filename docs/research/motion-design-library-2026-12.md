@@ -471,6 +471,77 @@ time, where the film without surfaces took 6.8 seconds alone. A picture of the f
 
 It is our view, and nobody else's yet, that the larger gap to a photograph is now the model: its housings and chips are plain boxes without markings.
 
+### White light, three lamps and a grey card
+
+On 2027-01-01 the operator said that the pictures of the device still look like a draft, and named three things: the light, with side light, shadows and mirror images; the
+colour, "at the moment you have a teal/blue tint"; and the contrast, because a setting needs detail, and what matters has to stand out from it, or the mood is washed and unclear.
+
+**The tint was real, and it had two causes.** Measured on the last picture of `device-at-night`, outside the amber: every place had the hue of our ground, 206 degrees, and
+26 to 52 % colour, at every brightness. Our greys have 6 to 14 %. The lamp's light went 70 % of the way from white to the colour of our ground, and all metal mirrored a navy
+card. A dark room in the colour of our ground is the brand; metal in that colour is a tint.
+
+**What the sources say,** read as text on 2027-01-01 and not watched:
+
+| Source | What we took from it |
+|---|---|
+| A lesson on the basics of lighting in Blender ([the record](../../brand/records/references/blender-guru-light-basics.json)) | A light is set for one camera. Where a lamp stands comes first, because a shadow shows a form. A large lamp is soft, and a near one falls off fast. A second, weaker light keeps detail on the dark side. A narrow lamp leaves out what does not matter. One lamp is changed at a time |
+| A lesson on colour in eighteen steps ([the record](../../brand/records/references/flux-colour-in-steps.json)) | Black, white and one colour are enough. Most of a picture has one quiet colour, less of it a second, and a small part the accent |
+| An article on colour for moving pictures ([the record](../../brand/records/references/lottiefiles-colour-for-motion.json)) | Contrast says where to look, and greys make one colour stand out |
+| A talk by a maker of abstract films about what to learn first | Light and a simple setting count for more than technique. Only its spoken text was read; its pictures were not taken |
+
+**What the trials showed.** Each was one still of the last picture at a quarter of the samples, laid beside the one before it.
+
+| What we tried | What the picture showed | What we keep |
+|---|---|---|
+| Light that is nearly white, a grey card, and a side light on everything | The tint was gone and the picture was washed: the lid was 1.4 to 1.5 times as bright as the housing behind it, where it had been 4.2 | A flag, as on a set: the side light does not light the housings behind the lid. And it stands to the right and behind, 120 degrees from the camera, near and narrow, so it is strongest on the lid |
+| The housings with the flag | Still lighter than before, 31 against 19 of 255. Four trials: it is not the uneven metal, not the card and not the size of the lamp. They mirror the lit lid | Kept. Real metal does that |
+| That lamp at 60 000 and at 2 500 000 watts | Hardly seen, and pale | A spot at this distance needs a few hundred thousand: 253 000, and 380 000 once the light has answered |
+| The lamp behind at its size of 90 | Two points of white in the step of the lid, in front of the dot | Size 200 at the same strength: a soft patch |
+| A second spot from the left at 450 000 watts | The brightest part left the subject, 10.4 % of the width away where the rule allows 8 %, and the first shot was fogged | 160 000 watts once the light has answered, and a flag that also keeps it off the lid |
+| Faint lights far behind, at a level of 4 to 10 | Large pale balls with mirror images: with this lens a far point is a disc an eighth of the picture wide | Shown as picture 4 at a level of 0.6 to 1.4. The operator did not choose it |
+| Sheet metal with wide, shallow waves | What the housings and the lid mirror bends a little, as on real sheet | Kept, for the lid less than for a thin housing |
+
+**The four pictures.** The operator saw the first shot and the last picture of each, and chose the third ("Picture 3, build it"). Measured at full size on the last picture:
+
+| Picture | The brightest part, from the subject (8 % allowed) | Under 16 of 255 (15 % allowed) | Lid, housing behind it, far wall | Lid over housing | Colour in bright places |
+|---|---|---|---|---|---|
+| 1, as it was | 4.9 % | 4.5 % | 83, 19, 35 | 4.2 | 28 % |
+| 2, white light from the right and behind, a larger lamp behind, a grey card | 6.1 % | 5.0 % | 96, 25, 35 | 3.8 | 9 % |
+| 3, the same with a second light on the small parts | 7.0 % | 1.8 % | 100, 25, 35 | 3.9 | 9 % |
+| 4, the same with faint lights far behind | 7.0 % | 1.8 % | 100, 25, 39 | 3.9 | 9 % |
+
+**Built in.** `light.bench` has three lamps, each with a job and the two spots with a flag, and a grey card. The stills that the generator draws are the chosen ones within 0.2
+of 255 on average, and within 1.0 in the worst block of 16 by 16 points. The rule `side` now asks a spot where it stands, as it asks a large lamp: seen from above, the nearest
+lamp is 99 degrees from the camera. `light.night` was left as it was at that point.
+
+**Both films of the device, drawn again.** The rules of the look were asked while their pictures were there.
+
+| Film | Drawn | The rules of the look | The dot at the cuts |
+|---|---|---|---|
+| `device-at-night` | 210 pictures, 10.6 s each, 37 minutes, while tests and trial pictures ran beside it | breaks two: `subject` in its first shot, and `depth` in its dark opening, as before | on the same spot before and after the cut |
+| `map-to-table` | 300 pictures, 8.0 s each, 40 minutes | breaks two: `subject` in the near view of the device, and `top` in its last shot. It was tested, and is proposed again | as before: the same place within 0.1 % of the picture's height at the match cut, the same width within 1 %, and the same amber within 0.1 of 255 |
+
+**What the chosen picture costs in the rules.** The brightest fiftieth of a near view was the dot and the lamp's mirror image right in front of it. Now it is the dot and a line
+of white light on the rim and on the step of the lid, where the side lamp mirrors itself. That line reads 255, the dot 239, and it lies to the right of the dot: the middle
+of the brightest part is 12 to 16 % of the picture's width from the dot, where the rule `subject` allows 8 %. In the far view the larger lamp behind no longer mirrors itself
+as a point of white, so the brightest thing is the dot, and the rule `top` asks for 240 where our amber ends at 239.
+
+A trial, outside the repository, shows the other way. With the side lamp of size 60 for 9, the line on the rim is soft and dull, the dot is the brightest thing in every view,
+and the brightest part lies 4 to 7 % from it. The lid is 4.5 times as bright as the housing behind it, and colour in the bright places is 10 %. It is another picture than the
+one the operator chose: the rim no longer has its line, and no view of the device reaches 240. Both are for the operator to see side by side.
+
+**The field, in the same white.** `map-to-table` is cut from the field into the device, and with white light on the device alone the field kept its tint: outside the amber a
+bright place had 29 % colour before the match cut and 9 % after it. The operator saw a trial of the field with its lamp at the same white, beside the field as it was, and
+asked for it. It is one number, the `cool` of the lamp `behind` of `light.night`, and the stills of the generator are the trial, point for point.
+
+| Film | Drawn | The rules of the look | Colour in the bright places, outside the amber |
+|---|---|---|---|
+| `one-light-at-night` | 300 pictures, 11.4 s each, 57 minutes, while others built software on the machine | breaks one, as before: `depth` in its dark opening | near view 24 % before and 8 % now; far view 39 % and 36 %, which is the pool of light on the ground |
+| `map-to-table` | 300 pictures, 8.2 s each, 41 minutes | breaks the same two as above, both in its views of the device. Its field meets every rule | near field 29 % before and 15 % now; first picture of the device 9 % |
+
+The rules `subject`, `dark` and `top` were read off a near and a far still of the field before the long drawing, and they stood as before. The ground, the far wall and the
+pool of light on the ground keep the colour of our ground: in a far view most of what is bright is that pool, so the number hardly moves there, and it should not.
+
 ### One view
 
 A view decides how the light of a scene becomes the colours of a picture. We drew the same moments in three views, with the look that is gone. The finding holds for any light.
@@ -492,6 +563,7 @@ Measured on the operator's computer, on its graphics chip alone, because other p
 | As the library draws its approved examples, 960 × 540 | about a quarter of a second | about a minute |
 | In the light `night`, 1920 × 1080, up to 220 samples | 7.4 s on average over 300 pictures | 37 minutes |
 | In the light `bench`, the same size and samples | 5.4 s on average over 210 pictures | 27 minutes; the film of seven seconds took 19 |
+| In the light `bench` with its three lamps, since 2027-01-01 | 8 to 10.6 s, on a machine that ran tests and trial pictures beside it | `map-to-table` took 40 to 41 minutes, `device-at-night` 37 for its seven seconds |
 | In both lights, `map-to-table`: 144 pictures in `night`, 156 in `bench` | 7.0 to 7.1 s on average over 300 pictures; 6.6 s before its last shot had the tall wall; 6.8 s with the real board in it, while a few trial pictures were drawn on the same chip | 34 to 36 minutes |
 | A page alone, 1920 × 1080: words, numbers and data, no light and no depth | 0.04 s | about 20 seconds with the cut |
 
@@ -502,8 +574,11 @@ Measured on the operator's computer, on its graphics chip alone, because other p
 - **The second shot is weaker than the first.** Its pool of light has a harder edge than in the films we learned from, and from further away less of the picture is soft.
 - **They are two scenes.** The dot field has plain round shapes, which light alone can carry. The device has a light of its own and, in the films in a light, the board of its
   maker's drawing. It still has no markings and no tracks. Its surfaces change now, but the check only asks whether a shine changes and an edge is rounded, not how good that looks.
-- **Two of the three films in a light still break a rule of the look:** both in their first seconds, and one also after its cut. Nobody has watched any of the three as a film
-  in the new look: we looked at stills taken out of the film files.
+- **All three films in a light break a rule of the look.** `one-light-at-night` in its first seconds, and the two films of the device by the light that the operator chose
+  on 2027-01-01: a line of white light on the rim of the lid is brighter than the dot. Nobody has watched any of the three as a film: we looked at stills taken out of the
+  film files.
+- **The far view of the field is still mostly blue.** That is the ground and the pool of light on it, in the colour of our ground. Whether that reads as the dark of the
+  brand or as a tint, a person has to say.
 - **Rooms that look like photographs are out of reach this way.** In the sources they come from a model that makes pictures.
 - **The approved films are as they were.** Each of them in this light is another picture, and needs a new yes.
 - **Most of the sources were read in part.** Of the two galleries we took seven films apart. The course for money and the guide behind an e-mail address were not read.

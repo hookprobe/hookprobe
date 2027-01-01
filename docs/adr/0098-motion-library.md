@@ -124,7 +124,7 @@ they looked like the first draft, and then that they did not like the look. The 
 6. **The operator saw the test film and said that it fits.** `one-light-at-night` is tested, from sixteen of its pictures and from numbers.
 7. **The device has a light of its own.** The operator saw one still of the device beside the picture of today's film, said that it fits, and asked for it to be built in. `light.bench` has the same
    rules and other numbers: the camera, the device and the lamp are on one line, the lamp stands higher than the angle at which the lid would mirror it into the lens, and there is one lamp, because a
-   second one changed nothing. The example is [`device-at-night`](../../brand/records/techniques/device-at-night.json), tested from eight of its pictures and from numbers. Its amber dot is our sign and no lamp of the device, so it says
+   second one changed nothing. Since 2027-01-01 it has three, and point 14 says why. The example is [`device-at-night`](../../brand/records/techniques/device-at-night.json), tested from eight of its pictures and from numbers. Its amber dot is our sign and no lamp of the device, so it says
    "Illustration". The operator saw the film and said that it fits.
 8. **A film may be cut from one light into another.** The operator chose a film that goes from the dot field to the device, saw its beat sheet and six stills of its three cuts on 2026-12-31,
    said that they fit, and asked for it to be built in. An example names its second light as `then`. Both lights draw a picture in the same way, and `library.py` refuses the film if they do not.
@@ -140,7 +140,7 @@ they looked like the first draft, and then that they did not like the look. The 
    builds the carrier board of our bench device from the measured drawing of its maker, which was read in a browser and not downloaded: 68 by 55 mm, one metal housing for both network
    ports, the two USB ports in one housing, two buttons, two small plugs, four holes and the row of 40 pins. The numbers stand once, in `DRAWING`, and the review compares the scene with
    them. The module is still the one of `film_journey.py`, turned as it sits on the real board. Our colours, no lettering, no maker's mark. `light.bench` has one more part, `card`: a navy
-   card behind the camera that lights nothing, for metal to mirror. `device-at-night` and `map-to-table` are drawn with the board; the films that the operator approved keep the device
+   card behind the camera that lights nothing, for metal to mirror. It is our grey since 2027-01-01, see point 14. `device-at-night` and `map-to-table` are drawn with the board; the films that the operator approved keep the device
    they have. The two films name the board inside themselves, so `one-light-at-night` keeps the code that was tested. Like the device before it, the board is not in a film's fingerprint.
    **The parts have the shapes of the maker's photos.** On 2027-01-01 the operator saw one still of the board with those shapes beside the board as it was, and asked for it to be
    built in ("Picture 2, build it"). The lid of the processor is stepped, the radio stands under a can, the housing of the network ports is one folded sheet whose four springs bow
@@ -194,6 +194,44 @@ they looked like the first draft, and then that they did not like the look. The 
    - `one-light-at-night` breaks 1: what is soft in front is brighter than what is sharp. Read from 32 of its pictures
    - `device-at-night` breaks 2: a shot without a bright point, what is soft in front is brighter than what is sharp. Read from 24 of its pictures
    - `map-to-table` breaks none. Read from 36 of its pictures
+14. **The light of the device is white, and it has three lamps and a grey card.** On 2027-01-01 the operator said that the pictures of the device still look like a draft,
+   asked for side light, shadows and mirror images, named a teal-blue tint, and said that a setting needs detail while contrast has to bring out what matters, or the mood is
+   washed and unclear. The tint was real. Outside the amber, every place of a picture had the hue of our ground at 26 to 52 % colour, where our greys have 6 to 14 %: the lamp's
+   light went 70 % of the way to the colour of our ground, and all metal mirrored a navy card. The operator saw four stills of `device-at-night` and chose the third
+   ("Picture 3, build it"). It is built into `light.bench`, and [what we found](../research/motion-design-library-2026-12.md#white-light-three-lamps-and-a-grey-card) has the trials:
+
+   - The light on the device is white or nearly white. The room stays dark in the colour of our ground: far wall and table are as they were.
+   - The lamp `behind` is larger at the same strength, so the step of the lid mirrors it as a soft patch and not as two points of white in front of the dot.
+   - The lamp `side` is a spot from the right and behind, near and narrow. It gives the lid its form, and it is the strongest light.
+   - The lamp `left` is a weaker spot from the left and behind. The small parts of the board get a lit side.
+   - A lamp may have a flag: `off` names the parts that it does not light. Both spots are kept off the housings behind the lid, which stay dark, so the lid stands out. Without
+     the flag the picture was washed: the lid was 1.4 times as bright as the housing behind it. It is 3.8 times now, and was 4.2 with the one lamp.
+   - The card behind the camera is our grey. It still lights nothing.
+   - Sheet metal is never flat: it bends what it mirrors a little.
+
+   The rule `dark` of the light says both halves now: the dark of the room has the colour of our ground, and the light on a thing of metal is white, so no picture has one tint
+   all over. The rule `side` asks a spot where it stands, as it asks a large lamp. `light.night`, the light of the dot field, was as it had been at that point: its dots were lit by light that goes
+   towards the colour of our ground, and `map-to-table` was cut from that light into the white one. Point 15 changes that. `light` stays proposed, and nothing is approved by this.
+
+   Both films of the device were drawn again on 2027-01-01, and they are the chosen pictures. Asked again, on every tenth picture and on the first and the last one of each shot:
+
+   - `device-at-night` breaks 2: in its first shot the brightest part is not on the subject, and in its dark opening what is soft in front is brighter than what is sharp, as before. Read from 24 of its pictures
+   - `map-to-table` breaks 2: in the near view of the device the brightest part is not on the subject, and its last shot has no bright point. Read from 36 of its pictures
+
+   So `map-to-table` is proposed again, and its picture is out of the library until it meets the rules. Its dot stands where it stood at all three cuts and has the same amber
+   on both sides of the match cut. Both new breaks come from the chosen light, and open point 10 has them: the lamp `side` mirrors itself on the rim and on the step of the
+   lid as a line of white light, and the far view no longer has a mirror image that is brighter than the dot.
+15. **The dot field has the same white light.** With white light on the device alone, `map-to-table` was cut from a picture with a tint into one without. The operator saw a
+   trial of the field beside the field as it was on 2027-01-01 and asked for it ("Field in white light"). The lamp `behind` of `light.night` gives nearly white light, as the
+   one of `light.bench` does. The pool of light on the ground, the ground and the far wall keep the colour of our ground. The stills of the generator are the trial, point for
+   point. Outside the amber, a bright place of the near field had 29 % colour and has 15 %; in `one-light-at-night` it had 24 % and has 8 %.
+
+   Both films that show the field were drawn again, and the rules were asked of a near and a far still before the long drawing this time:
+
+   - `one-light-at-night` breaks 1, as before: in its dark opening what is soft in front is brighter than what is sharp. Read from 32 of its pictures
+   - `map-to-table` breaks the same 2 as in point 14, both in its views of the device. Its field meets every rule. Read from 36 of its pictures
+
+   All three films in a light are proposed. `light` stays proposed, and nothing is approved by this.
 
 ## Open for the operator
 
@@ -210,7 +248,7 @@ they looked like the first draft, and then that they did not like the look. The 
 7. **Two entries say that one thing is another, with a cut that keeps a dot in its place:** `match-on-shape` in the look of the first films, and `map-to-table` in the light of 2026-12-30.
    One of them may be enough.
 8. **A course about light that costs money,** and a guide that asks for an e-mail address. The operator named both as sources. Nothing was bought and no address was given: both are the operator's to decide.
-9. **How the back of the housing of the network ports looks, nobody here has seen.** The real board repaired the black block: the housing is metal, and it mirrors the navy card. No photo of
+9. **How the back of the housing of the network ports looks, nobody here has seen.** The real board repaired the black block: the housing is metal, and it mirrors the card behind the camera. No photo of
    the maker shows its back, so it is drawn as plain metal. A photo of our own bench device would say.
 10. **The brightest point of a picture, and our amber.** The rule `top` asks for 240 of 255 once in every shot. Our amber is 238 at its brightest, a drawn dot measures 239, and the light asks
    that the dot is the brightest thing. A shot of the device in which nothing but the dot shines misses the rule by one step: the second shot of `device-at-night`. Either the number becomes
@@ -218,12 +256,21 @@ they looked like the first draft, and then that they did not like the look. The 
    Since 2027-01-01 the lid of the processor is stepped, and the lamp behind mirrors itself in the round step as a line of cool light that reads 255. In the second shot of
    `device-at-night` and in the near shot of `map-to-table` that line lies in front of the dot and is brighter than the dot, which still measures 239. `device-at-night` meets the
    rule by it, and its dot is no longer the brightest thing after the cut. So the shape took the second way, and nobody has chosen that way yet.
+   With the white light of the same day (point 14 above) the lamp behind is larger, and that line is a soft patch. The far view of `map-to-table` has nothing brighter than
+   its dot now and reads 238: it misses the rule `top` by two steps. In the near views the lamp `side` mirrors itself on the rim and on the step of the lid as a line of
+   white light. It reads 255 and lies to the right of the dot: the rule `top` is met by it, and the rule `subject` is broken by it, with 12 to 16 % of the picture's width
+   where 8 % is allowed. The operator chose that picture from stills. So it is one question: may a line of light on the rim of the watched thing be brighter than the dot?
+   If yes, the rule `subject` is read from the watched thing and not from the dot alone, and the far view needs 239. If no, the side lamp becomes larger and softer. A
+   trial of that, outside the repository, has the dot as the brightest thing in every view and the brightest part within 4 to 7 % of it; the rim is duller, it is another
+   picture than the chosen one, and every view of the device then needs 239.
 11. **Two films open in the dark, and the rule about depth fails there.** Before their dot is lit, the sharp place of `device-at-night` and of `one-light-at-night` has less light than
    what is soft in front of it. The dark opening is meant: the light answers when the dot arrives. Either the rule is read from the moment at which the watched thing is lit, or the
    openings get a darker foreground, which is a change of the picture and starts with a still of each. Until then both films are proposed.
    Since 2027-01-01 `device-at-night` misses the rule `subject` in the same opening as well. Just before its dot arrives, the brightest part of the picture is the lamp's mirror
    image in the step of the lid, 8.4 % of the picture's width from the watched place, and the rule allows 8 %. Once the dot is lit the film is within the rule: 7.0 % at first, then 5.7 %. Reading the rules from the
    moment at which the watched thing is lit would settle both.
+   With the white light of the same day that no longer settles the rule `subject`: in the first shot of `device-at-night` it is broken after the dot is lit too, by the
+   line of light of point 10.
 12. **What a checksum holds.** A review by the software factory on 2026-12-31 found that a technique stays tested when its light has changed: the checksum holds the file of the
    example and the kit, and not the numbers of `brand/motion.json` that a film is drawn with, nor the files that its file imports. For a film in a light these are most of the
    picture. The proposal: the checksum also holds those files and those blocks, every technique is drawn again, and an approved one keeps its state only when its strip is the same as
