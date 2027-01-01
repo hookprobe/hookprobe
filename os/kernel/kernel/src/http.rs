@@ -1155,16 +1155,23 @@ pub fn handle(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: imp
             }
             w.raw(",\"owner_key\":");
             hex(w, crate::anchor::owner());
+            let (record, why) = match crate::anchor::start::kept() {
+                crate::anchor::start::Kept::Ours => ("protected", ""),
+                crate::anchor::start::Kept::Old(why) => ("not protected", why),
+                crate::anchor::start::Kept::Locked(why) => ("locked", why),
+            };
+            let _ = write!(w, ",\"trust_record\":{{\"state\":\"{}\",\"why\":\"{}\"}}", record, why);
             // ADR 0059 0.5: no key at all = anyone with the card reconfigures the device; Mission Control shows a banner
             let protected = crate::policysig::config_key().is_some();
             let g = crate::anchor::cfg_gens();
             let _ = write!(w, ",\"config_protected\":{},\"state\":\"{}\",\"floors\":{{\"wan\":{{\"current\":{},\"floor\":{}}},\"wifi\":{{\"current\":{},\"floor\":{}}},\"policy\":{},\"saved\":{}}}",
-                protected, if protected { "protected" } else { "CONFIG UNPROTECTED" }, g.wan_cur, g.wan_floor, g.wifi_cur, g.wifi_floor, crate::policysig::floor(),
+                protected, if record == "locked" { "locked" } else if protected { "protected" } else { "CONFIG UNPROTECTED" }, g.wan_cur, g.wan_floor, g.wifi_cur, g.wifi_floor, crate::policysig::floor(),
                 match crate::anchor::cfg_saved() { crate::anchor::Saved::Yes => "true", crate::anchor::Saved::NoPlace => "null", crate::anchor::Saved::Failed => "false" });
-            let _ = write!(w, ",\"owner_enrolled\":{},\"owner_generation\":{},\"config_files_verified_by\":\"{}\",\"can\":\"{}\",\"enroll_message\":\"HQENR1 || public_key (proof = Ed25519 by the new key)\",\"rotate_message\":\"HQROT1 || new public_key || generation u64 LE (signed by the enrolled key)\"}}",
+            let _ = write!(w, ",\"owner_enrolled\":{},\"owner_generation\":{},\"config_files_verified_by\":\"{}\",\"can\":\"{}\",\"enroll_message\":\"HQENR1 || public_key (proof = Ed25519 by the new key)\",\"rotate_message\":\"{}\"}}",
                 crate::anchor::owner().is_some(), crate::anchor::owner_gen(),
-                if crate::anchor::owner().is_some() { "owner" } else if crate::policysig::key().is_some() { "vendor" } else { "none (standalone)" },
-                if crate::anchor::owner().is_some() { "rotate" } else { "enroll" });
+                if record == "locked" { "nobody (locked)" } else if crate::anchor::owner().is_some() { "owner" } else if crate::policysig::key().is_some() { "vendor" } else { "none (standalone)" },
+                if record == "locked" { "nothing" } else if crate::anchor::owner().is_some() { "rotate" } else { "enroll" },
+                if crate::anchor::start::kept() == crate::anchor::start::Kept::Ours { "HQROT2 || device_id || enrolled public_key || new public_key || generation u64 LE (signed by the enrolled key; the proof is the new key's signature over the same bytes); or HQROT1 || new public_key || generation u64 LE with the HQENR1 proof" } else { "HQROT1 || new public_key || generation u64 LE (signed by the enrolled key)" });
         }),
         // ADR 0073 D9 / G56: the ARI calibration log (newest first, `?n=` records, at most 64) — honest when ARI is off
         "/api/wifi/calibration" => json(scratch, |w| {
@@ -1223,7 +1230,7 @@ pub fn handle(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: imp
                     }
                     let _ = write!(w, ",\"policy\":{{\"state\":\"{}\",\"generation\":{}}},\"trust_anchor\":{{\"state\":\"{}\",\"key\":\"{:08x}\",\"public_key\":",
                         ["none", "signed", "unsigned (standalone image)", "refused"][(n.policy as usize).min(3)], n.policy_gen,
-                        ["unknown", "pinned on this boot", "pinned", "image key differs - pinned key kept", "standalone (no key)"][(n.anchor as usize).min(4)], n.anchor_fp);
+                        ["unknown", "pinned on this boot", "pinned", "image key differs - pinned key kept", "standalone (no key)", "LOCKED - the trust record does not decide"][(n.anchor as usize).min(5)], n.anchor_fp);
                     // the full effective operator key (32-byte Ed25519, hex) — what a browser key must equal to be trusted
                     match crate::policysig::key() {
                         Some(k) => {
@@ -1303,11 +1310,26 @@ pub fn login_key<'b>(body: &[u8], buf: &'b mut [u8; 192]) -> &'b str {
     crate::httpreq::form_get(body, "token", buf).unwrap_or("").trim()
 }
 
+/// Wipe what the connection holds no longer (`held` = bytes it still needs): requests carry the owner key and the session, and
+/// that is so for a request that was answered, refused, or never came to its end.
+pub fn tidy(used: &mut usize, req: &mut [u8], held: usize) {
+    if *used > held {
+        hal::wpaauth::wipe(&mut req[held..*used]);
+        *used = held;
+    }
+}
+
+/// The same key for `f`, and the copy of it is wiped afterwards.
+pub fn with_login_key<R>(body: &[u8], f: impl FnOnce(&[u8]) -> R) -> R {
+    let mut b = [0u8; 192];
+    let r = f(login_key(body, &mut b).as_bytes());
+    hal::wpaauth::wipe(&mut b);
+    r
+}
+
 /// `POST /api/login` with a form body `token=<owner key>`.
 fn login(req: &Req, auth: &mut Auth, now_ms: u64, rand16: impl FnOnce() -> Option<[u8; 16]>, scratch: &mut [u8]) -> Response {
-    let mut kb = [0u8; 192];
-    let token = login_key(req.body, &mut kb);
-    match auth.login_from(req.peer, token.as_bytes(), now_ms, rand16) {
+    match with_login_key(req.body, |key| auth.login_from(req.peer, key, now_ms, rand16)) {
         Ok(id) => {
             let mut hex = [0u8; 32];
             mcauth::session_hex(&id, &mut hex);

@@ -100,7 +100,7 @@ impl<T: LateInit> core::ops::DerefMut for Late<T> {
 }
 impl LateInit for hal::policy::Policy {
     #[inline(never)]
-    fn late() -> Self {
+    #[optimize(size)] fn late() -> Self {
         hal::policy::Policy::new()
     }
 }

@@ -690,6 +690,16 @@ pub fn classify<D: BlockDev>(d: &D, running: [u8; 32]) -> Boot {
     Boot::Unknown
 }
 
+/// Does the image in the slot that is not running keep journal records of kinds it does not know? Every image of the first
+/// production release and after it does (`KEEPS_SVN`). It decides
+/// only when the record moves.
+pub fn other_keeps<D: BlockDev>(d: &D) -> bool {
+    const KEEPS_SVN: u64 = 2;
+    let Some(run) = hal::abslot::inactive_slot_run(|l, b| d.read_block(l, b).is_ok()) else { return false };
+    header(d, run.lo).is_some_and(|h| verify::check_header(h).is_ok() && h.svn >= KEEPS_SVN)
+        || (stored_hash(d, run.lo).is_some() && stored_hash(d, run.lo) == stored_hash(d, run.active_lo))
+}
+
 /// Release plan workstream 2 (OTA trust chain): a trial image commits only when BOTH the WAN is usable AND the Wi-Fi AP
 /// serves, continuously for COMMIT_STABLE_S (a transient never commits); past COMMIT_LIMIT_S without that the device
 /// reboots to the previous slot. Only this gate commits — the runtime watchdog never does.

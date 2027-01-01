@@ -388,7 +388,8 @@ fn build_wx_gb0() {
             } else if bi == JITPOOL_BLK {
                 (l3j as u64) | TABLE
             } else if b * M2 == crate::bootstack::guard().0 as u64 {
-                0 // the guard under the boot stack: not mapped, on purpose
+                // the gap under the boot stack: not mapped, on purpose, but for the stack of the crash report
+                crate::bootstack::gap_table(|pa| data_page(pa as u64)) | TABLE
             } else {
                 normal_rw_block(b * M2)
             };
@@ -749,6 +750,10 @@ pub fn page_desc_in(l1_root: usize, va: usize) -> u64 {
 /// Map an EL0 device-MMIO window into a specific address space (a driver's cap).
 pub fn map_user_device_in(l1_root: usize, va: usize, pa: usize) -> bool {
     map_user_in(l1_root, va, user_page_ng(pa as u64, AP_RW_EL0, ATTR_DEVICE, PXN | UXN))
+}
+/// Map a device page that EL0 may read and not write (its writes go through the kernel, `SYS_DEV_WRITE`).
+pub fn map_user_device_ro_in(l1_root: usize, va: usize, pa: usize) -> bool {
+    map_user_in(l1_root, va, user_page_ng(pa as u64, AP_RO_EL0, ATTR_DEVICE, PXN | UXN))
 }
 /// Map an EL0 Normal-Non-Cacheable (coherent DMA-ring) window into a specific AS.
 pub fn map_user_nc_in(l1_root: usize, va: usize, pa: usize) -> bool {

@@ -3671,7 +3671,15 @@ fn cm5_p10_probe() {
                         // WAN.TXT, POLICY.TXT and every signed pack — pinned before ANY of them is read (ADR 0058 rule 6).
                         #[cfg(feature = "p15-write")]
                         {
-                            let (d, prev, wrote) = anchor::boot(policysig::POLICY_PUBKEY);
+                            // only a committed image moves to the trust record with the MAC, and only when the other slot keeps its note
+                            #[cfg(feature = "hboot")]
+                            let (settled, other_keeps) = {
+                                let bi = unsafe { &*(boot_abi::BOOTINFO_ADDR as *const boot_abi::BootInfo) };
+                                if bi.magic == boot_abi::BOOTINFO_MAGIC { abboot::trial::slots(bi.kernel_hash) } else { (false, false) }
+                            };
+                            #[cfg(not(feature = "hboot"))]
+                            let (settled, other_keeps) = (true, false); // a bench image without HBoot has no trial
+                            let anchor::Booted { dec: d, floor: pinned_floor, wrote, odd } = anchor::boot(policysig::POLICY_PUBKEY, settled, other_keeps);
                             let fp = |k: [u8; 32]| u32::from_be_bytes([k[0], k[1], k[2], k[3]]);
                             #[cfg(feature = "mcserve")]
                             unsafe {
@@ -3681,13 +3689,20 @@ fn cm5_p10_probe() {
                                     anchor::Decision::Keep(k) => (2, fp(k)),
                                     anchor::Decision::Conflict { pinned } => (3, fp(pinned)),
                                     anchor::Decision::Standalone => (4, 0),
+                                    anchor::Decision::Locked(k) => (5, fp(k)),
                                 };
                             }
                             match d {
-                                anchor::Decision::Pin(k) => kprint!(" [ANCHOR] operator key {:08x}… PINNED on this device (trust on first use){}\n", fp(k), if wrote { "" } else { " — NOT persisted (no DataVolume write)" }),
-                                anchor::Decision::Keep(k) => kprint!(" [ANCHOR] pinned operator key {:08x}… (POLICY generation floor {}: persisted {}, image {})\n", fp(k), policysig::floor(), prev.map_or(0, |a| a.policy_floor), policysig::POLICY_GEN_FLOOR),
+                                anchor::Decision::Pin(k) => kprint!(" [ANCHOR] operator key {:08x}… {}\n", fp(k), if wrote { "PINNED on this device (trust on first use)" } else if settled { "in force for this start; it could NOT be written" } else { "in force for this start only: it is pinned by a committed image, not by one on trial" }),
+                                anchor::Decision::Keep(k) => kprint!(" [ANCHOR] pinned operator key {:08x}… (POLICY generation floor {}: persisted {}, image {})\n", fp(k), policysig::floor(), pinned_floor, policysig::POLICY_GEN_FLOOR),
                                 anchor::Decision::Conflict { pinned } => kprint!(" [ANCHOR] this image carries a DIFFERENT operator key — ignored; the pinned key {:08x}… stays the authority (rotation needs the operator's signed handover)\n", fp(pinned)),
                                 anchor::Decision::Standalone => kprint!(" [ANCHOR] CONFIG UNPROTECTED — no operator key pinned or compiled in: unsigned WAN.TXT / WIFI.TXT / POLICY.TXT are accepted (a debug / standalone image; release builds refuse this, ADR 0059 0.5)\n"),
+                                anchor::Decision::Locked(_) => kprint!(" [ANCHOR] LOCKED — {}: the defaults of this image apply, nothing is taken or changed (owner rules, configuration, packs, image), and what is stored stays. Restart first; if it stays locked, install the image again over USB\n", anchor::start::locked().unwrap_or("-")),
+                            }
+                            match anchor::start::kept() {
+                                anchor::start::Kept::Ours => kprint!(" [ANCHOR] the trust record carries the MAC of this device{}\n", if odd { " — the other copy was damaged or written by something else, and is written again" } else { "" }),
+                                anchor::start::Kept::Old(why) => kprint!(" [ANCHOR] trust record without a MAC: {}\n", why),
+                                anchor::start::Kept::Locked(_) => {}
                             }
                         }
                         // ADR 0058 rule 6 (operator 2026-11-10): verify BEFORE parsing or applying. With an operator key, a
@@ -4610,8 +4625,11 @@ fn cm5_p10_probe() {
                                             kprint!(" [AP-OWNER] owner policy journal: LBA {}..{} (DataVolume), {} records replayed, {} rules active{}{}\n",
                                                 lo, hi, r.records, ownerjournal::rule_count(),
                                                 if r.damaged { " — a damaged/torn tail was dropped" } else { "" }, if r.full { " — FULL" } else { "" });
+                                            if unsafe { ownerjournal::KEY_NOT_USED } { kprint!(" [AP-OWNER] an owner key that was changed while an older image ran is not used: the key before it stays in force\n"); }
                                             if r.unknown > 0 { kprint!(" [AP-OWNER] {} records of kinds this image does not know: kept, not used\n", r.unknown); }
                                             placed = true;
+                                            #[cfg(feature = "p15-write")]
+                                            ownerapi::write_anchor_note();
                                         }
                                     }
                                 }
@@ -4967,8 +4985,9 @@ fn cm5_p10_probe() {
                                             if wifi_ok { "working again" } else { "NOT working — the AP does not count as serving" }, el0f, ota_ctl_miss);
                                     }
                                     // release plan WS2 + metal k4d: the AP serves = BSS up in AP mode, no firmware halt, AND the
-                                    // driver demonstrably passes control traffic with no el0-wifi fault
-                                    let ap_serving = ap.up_ok && ap.ssid_ok && ap.get_ap == 1 && cyw43::fw_halts() == ota_halts0 && wifi_ok;
+                                    // driver demonstrably passes control traffic with no el0-wifi fault. An image under which this
+                                    // device is locked never stays: the one before it may still read the record
+                                    let ap_serving = anchor::start::locked().is_none() && ap.up_ok && ap.ssid_ok && ap.get_ap == 1 && cyw43::fw_halts() == ota_halts0 && wifi_ok;
                                     match ota_gate.step(ns, ota_t0 / freq, up.usable(), ap_serving, in_cac) {
                                         #[cfg(feature = "bench-nocommit")]
                                         otaimg::Gate::Commit => {
@@ -9117,6 +9136,8 @@ pub extern "C" fn kmain() -> ! {
         // M3 snapshot v2: the persisted evidence ring restores IN ORDER after wrapping.
         let _ = snapshot::snapshot_selftest();
         let _ = anchor::selftest();
+        let _ = anchor::v4::selftest();
+        let _ = anchor::start::selftest();
         let _ = arch_aarch64::nat::index_selftest();
         let _ = arch_aarch64::zero::selftest();
         p_sha256_hw();
@@ -15748,6 +15769,15 @@ pub extern "C" fn handle_lower_sync(frame: *mut u64) -> usize {
         let num = unsafe { *frame.add(8) };
         let a0 = unsafe { *frame.add(0) };
         let a1 = unsafe { *frame.add(1) };
+        // the register writes of a server that holds a device: often, so first
+        #[cfg(feature = "mctls")]
+        if let Some(ok) = el0srv::dev_call(num, a0, a1) {
+            if !ok {
+                EXC_FAULTED.store(true, Ordering::SeqCst);
+                unsafe { arch_aarch64::syscall::resume_kernel() };
+            }
+            return frame as usize;
+        }
         let cur = scheduler::current_tid();
 
         // DSN-6 (latent, fixed regardless of P12): SYS_EXIT_USER used to

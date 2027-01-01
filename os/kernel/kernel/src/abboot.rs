@@ -448,6 +448,12 @@ pub mod trial {
         })
     }
 
+    /// For the trust record: (this image is committed, the image in the other slot keeps journal records it does not know).
+    pub fn slots(running: [u8; 32]) -> (bool, bool) {
+        let Ok(dev) = Emmc::probe() else { return (false, false) };
+        (crate::otaimg::classify(&dev, running) == crate::otaimg::Boot::Cold, crate::otaimg::other_keeps(&dev))
+    }
+
     /// Classify this boot from the eMMC slot headers.
     pub fn classify(running: [u8; 32]) -> crate::otaimg::Boot {
         match Emmc::probe() {

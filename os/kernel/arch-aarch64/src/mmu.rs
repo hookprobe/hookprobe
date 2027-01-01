@@ -420,7 +420,8 @@ impl Mmu {
                 // Plain RAM: 2 MiB Normal RW + non-executable block.
                 let mut desc = block_desc(base, ATTR_NORMAL, SH_IS, AP_RW_EL1) | PXN | UXN;
                 if l1_idx == 1 && base == crate::bootstack::guard().0 {
-                    desc = 0; // the guard under the boot stack: not mapped, on purpose
+                    // the gap under the boot stack: not mapped, on purpose, but for the stack of the crash report
+                    desc = crate::bootstack::gap_table(|va| (va as u64 & ADDR_MASK) | (ATTR_NORMAL << 2) | AF | SH_IS | AP_RW_EL1 | UXN | PXN | PAGE_DESC) | VALID | TABLE;
                 }
                 unsafe { write_volatile((l2 as *mut u64).add(b), desc) };
             }
@@ -613,6 +614,10 @@ impl Mmu {
             return false;
         }
         self.map_in_root(l1_root as *mut u64, va, pa, ATTR_DEVICE, AP_RW_EL0, true, true)
+    }
+    /// Map a device page that EL0 may read and not write (its writes go through the kernel, `SYS_DEV_WRITE`).
+    pub fn map_user_device_ro_in(&self, l1_root: usize, va: usize, pa: usize) -> bool {
+        user_va_permitted(va) && self.map_in_root(l1_root as *mut u64, va, pa, ATTR_DEVICE, AP_RO_EL0, true, true)
     }
 
     /// The kernel/global address-space L1 root (ASID 0).

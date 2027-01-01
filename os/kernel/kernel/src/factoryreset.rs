@@ -56,6 +56,11 @@ pub fn run(pf: &mut crate::prodfull::ProdFull) {
     if !crate::ownerjournal::factory_reset_requested() {
         return;
     }
+    if let Some(why) = crate::anchor::start::locked() {
+        // it could not be finished: a locked start takes no change
+        kprint!(" [FACTORY-RESET] requested, but this start is locked ({}) — nothing erased, the request is kept\n", why);
+        return;
+    }
     kprint!(" [FACTORY-RESET] requested by the owner (sealed journal record) — erasing owner data before serving anything\n");
     let ev = region(crate::datavol::Region::Evidence)
         .ok_or("no DataVolume")

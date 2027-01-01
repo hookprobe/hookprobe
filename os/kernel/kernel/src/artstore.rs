@@ -206,7 +206,7 @@ pub fn store_region<D: BlockDev + ?Sized>(dev: &D) -> Option<(u64, u64)> {
 }
 
 /// The committed manifest (MAN0 when the store was never written).
-pub fn read_manifest<D: BlockDev + ?Sized>(dev: &D, store: (u64, u64)) -> Manifest {
+#[optimize(size)] pub fn read_manifest<D: BlockDev + ?Sized>(dev: &D, store: (u64, u64)) -> Manifest {
     let mut out = MAN0;
     let mut s = [0u8; 512];
     for g in 0..2usize {
@@ -328,7 +328,7 @@ static mut VBUF: [u8; VBUF_LEN] = [0; VBUF_LEN]; const VBUF_LEN: usize = 65536;
 
 /// Verify a pack whose signature sector is `sig` and whose bytes start at `data_lba` (at most `cap`
 /// bytes readable). Ok((generation, length)).
-pub fn verify<D: BlockDev + ?Sized>(dev: &D, t: Ty, sig: &[u8; 512], data_lba: u64, key: &[u8; 32]) -> Result<(u64, u64), crate::shield::LoadErr> {
+#[optimize(size)] pub fn verify<D: BlockDev + ?Sized>(dev: &D, t: Ty, sig: &[u8; 512], data_lba: u64, key: &[u8; 32]) -> Result<(u64, u64), crate::shield::LoadErr> {
     use crate::shield::LoadErr;
     let cap = t.info().cap;
     let mut digest_of = |len: u64| -> Option<[u8; 32]> {
@@ -420,7 +420,7 @@ pub fn verify<D: BlockDev + ?Sized>(dev: &D, t: Ty, sig: &[u8; 512], data_lba: u
 }
 
 /// Reload one module through its real boot loader. Err = the loader refused the active copy.
-pub fn reload<D: BlockDev>(dev: &D, t: Ty) -> Result<(), ()> {
+#[optimize(size)] pub fn reload<D: BlockDev>(dev: &D, t: Ty) -> Result<(), ()> {
     let ok = match t {
         Ty::Block | Ty::Allow => {
             let i = crate::shield::load(dev);
@@ -684,7 +684,7 @@ pub fn entry<D: BlockDev + ?Sized>(dev: &D, t: Ty) -> Option<Entry> {
 }
 
 /// Read a half's signature sector + verify it with the type's verifier: (gen, len, data_lba).
-pub fn verify_half<D: BlockDev + ?Sized>(dev: &D, t: Ty, half: u8, key: &[u8; 32]) -> Option<(u64, u64, u64)> {
+#[optimize(size)] pub fn verify_half<D: BlockDev + ?Sized>(dev: &D, t: Ty, half: u8, key: &[u8; 32]) -> Option<(u64, u64, u64)> {
     let store = store_region(dev)?;
     let (sl, dl) = slot(store, t, half);
     let p = Plain::new(dev);
@@ -836,7 +836,7 @@ fn seal_magic_at<D: BlockDev + ?Sized>(dev: &D, lba: u64) -> bool {
 /// Seal a verified staged container (`plain` = its 512-byte signature sector ‖ the file, `len` file bytes) into the
 /// INACTIVE half of `t`, read it back, commit the manifest entry (sealed, digest = sha256 of the sealed image; a
 /// CONFIG bundle starts PENDING like `activate`). `dev` must have its write window armed over the Store region.
-pub fn activate_sealed<D: BlockDev + ?Sized>(dev: &mut D, t: Ty, plain: &[u8], gen: u64, len: u64) -> Result<Manifest, ActErr> {
+#[optimize(size)] pub fn activate_sealed<D: BlockDev + ?Sized>(dev: &mut D, t: Ty, plain: &[u8], gen: u64, len: u64) -> Result<Manifest, ActErr> {
     let store = store_region(&*dev).ok_or(ActErr::NoStore)?;
     let old = read_manifest(&*dev, store);
     let half = if old.e[t as usize].half == 1 { 2 } else { 1 };
@@ -1229,6 +1229,9 @@ pub fn migrate<D: BlockDev + ?Sized>(dev: &mut D, log: bool) -> AtRest {
 #[cfg_attr(not(feature = "cm5"), allow(dead_code))]
 #[optimize(size)]
 pub fn migrate_device() -> AtRest {
+    if crate::anchor::start::locked().is_some() {
+        return at_rest(); // the store stays as it is until the trust record can be read
+    }
     #[cfg(all(feature = "cm5", feature = "p15-write"))]
     if let Ok(mut dev) = arch_aarch64::emmc::Emmc::probe() {
         let mut mbr = [0u8; 512];

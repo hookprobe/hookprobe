@@ -101,7 +101,7 @@ impl ProdFull {
     /// Bring up M3 storage, restore the prior snapshot, and establish the M4/M6
     /// posture. NEVER fails hard: on any error the sensor still runs, just without
     /// persistence (reported honestly on the console).
-    pub fn init() -> ProdFull {
+    #[optimize(size)] pub fn init() -> ProdFull {
         // Fail CLOSED without the device key: sealing "persistent" data under a public constant would make it
         // readable and forgeable by anyone (audit 2026-11-09). No SRK -> run without persistence.
         let have_srk = crate::seal_srk().is_some();

@@ -121,6 +121,52 @@ impl GroupKey {
 /// A cause and when (ms since the start).
 pub type At = (Cause, u64);
 
+/// Which group keys are in the radio, and which were made but did not get there.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Keys {
+    /// When those in use were made.
+    used: Option<u64>,
+    /// When those were made that stations may have been given since, and that are not (all) in the radio.
+    owed: Option<u64>,
+    /// The group key of those is in the radio, and only the management key is missing.
+    group_in: bool,
+}
+
+impl Keys {
+    pub const fn new() -> Self {
+        Keys { used: None, owed: None, group_in: false }
+    }
+    /// A group key that the radio has is not installed again: that would start its packet numbers from the beginning, and two
+    /// broadcast frames would go out under one number.
+    pub fn group_in(&self) -> bool {
+        self.owed.is_some() && self.group_in
+    }
+    pub fn in_use(&self) -> Option<u64> {
+        self.used
+    }
+    /// Keys went to the radio. `again`: those of an earlier try. `group`: the group key is there. `all`: every key that has to be
+    /// there is there. Who joins between a failed try and the one that works was given the new keys and hears no broadcast until then.
+    pub fn made(&mut self, now: u64, again: bool, group: bool, all: bool) {
+        if all {
+            *self = Keys { used: Some(if again { self.owed.unwrap_or(now) } else { now }), ..Keys::new() };
+            return;
+        }
+        if !again {
+            self.owed = Some(now);
+        }
+        self.group_in = group;
+    }
+    /// Install the same keys again, and disconnect nobody: whoever joined in between was given them. Not when a device was
+    /// removed after they were made (`newer_than`): it may know them.
+    pub fn again(&self, newer_than: u64) -> bool {
+        self.owed.is_some_and(|t| t > newer_than)
+    }
+    /// Nobody has the keys of the failed try any more.
+    pub fn lost(&mut self) {
+        (self.owed, self.group_in) = (None, false);
+    }
+}
+
 /// Is the Wi-Fi hardly used? Whole stretches of `QUIET_MS` are looked at, so the answer is at most that old; a busy
 /// stretch that has begun counts at once.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -238,5 +284,41 @@ mod tests {
         assert!(!q.look(QUIET_MS + 2000, 60 + QUIET_FRAMES), "a call began");
         assert!(!q.look(2 * QUIET_MS, 60 + QUIET_FRAMES), "that stretch was busy");
         assert!(q.look(3 * QUIET_MS, 60 + QUIET_FRAMES + 1));
+    }
+
+    #[test]
+    fn a_failed_installation() {
+        let mut k = Keys::new();
+        k.made(100, false, true, true);
+        assert_eq!((k.in_use(), k.again(0)), (Some(100), false));
+        // the radio refuses the next ones: the old stay in use, and the same are tried again, as often as it takes
+        k.made(500, false, false, false);
+        assert_eq!((k.in_use(), k.again(0), k.again(499)), (Some(100), true, true));
+        k.made(510, true, false, false);
+        assert!(k.again(499));
+        // they are as old as when they were made, not as when they got there
+        k.made(900, true, true, true);
+        assert_eq!((k.in_use(), k.again(0)), (Some(500), false));
+        // a device removed after they were made may know them: new ones
+        k.made(1_000, false, false, false);
+        assert!(!k.again(1_000) && !k.again(1_001) && k.again(999));
+        k.made(1_200, false, true, true);
+        assert_eq!((k.in_use(), k.again(0)), (Some(1_200), false));
+        // only the management key is missing: the group key stays as it is, as often as it takes
+        k.made(1_500, false, true, false);
+        assert!(k.group_in() && k.again(0));
+        k.made(1_510, true, true, false);
+        assert!(k.group_in());
+        k.made(1_520, true, true, true);
+        assert_eq!((k.in_use(), k.group_in()), (Some(1_500), false));
+        // new keys after that: the group key has to go in again
+        k.made(1_600, false, true, false);
+        k.made(1_700, false, false, false);
+        assert!(!k.group_in());
+        k.made(1_710, true, true, true);
+        // the server was started again and has them no more
+        k.made(2_000, false, false, false);
+        k.lost();
+        assert_eq!((k.in_use(), k.again(0), k.group_in()), (Some(1_700), false, false));
     }
 }

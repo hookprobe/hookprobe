@@ -64,9 +64,14 @@ pub enum Kind {
     /// `OP_CLEAR` (revoke-all) removes it in the same record as the approvals.
     NewDevices = 14,
     /// The owner key as a stretched verifier mixed with this device's secret (`hal::stretch`, `mcauth`): target as
-    /// `OwnerKey`, value = 2 (the function), the first four bytes of the reason = iterations (LE). READ by this image and
-    /// not written yet: the next one writes it, so that a rollback always lands on an image that can read it.
+    /// `OwnerKey`, value = 2 (the function), the first four bytes of the reason = iterations (LE). Written by a device
+    /// with a secret. It stays in force over every `OwnerKey` record for the same OWNER.TXT, also a later one: only an image that cannot read
+    /// this kind writes one beside it, and the key in there is the one that was replaced.
     OwnerKey2 = 16,
+    /// The trust record of this device (`anchor::v4`) is in force: target = the number that it has at least (u64 LE). Written
+    /// after the record, at the move to it and after every change of a key. Never a rule; the highest one counts, a
+    /// "start over" does not end it.
+    AnchorNote = 17,
 }
 
 impl Kind {
@@ -84,6 +89,7 @@ impl Kind {
             10 => Some(Kind::LanAccess), #[cfg(feature = "kr3")] 11 => Some(Kind::Conductor), #[cfg(feature = "htprt")] 12 => Some(Kind::HtpDevice), #[cfg(feature = "htprt")] 13 => Some(Kind::NodeKeys), #[cfg(feature = "graphsrv")] 15 => Some(Kind::GraphLabel),
             14 => Some(Kind::NewDevices),
             16 => Some(Kind::OwnerKey2),
+            17 => Some(Kind::AnchorNote),
             _ => None,
         }
     }
@@ -101,6 +107,7 @@ impl Kind {
             Kind::LanAccess => "lan_access", #[cfg(feature = "kr3")] Kind::Conductor => "conductor", #[cfg(feature = "htprt")] Kind::HtpDevice => "htp_device", #[cfg(feature = "htprt")] Kind::NodeKeys => "node_keys", #[cfg(feature = "graphsrv")] Kind::GraphLabel => "graph_label",
             Kind::NewDevices => "new_devices",
             Kind::OwnerKey2 => "owner_key",
+            Kind::AnchorNote => "anchor_note",
         }
     }
 }
@@ -229,13 +236,15 @@ pub enum JErr {
     /// a rollback was detected at replay: nothing is appended on top of the old copy (that would launder it into
     /// the anchor); a factory reset (owner token) starts a fresh epoch above the anchor
     RolledBack,
+    /// the trust record is gone or damaged (`anchor::start`): the journal is its witness and stays as it is
+    Locked,
 }
 
 /// A valid epoch header: (epoch, base seq, its MAC).
 type Hdr = (u32, u64, [u8; 32]);
 
-/// The most records a compaction writes: header, rules, audits, owner key, webhook, labels, unknown kinds.
-const CKPT_N: usize = 3 + MAX_RULES + ART_N + LABELS_N + KEEP_N;
+/// The most records a compaction writes: header, rules, audits, owner key (2), webhook, note, labels, unknown kinds.
+const CKPT_N: usize = 5 + MAX_RULES + ART_N + LABELS_N + KEEP_N;
 
 /// The journal over one region `[lo, hi)` of a block device (two halves, see the module note).
 pub struct Journal {
@@ -250,6 +259,8 @@ pub struct Journal {
     /// the first epoch a fresh (empty) journal opens: 1, or above the anchor after a factory reset
     epoch_base: u32,
     rolled_back: bool,
+    /// nothing is written in this start (`JErr::Locked`)
+    pub shut: bool,
     probe_hit: bool,
     /// the anchored record seen at the last replay (the factory reset continues above it)
     anchored: Option<crate::rpmb::Hw>,
@@ -277,12 +288,42 @@ pub fn for_each_artifact(f: &mut dyn FnMut(&Record)) {
     }
 }
 
-/// G28: the latest owner-key record replayed from the journal, of either kind, if any.
-static mut OWNER_ROT: Option<Record> = None;
+/// G28: the latest owner-key record of each kind replayed from the journal: [stretched, plain]. Both are kept, because an
+/// older image can write one behind the other, and only the OWNER.TXT of this boot says which of them counts.
+static mut OWNER_ROT: [Option<Record>; 2] = [None; 2];
 
-/// The owner-key rotation in force (salt ‖ verifier ‖ OWNER.TXT hash prefix), if the owner ever rotated.
+/// sha256 of the OWNER.TXT this boot read (G28: a journal owner-key rotation applies only while OWNER.TXT is
+/// still the file it replaced — re-flashing a new OWNER.TXT is the physical-access recovery and must win).
+static mut OWNER_FILE_HASH: [u8; 32] = [0; 32];
+pub fn set_owner_file_hash(h: [u8; 32]) {
+    unsafe { *core::ptr::addr_of_mut!(OWNER_FILE_HASH) = h };
+}
+pub fn owner_file_hash() -> [u8; 32] {
+    unsafe { *core::ptr::addr_of!(OWNER_FILE_HASH) }
+}
+
+/// The owner-key rotation in force (salt ‖ verifier ‖ OWNER.TXT hash prefix), if the owner ever rotated: the stretched one
+/// for this OWNER.TXT, else the plain one for it, else one that it superseded.
 pub fn owner_rotation() -> Option<Record> {
-    unsafe { *core::ptr::addr_of!(OWNER_ROT) }
+    let both = unsafe { *core::ptr::addr_of!(OWNER_ROT) };
+    let file = owner_file_hash();
+    both.into_iter().flatten().find(|r| r.target[48..] == file[..16]).or(both[0]).or(both[1])
+}
+
+/// The note about the trust record (`Kind::AnchorNote`), kept so compaction can carry it.
+static mut ANCHOR_NOTE: Option<Record> = None;
+/// An owner key changed while an older image ran stands behind the stretched one and is not used (the start says it once).
+pub static mut KEY_NOT_USED: bool = false;
+fn note_number(r: &Record) -> Option<u64> {
+    (r.kind == Kind::AnchorNote as u8 && r.op == OP_SET).then(|| r.target().try_into().ok().map(u64::from_le_bytes)).flatten()
+}
+/// The number in the note, if there is one.
+pub fn anchor_note() -> Option<u64> {
+    unsafe { *core::ptr::addr_of!(ANCHOR_NOTE) }.as_ref().and_then(note_number)
+}
+/// The record for the note: the trust record has this number or a higher one.
+pub fn anchor_note_rec(number: u64) -> Record {
+    rec(Kind::AnchorNote, OP_SET, &number.to_le_bytes(), 0, b"trust record")
 }
 
 /// The alert-hook record in force (kept so compaction can carry it).
@@ -412,9 +453,23 @@ fn apply(r: &Record) -> Result<(), JErr> { if Kind::from_u8(r.kind).is_none() { 
         unsafe { *core::ptr::addr_of_mut!(HOOK_REC) = h.map(|_| *r) };
         return Ok(());
     }
+    if r.kind == Kind::AnchorNote as u8 {
+        if note_number(r) > anchor_note() {
+            unsafe { *core::ptr::addr_of_mut!(ANCHOR_NOTE) = Some(*r) };
+        }
+        return Ok(());
+    }
     if r.kind == Kind::OwnerKey as u8 || r.kind == Kind::OwnerKey2 as u8 {
         if r.op == OP_SET && r.tlen as usize == TARGET_MAX {
-            unsafe { *core::ptr::addr_of_mut!(OWNER_ROT) = Some(*r) };
+            let rot = unsafe { &mut *core::ptr::addr_of_mut!(OWNER_ROT) };
+            rot[(r.kind == Kind::OwnerKey as u8) as usize] = Some(*r);
+            // for the same OWNER.TXT only the stretched record is kept
+            if let [Some(two), Some(plain)] = rot {
+                if two.target[48..] == plain.target[48..] {
+                    rot[1] = None;
+                    unsafe { KEY_NOT_USED |= r.kind == Kind::OwnerKey as u8 };
+                }
+            }
         }
         return Ok(());
     }
@@ -482,7 +537,7 @@ impl Journal {
     pub fn new(lo: u64, hi: u64, srk: &[u8; 32]) -> Journal {
         let prk = boot_abi::kdf::hkdf_extract(b"HQ-owner-journal", srk);
         let key = boot_abi::kdf::hkdf_expand32(&prk, b"HQ-owner-journal-v1");
-        Journal { lo, hi, key, last_mac: [0; 32], next_seq: 1, next_idx: 0, epoch: 0, half: 0, epoch_base: 1, rolled_back: false, probe_hit: false, anchored: None }
+        Journal { lo, hi, key, last_mac: [0; 32], next_seq: 1, next_idx: 0, epoch: 0, half: 0, epoch_base: 1, rolled_back: false, shut: false, probe_hit: false, anchored: None }
     }
 
     fn half_sect(&self) -> u64 {
@@ -547,10 +602,11 @@ impl Journal {
         unsafe {
             NRULES = 0;
             ART_LEN = 0;
-            *core::ptr::addr_of_mut!(OWNER_ROT) = None;
+            *core::ptr::addr_of_mut!(OWNER_ROT) = [None; 2];
             *core::ptr::addr_of_mut!(HOOK_REC) = None;
             crate::alerthook::set(None);
             RESET_REQ = false;
+            *core::ptr::addr_of_mut!(ANCHOR_NOTE) = None;
             NLABELS = 0; #[cfg(feature = "kr3")] crate::condsign::journal_reset(); #[cfg(feature = "htprt")] crate::htppaired::journal_reset(); #[cfg(feature = "htprt")] crate::htpkeys::journal_reset(); #[cfg(feature = "graphsrv")] crate::graphlabel::journal_reset();
         }
         keep_reset();
@@ -561,7 +617,7 @@ impl Journal {
         self.half = 0;
         self.rolled_back = false;
         self.anchored = None;
-        let mut out = self.replay_chain(dev);
+        let mut out = self.replay_chain(dev, &mut apply);
         self.check_anchor(&mut out);
         out
     }
@@ -618,7 +674,7 @@ impl Journal {
         out.anchor = if caught_up && self.epoch != 0 { if a.store(&cur) { 2 } else { 4 } } else { 1 };
     }
 
-    fn replay_chain<D: BlockDev + ?Sized>(&mut self, dev: &D) -> Replay {
+    fn replay_chain<D: BlockDev + ?Sized>(&mut self, dev: &D, f: &mut dyn FnMut(&Record) -> Result<(), JErr>) -> Replay {
         // the anchored (seq, MAC) to look for on the way (a rollback leaves the chain BEFORE it)
         let probe = anchor().and_then(|a| a.load().ok().flatten()).filter(|h| !h.wiped);
         self.probe_hit = false;
@@ -660,7 +716,7 @@ impl Journal {
                     break 'outer;
                 }
                 let r = Record::decode(b);
-                if apply(&r).is_err() {
+                if f(&r).is_err() {
                     out.damaged = true;
                     break 'outer;
                 }
@@ -673,6 +729,50 @@ impl Journal {
             }
         }
         out
+    }
+
+    /// What the journal says about the trust record, before it is replayed: the start needs that before it reads any
+    /// configuration. Nothing is applied. Without the device secret only whether there is a journal can be seen.
+    pub fn look<D: BlockDev + ?Sized>(dev: &D, lo: u64, hi: u64, srk: Option<&[u8; 32]>) -> crate::anchor::v4::Journal {
+        use crate::anchor::v4::Journal as Says;
+        let mut j = Journal::new(lo, hi, srk.unwrap_or(&[0; 32]));
+        let (mut heads, mut bad) = (0, false);
+        for h in 0..2u8 {
+            let mut sec = [0u8; 512];
+            match dev.read_block(j.half_lo(h), &mut sec) {
+                Ok(()) if sec[..4] != MAGIC => {}
+                Ok(()) if srk.is_none() || matches!(j.read_hdr(dev, h), Some(Ok(_))) => heads += 1,
+                _ => bad = true,
+            }
+        }
+        if heads == 0 {
+            return if bad { Says::Damaged } else { Says::Empty };
+        }
+        if srk.is_none() {
+            return Says::NoNote;
+        }
+        let mut note = None;
+        j.replay_chain(dev, &mut |r| {
+            note = note.max(note_number(r));
+            Ok(())
+        });
+        match note {
+            Some(n) => Says::Noted(n),
+            // a head beside it that is not ours can be the newer one, which had the note
+            None if bad || !j.ends_here(dev) => Says::Damaged,
+            None => Says::NoNote,
+        }
+    }
+
+    /// The walk went to the end: behind the place where it stopped no record of this epoch is left, and every sector reads. A
+    /// cut in the last write leaves that; damage in the middle does not.
+    fn ends_here<D: BlockDev + ?Sized>(&self, dev: &D) -> bool {
+        (self.next_idx / 2..self.half_sect()).all(|i| {
+            let mut sec = [0u8; 512];
+            let later = |slot: u64| i * 2 + slot > self.next_idx;
+            dev.read_block(self.half_lo(self.half) + i, &mut sec).is_ok()
+                && (0..2).zip(sec.chunks(REC_LEN)).all(|(n, b)| !later(n) || b[..4] != MAGIC || b[EPOCH_AT..EPOCH_AT + 4] != self.epoch.to_le_bytes())
+        })
     }
 
     /// Write `recs` (already sealed, index 0 = the header) into half `h`: every sector but the first, then the
@@ -699,10 +799,11 @@ impl Journal {
         if unsafe { KEEP_OVER } && !erasing {
             return Err(JErr::Full);
         }
-        let rot = owner_rotation();
-        let hook = unsafe { *core::ptr::addr_of!(HOOK_REC) };
-        let nl = unsafe { NLABELS }; #[cfg(feature = "htprt")] if 2 + nr + na + nk + usize::from(rot.is_some()) + usize::from(hook.is_some()) + nl + crate::htppaired::journal_count() + crate::htpkeys::journal_count() + Self::kr3_count() > CKPT_N.min(self.half_cap() as usize) { return Err(JErr::Full); } #[cfg(feature = "kr3")] if 2 + nr + na + nk + usize::from(rot.is_some()) + usize::from(hook.is_some()) + nl + crate::condsign::journal_count() > CKPT_N.min(self.half_cap() as usize) { return Err(JErr::Full); }
-        if 1 + nr as u64 + na as u64 + nk as u64 + rot.is_some() as u64 + hook.is_some() as u64 + nl as u64 + 1 > self.half_cap() || nr + na > 600 {
+        let rot = unsafe { *core::ptr::addr_of!(OWNER_ROT) };
+        let nrot = rot.iter().flatten().count();
+        let (hook, note) = unsafe { (*core::ptr::addr_of!(HOOK_REC), *core::ptr::addr_of!(ANCHOR_NOTE)) };
+        let nl = unsafe { NLABELS }; #[cfg(feature = "htprt")] if 2 + nr + na + nk + nrot + usize::from(hook.is_some()) + usize::from(note.is_some()) + nl + crate::htppaired::journal_count() + crate::htpkeys::journal_count() + Self::kr3_count() > CKPT_N.min(self.half_cap() as usize) { return Err(JErr::Full); } #[cfg(feature = "kr3")] if 2 + nr + na + nk + nrot + usize::from(hook.is_some()) + usize::from(note.is_some()) + nl + crate::condsign::journal_count() > CKPT_N.min(self.half_cap() as usize) { return Err(JErr::Full); }
+        if 1 + nr as u64 + na as u64 + nk as u64 + nrot as u64 + hook.is_some() as u64 + note.is_some() as u64 + nl as u64 + 1 > self.half_cap() || nr + na > 600 {
             return Err(JErr::Full);
         }
         let e2 = self.epoch + 1;
@@ -745,7 +846,7 @@ impl Journal {
             seq += 1;
             n += 1;
         }
-        if let Some(t) = rot {
+        for t in rot.into_iter().flatten() {
             // the owner-key rotation must survive compaction (else the next boot falls back to OWNER.TXT)
             let mut r = if t.kind == Kind::OwnerKey2 as u8 { t } else { rec(Kind::OwnerKey, OP_SET, &t.target, 0, b"checkpoint") };
             r.seq = seq;
@@ -755,7 +856,7 @@ impl Journal {
             seq += 1;
             n += 1;
         }
-        if let Some(mut r) = hook {
+        for mut r in [note, hook].into_iter().flatten() {
             r.seq = seq;
             let (b, m) = self.seal(&prev, &r, e2);
             recs[n] = b;
@@ -794,10 +895,11 @@ impl Journal {
         unsafe {
             NRULES = 0;
             ART_LEN = 0;
-            *core::ptr::addr_of_mut!(OWNER_ROT) = None;
+            *core::ptr::addr_of_mut!(OWNER_ROT) = [None; 2];
             *core::ptr::addr_of_mut!(HOOK_REC) = None;
             crate::alerthook::set(None);
             RESET_REQ = false;
+            *core::ptr::addr_of_mut!(ANCHOR_NOTE) = None;
             NLABELS = 0; #[cfg(feature = "kr3")] crate::condsign::journal_reset(); #[cfg(feature = "htprt")] crate::htppaired::journal_reset(); #[cfg(feature = "htprt")] crate::htpkeys::journal_reset(); #[cfg(feature = "graphsrv")] crate::graphlabel::journal_reset();
         }
         for b in &recs[1 + nk..n] {
@@ -816,6 +918,9 @@ impl Journal {
     /// chain breaks at the first zeroed record, so an interrupted wipe already reads as an empty journal),
     /// then the two epoch headers. RAM state is cleared; the next append starts epoch 1 again.
     pub fn wipe<D: BlockDev + ?Sized>(&mut self, dev: &mut D) -> Result<u64, JErr> {
+        if self.shut {
+            return Err(JErr::Locked);
+        }
         // D-RPMB: "a factory reset writes a fresh empty-journal record, epoch E+1" — anchored FIRST, so an old copy
         // restored after the reset is a rollback, and the next epoch continues above everything ever anchored
         let top = self.epoch.max(self.epoch_base.saturating_sub(1)).max(self.anchored.map_or(0, |h| h.epoch.max(h.allow_epoch)));
@@ -850,9 +955,12 @@ impl Journal {
     }
 
     /// Append one record (seq + MAC are assigned here) and apply it. The device must be armed for the region.
-    pub fn append<D: BlockDev + ?Sized>(&mut self, dev: &mut D, r: Record) -> Result<u64, JErr> {
+    #[optimize(size)] pub fn append<D: BlockDev + ?Sized>(&mut self, dev: &mut D, r: Record) -> Result<u64, JErr> {
         if Kind::from_u8(r.kind).is_none() || !(r.op == OP_SET || r.op == OP_REMOVE || r.op == OP_CLEAR) || r.tlen == 0 {
             return Err(JErr::Invalid);
+        }
+        if self.shut {
+            return Err(JErr::Locked);
         }
         // after a detected rollback only the owner's factory reset is accepted (the recovery path); it is not
         // anchored, so the old copy is never laundered into the high-water mark
@@ -920,7 +1028,7 @@ impl Journal {
         if unsafe { KEEP_OVER } && self.next_idx + extra as u64 >= self.half_cap() {
             return false; // no compaction makes room
         }
-        let fixed = owner_rotation().is_some() as usize + unsafe { (*core::ptr::addr_of!(HOOK_REC)).is_some() } as usize;
+        let fixed = unsafe { (*core::ptr::addr_of!(OWNER_ROT)).iter().flatten().count() } + unsafe { (*core::ptr::addr_of!(HOOK_REC)).is_some() } as usize + anchor_note().is_some() as usize;
         !self.rolled_back && nr <= MAX_RULES && (2 + nr + na + fixed + nl) as u64 <= self.half_cap() && nr + na <= 600 + KEEP_N
     }
 
@@ -1020,10 +1128,12 @@ pub fn clear() {
     unsafe {
         NRULES = 0;
         ART_LEN = 0;
-        *core::ptr::addr_of_mut!(OWNER_ROT) = None;
+        *core::ptr::addr_of_mut!(OWNER_ROT) = [None; 2];
         *core::ptr::addr_of_mut!(HOOK_REC) = None;
         crate::alerthook::set(None);
         RESET_REQ = false;
+        *core::ptr::addr_of_mut!(ANCHOR_NOTE) = None;
+        KEY_NOT_USED = false;
         NLABELS = 0; #[cfg(feature = "kr3")] crate::condsign::journal_reset(); #[cfg(feature = "htprt")] crate::htppaired::journal_reset(); #[cfg(feature = "htprt")] crate::htpkeys::journal_reset(); #[cfg(feature = "graphsrv")] crate::graphlabel::journal_reset();
     }
 }
@@ -1868,7 +1978,7 @@ pub fn keep_selftest() -> bool {
     ok &= !r.damaged && r.unknown == KEEP_N as u32 + 2 && (j.epoch(), j.next_seq) == (e, seq) && !shield_blocked(b"x.example");
     let over = ok && j.append(&mut b, rec(Kind::FactoryReset, OP_SET, b"erase", 0, b"selling it")).is_ok() && factory_reset_requested();
     clear();
-    // the stretched owner key: carried whole (its count is in the reason), and the newest of both kinds is the one in force
+    // the stretched owner key: carried whole (its count is in the reason), after an earlier plain one
     let (mut d, mut j) = (MemDisk::new(), Journal::new(0, 8, &srk));
     let mut two = rec(Kind::OwnerKey2, OP_SET, &[0x61; TARGET_MAX], 2, &600_000u32.to_le_bytes());
     two.ms = 9;
@@ -1880,9 +1990,61 @@ pub fn keep_selftest() -> bool {
     owner &= !Journal::new(0, 8, &srk).replay(&d).damaged && j.epoch() > 2
         && owner_rotation().is_some_and(|r| r.kind == Kind::OwnerKey2 as u8 && r.value == 2 && r.target == [0x61; TARGET_MAX] && r.rlen == 4 && r.reason[..4] == 600_000u32.to_le_bytes());
     clear();
-    let pass = apart && carried && replayed && over && owner;
+    // an older image compacted: the replaced key stands behind the one in force. It stays replaced, here and after our own
+    // compaction; a key for another OWNER.TXT (a re-flash) is a new start
+    let (mut d, mut j) = (MemDisk::new(), Journal::new(0, 8, &srk));
+    let mut old = rec(Kind::OwnerKey, OP_SET, &[0x60; TARGET_MAX], 0, b"old");
+    old.target[48..].fill(0x61);
+    let mine = || owner_rotation().is_some_and(|r| r.target == [0x61; TARGET_MAX]);
+    let file = owner_file_hash();
+    set_owner_file_hash([0x61; 32]);
+    let mut back = j.put(&mut d, two).is_ok() && j.put(&mut d, old).is_ok();
+    clear();
+    let mut j = Journal::new(0, 8, &srk);
+    back &= !j.replay(&d).damaged && mine() && unsafe { core::mem::take(&mut *core::ptr::addr_of_mut!(KEY_NOT_USED)) };
+    for i in 0..8u8 {
+        back &= j.append(&mut d, rec(Kind::ShieldBlock, OP_SET, b"new.example", 1 + i % 2, b"toggle")).is_ok();
+    }
+    clear();
+    let mut j = Journal::new(0, 8, &srk);
+    let alone = || unsafe { (*core::ptr::addr_of!(OWNER_ROT))[1].is_none() };
+    back &= !j.replay(&d).damaged && mine() && alone();
+    // the same with the plain one first, as a change of the key writes them: one is left, also on the card
+    clear();
+    let (mut d1, mut j1) = (MemDisk::new(), Journal::new(0, 8, &srk));
+    back &= j1.append(&mut d1, old).is_ok() && j1.append(&mut d1, two).is_ok() && mine() && alone();
+    for i in 0..8u8 {
+        back &= j1.append(&mut d1, rec(Kind::ShieldBlock, OP_SET, b"new.example", 1 + i % 2, b"toggle")).is_ok();
+    }
+    clear();
+    let mut plain = 0;
+    let mut j1 = Journal::new(0, 8, &srk);
+    back &= !j1.replay(&d1).damaged && mine() && j1.epoch() > 1;
+    for l in 0..8 {
+        let mut s = [0u8; 512];
+        back &= d1.read_block(l, &mut s).is_ok();
+        plain += s.as_chunks::<REC_LEN>().0.iter().filter(|b| b[..4] == MAGIC && b[EPOCH_AT..EPOCH_AT + 4] == j1.epoch().to_le_bytes() && Record::decode(&b[..]).kind == Kind::OwnerKey as u8).count();
+    }
+    back &= plain == 0;
+    clear();
+    let mut j = Journal::new(0, 8, &srk);
+    back &= !j.replay(&d).damaged && mine();
+    // a plain key for another OWNER.TXT behind it (written by an older image, or before a re-flash) does not push it out,
+    // and counts itself once that OWNER.TXT is the one on the device; both outlast a compaction
+    back &= j.append(&mut d, rec(Kind::OwnerKey, OP_SET, &[0x62; TARGET_MAX], 0, b"another file")).is_ok() && mine();
+    for i in 0..8u8 {
+        back &= j.append(&mut d, rec(Kind::ShieldBlock, OP_SET, b"new.example", 1 + i % 2, b"toggle")).is_ok();
+    }
+    clear();
+    let mut j = Journal::new(0, 8, &srk);
+    back &= !j.replay(&d).damaged && mine();
+    set_owner_file_hash([0x62; 32]);
+    back &= owner_rotation().is_some_and(|r| r.target == [0x62; TARGET_MAX]);
+    set_owner_file_hash(file);
+    clear();
+    let pass = apart && carried && replayed && over && owner && back;
     arch_aarch64::_print(format_args!(
-        " [P-journal-keep] {} — owner journal: records of kinds this image does not know are no rules={} compactions carry them unchanged and in order={} a replay agrees={} more of them than fit ({}): the replay goes on, a compaction is refused and changes nothing, a factory reset is accepted={} the stretched owner key is carried whole={}\n",
-        if pass { "PASS" } else { "FAIL" }, apart, carried, replayed, KEEP_N, over, owner));
+        " [P-journal-keep] {} — owner journal: records of kinds this image does not know are no rules={} compactions carry them unchanged and in order={} a replay agrees={} more of them than fit ({}): the replay goes on, a compaction is refused and changes nothing, a factory reset is accepted={} the stretched owner key is carried whole={} a replaced key that an older image wrote behind it stays replaced={}\n",
+        if pass { "PASS" } else { "FAIL" }, apart, carried, replayed, KEEP_N, over, owner, back));
     pass
 }

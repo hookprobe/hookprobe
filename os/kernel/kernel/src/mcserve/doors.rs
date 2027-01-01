@@ -613,7 +613,7 @@ impl McNode {
         let free = (0..TLS_N).find(|&k| !self.tls_open[k] && self.handles[CONNS + k].is_some_and(|h| self.sockets.get::<tcp::Socket>(h).state() == tcp::State::Closed));
         let Some(k) = free else { return self.owner_gives_way(now) };
         core::mem::swap(&mut self.handles[CONNS + k], &mut t.socket[d]);
-        end_sign_in(CONNS + k);
+        end_sign_in(CONNS + k, unsafe { &mut (*core::ptr::addr_of_mut!(REQ))[CONNS + k] });
         self.conns[CONNS + k] = Conn::Reading { got: 0, since: 0, served: 0 };
         self.tls_at[k] = [now; 2];
         unsafe { tls_side::RXN[k] = 0 };

@@ -996,7 +996,7 @@ impl BlockDev for Emmc {
     }
 }
 
-fn wait_ms(ms: u64) {
+pub fn wait_ms(ms: u64) {
     let f: u64;
     let start: u64;
     unsafe {

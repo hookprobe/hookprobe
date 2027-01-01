@@ -32,6 +32,12 @@
 
 use hal::BlockDev;
 
+/// The record with a MAC of this device, and the start that chooses between it and the one in this file.
+#[cfg_attr(not(feature = "cm5"), allow(dead_code))] // only a device has a card with a record; the emulator has the self-test
+pub mod start;
+#[cfg_attr(not(all(feature = "cm5", feature = "p15-write")), allow(dead_code))]
+pub mod v4;
+
 const MAGIC: &[u8; 8] = b"HQANCH1\0";
 const MAGIC2: &[u8; 8] = b"HQANCH2\0";
 const MAGIC3: &[u8; 8] = b"HQANCH3\0";
@@ -76,12 +82,13 @@ impl CfgGens {
 #[cfg(all(feature = "cm5", feature = "p15-write"))]
 pub fn reset_cfg_floors() -> Result<(), &'static str> {
     let Some((mut dev, lo)) = header_dev() else { return Err("no DataVolume") };
-    let prev = load(&dev, lo);
-    let Some(p) = prev else { return Ok(()) };
+    let k = mac_key();
+    // a locked device has no floors to give back, and the reset goes on
+    let Some(p) = start::read(&dev, lo, k.as_ref()).unwrap_or(None) else { return Ok(()) };
     if p.cfg == CfgGens::ZERO {
         return Ok(());
     }
-    if !store(&mut dev, lo, prev, Anchor { cfg: CfgGens::ZERO, ..p }) {
+    if !start::save(&mut dev, lo, k.as_ref(), Anchor { cfg: CfgGens::ZERO, ..p }, false) {
         return Err("anchor write / readback failed");
     }
     unsafe { (CFG, SAVED) = (CfgGens::ZERO, Saved::Yes) };
@@ -127,9 +134,9 @@ fn put_cfg(n: CfgGens, save: &mut dyn FnMut(CfgGens) -> Saved) -> Saved {
 
 /// The floors into the record at `lo`. No valid record there = failed: a new one would look like a first start.
 #[cfg_attr(not(feature = "cm5"), allow(dead_code))]
-fn save_at<D: BlockDev>(dev: &mut D, lo: u64, n: CfgGens) -> Saved {
-    match load(dev, lo) {
-        Some(p) if store(dev, lo, Some(p), Anchor { cfg: n, ..p }) => Saved::Yes,
+fn save_at(dev: &mut dyn BlockDev, lo: u64, k: Option<&[u8; 32]>, n: CfgGens) -> Saved {
+    match start::read(dev, lo, k) {
+        Ok(Some(p)) if start::save(dev, lo, k, Anchor { cfg: n, ..p }, false) => Saved::Yes,
         _ => Saved::Failed,
     }
 }
@@ -137,7 +144,7 @@ fn save_at<D: BlockDev>(dev: &mut D, lo: u64, n: CfgGens) -> Saved {
 fn save_cfg(_n: CfgGens) -> Saved {
     #[cfg(all(feature = "cm5", feature = "p15-write"))]
     if let Some((mut dev, lo)) = header_dev() {
-        return save_at(&mut dev, lo, _n);
+        return save_at(&mut dev, lo, mac_key().as_ref(), _n);
     }
     Saved::NoPlace
 }
@@ -176,12 +183,14 @@ pub enum Decision {
     Conflict { pinned: [u8; 32] },
     /// Standalone: no key anywhere.
     Standalone,
+    /// The trust record does not decide (`start::locked`): the key of the image, or one that nobody has.
+    Locked([u8; 32]),
 }
 
 impl Decision {
     pub fn effective(self) -> Option<[u8; 32]> {
         match self {
-            Decision::Pin(k) | Decision::Keep(k) => Some(k),
+            Decision::Pin(k) | Decision::Keep(k) | Decision::Locked(k) => Some(k),
             Decision::Conflict { pinned } => Some(pinned),
             Decision::Standalone => None,
         }
@@ -197,7 +206,7 @@ pub fn decide(pinned: Option<[u8; 32]>, image: Option<[u8; 32]>) -> Decision {
     }
 }
 
-fn encode(a: &Anchor) -> [u8; 512] {
+#[optimize(size)] fn encode(a: &Anchor) -> [u8; 512] {
     let mut s = [0u8; 512];
     s[..8].copy_from_slice(MAGIC2);
     s[8..16].copy_from_slice(&a.seq.to_le_bytes());
@@ -222,7 +231,7 @@ fn encode(a: &Anchor) -> [u8; 512] {
     s
 }
 
-fn decode(s: &[u8; 512]) -> Option<Anchor> {
+#[optimize(size)] fn decode(s: &[u8; 512]) -> Option<Anchor> {
     let u = |o: usize| u64::from_le_bytes(s[o..o + 8].try_into().unwrap());
     let v3 = &s[..8] == MAGIC3;
     let v2 = v3 || &s[..8] == MAGIC2;
@@ -326,7 +335,7 @@ pub fn check_rotate(cur: Anchor, k: &[u8; 32], gen: u64, sig: &[u8; 64], proof: 
 }
 
 /// The newest valid record in the two sectors at `lo` (None = never written / both torn).
-pub fn load<D: BlockDev>(d: &D, lo: u64) -> Option<Anchor> {
+pub fn load(d: &dyn BlockDev, lo: u64) -> Option<Anchor> {
     let mut best: Option<Anchor> = None;
     for i in 0..2 {
         let mut s = [0u8; 512];
@@ -342,7 +351,7 @@ pub fn load<D: BlockDev>(d: &D, lo: u64) -> Option<Anchor> {
 }
 
 /// Write `a` (with seq = previous + 1) into the OLDER of the two sectors, then read it back.
-pub fn store<D: BlockDev>(d: &mut D, lo: u64, prev: Option<Anchor>, mut a: Anchor) -> bool {
+pub fn store(d: &mut dyn BlockDev, lo: u64, prev: Option<Anchor>, mut a: Anchor) -> bool {
     a.seq = prev.map_or(1, |p| p.seq + 1);
     let slot = a.seq % 2;
     let s = encode(&a);
@@ -549,7 +558,7 @@ pub fn selftest() -> bool {
     let saved_state = cfg_saved();
     unsafe { (CFG, SAVED) = (g3, Saved::Yes) };
     let mut m4 = Mem([[0; 512]; 2]);
-    let none = save_at(&mut m4, 0, g3) == Saved::Failed && m4.0 == [[0; 512]; 2];
+    let none = save_at(&mut m4, 0, None, g3) == Saved::Failed && m4.0 == [[0; 512]; 2];
     let w6 = store(&mut m4, 0, None, Anchor { cfg: g3, ..cur });
     let mut tries = 0;
     let mut broken = |_: CfgGens| {
@@ -558,7 +567,7 @@ pub fn selftest() -> bool {
     };
     let fail = accept_with(CfgTy::Wan, 11, false, &mut broken) == Ok(Saved::Failed) && cfg_gens().wan_cur == 11 && cfg_saved() == Saved::Failed
         && commit_with(3, &mut broken) == Saved::Failed && accept_with(CfgTy::Wan, 10, false, &mut broken) == Err(11) && tries == 2;
-    let again = accept_with(CfgTy::Wan, 11, false, &mut |n| save_at(&mut m4, 0, n)) == Ok(Saved::Yes) && cfg_saved() == Saved::Yes
+    let again = accept_with(CfgTy::Wan, 11, false, &mut |n| save_at(&mut m4, 0, None, n)) == Ok(Saved::Yes) && cfg_saved() == Saved::Yes
         && load(&m4, 0).is_some_and(|a| (a.cfg.wan_cur, a.cfg.wan_floor, a.cfg.cfg_floor, a.owner) == (11, 9, 4, Some(p1)));
     let quiet = accept_with(CfgTy::Wan, 11, false, &mut |_| Saved::Failed) == Ok(Saved::Yes); // nothing to write
     let lost = none && w6 && fail && again && quiet;
@@ -578,28 +587,88 @@ pub fn selftest() -> bool {
     pass
 }
 
-/// CM5 boot: read the pinned anchor from the DataVolume `Header` region, decide against the image's
-/// compiled key, pin on first use, install the result. Without a DataVolume (no persistence in this
-/// image or card) nothing can be pinned and the image key is used as before.
+/// The MAC key of the trust record (None = no device secret).
 #[cfg(all(feature = "cm5", feature = "p15-write"))]
-pub fn boot(image: Option<[u8; 32]>) -> (Decision, Option<Anchor>, bool) {
-    let fallback = || {
-        let d = decide(None, image);
-        install(d, 0);
-        (d, None, false)
+fn mac_key() -> Option<[u8; 32]> {
+    #[cfg(feature = "hboot")]
+    return v4::key(crate::seal_srk().as_ref().map(|s| &s[..]));
+    #[cfg(not(feature = "hboot"))]
+    None
+}
+
+/// What [`boot`] found, for the console.
+pub struct Booted {
+    pub dec: Decision,
+    pub floor: u64,
+    pub wrote: bool,
+    pub odd: bool,
+}
+
+/// CM5 boot: which trust record decides (`start`), against the image's compiled key; pin on first use, install the result.
+/// Without a DataVolume (no persistence in this image or card) nothing can be pinned and the image key is used as before.
+/// `settled` = this image is committed, `other_keeps` = the image in the other slot keeps journal records it does not know.
+#[cfg(all(feature = "cm5", feature = "p15-write"))]
+#[optimize(size)] pub fn boot(image: Option<[u8; 32]>, settled: bool, other_keeps: bool) -> Booted {
+    let until = crate::superv::now_ms() + READ_MS;
+    let Some((dev, lo)) = (0..3).find_map(|i| {
+        arch_aarch64::emmc::wait_ms(i * AGAIN_MS);
+        if i == 0 || crate::superv::now_ms() < until { header_dev() } else { None }
+    }) else {
+        let dec = start::no_card(image);
+        install(dec, 0);
+        return Booted { dec, floor: 0, wrote: false, odd: false };
     };
-    let Some((mut dev, lo)) = header_dev() else { return fallback() };
-    let prev = load(&dev, lo);
-    let d = decide(prev.and_then(|a| a.key), image);
-    let floor = prev.map_or(0, |a| a.policy_floor);
-    let mut wrote = false;
-    if let Decision::Pin(k) = d {
-        wrote = store(&mut dev, lo, prev, Anchor { key: Some(k), policy_floor: floor, seq: 0, owner: prev.and_then(|a| a.owner), owner_gen: prev.map_or(0, |a| a.owner_gen), cfg: prev.map_or(CfgGens::ZERO, |a| a.cfg) });
+    #[cfg(feature = "hboot")]
+    let srk = crate::seal_srk();
+    #[cfg(not(feature = "hboot"))]
+    let srk: Option<[u8; 32]> = None;
+    let mut dev = Again(dev, until);
+    let says = journal_region(&dev).map_or(v4::Journal::Damaged, |(a, b)| crate::ownerjournal::Journal::look(&dev, a, b, srk.as_ref()));
+    let s = start::start(&mut dev, lo, mac_key().as_ref(), image, says, settled, other_keeps);
+    let r = s.rec;
+    let floor = r.map_or(0, |a| a.policy_floor);
+    install(s.dec, floor);
+    install_owner(r.and_then(|a| a.owner), r.map_or(0, |a| a.owner_gen));
+    unsafe { CFG = r.map_or(CfgGens::ZERO, |a| a.cfg) };
+    Booted { dec: s.dec, floor, wrote: s.wrote, odd: s.odd }
+}
+#[cfg(all(feature = "cm5", feature = "p15-write"))]
+const AGAIN_MS: u64 = 20;
+/// All reads of the start together. A card that answers needs a few ms; one that is silent takes seconds for each read, and this
+/// is far below the limit of the start watchdog for this stage (110 s). Whatever was not read by then counts as unreadable.
+#[cfg(all(feature = "cm5", feature = "p15-write"))]
+const READ_MS: u64 = 10_000;
+/// The card for the start: one failed read would lock the device for this start, or take back a good update. Three tries.
+#[cfg(all(feature = "cm5", feature = "p15-write"))]
+struct Again(arch_aarch64::emmc::Emmc, u64);
+#[cfg(all(feature = "cm5", feature = "p15-write"))]
+impl BlockDev for Again {
+    fn block_count(&self) -> u64 {
+        self.0.block_count()
     }
-    install(d, floor);
-    install_owner(prev.and_then(|a| a.owner), prev.map_or(0, |a| a.owner_gen));
-    unsafe { CFG = prev.map_or(CfgGens::ZERO, |a| a.cfg) };
-    (d, prev, wrote)
+    fn read_block(&self, lba: u64, b: &mut [u8; 512]) -> Result<(), hal::BlockErr> {
+        let mut r = Err(hal::BlockErr::Io);
+        for i in 0..3 {
+            arch_aarch64::emmc::wait_ms(if i == 0 { 0 } else { AGAIN_MS });
+            if r.is_ok() || crate::superv::now_ms() >= self.1 {
+                break;
+            }
+            r = self.0.read_block(lba, b);
+        }
+        r
+    }
+    fn write_block(&mut self, lba: u64, b: &[u8; 512]) -> Result<(), hal::BlockErr> {
+        self.0.write_block(lba, b)
+    }
+    fn flush(&mut self) -> Result<(), hal::BlockErr> {
+        self.0.flush()
+    }
+}
+#[cfg(all(feature = "cm5", feature = "p15-write"))]
+fn journal_region(dev: &dyn BlockDev) -> Option<(u64, u64)> {
+    let mut mbr = [0u8; 512];
+    dev.read_block(0, &mut mbr).ok()?;
+    Some(crate::datavol::DataVol::from_mbr(&mbr)?.region(crate::datavol::Region::Journal))
 }
 
 /// A newer signed POLICY generation was accepted: it is the floor from now on (never lowers it). False = not written,
@@ -608,47 +677,26 @@ pub fn boot(image: Option<[u8; 32]>) -> (Decision, Option<Anchor>, bool) {
 pub fn raise_policy_floor(gen: u64) -> bool {
     unsafe { FLOOR = FLOOR.max(gen) };
     let Some((mut dev, lo)) = header_dev() else { return false };
-    let prev = load(&dev, lo);
-    let cur = prev.map_or(0, |a| a.policy_floor);
-    if gen <= cur {
+    let k = mac_key();
+    let Ok(prev) = start::read(&dev, lo, k.as_ref()) else { return false };
+    if gen <= prev.map_or(0, |a| a.policy_floor) {
         return true;
     }
-    let key = prev.and_then(|a| a.key).or_else(|| effective().flatten());
-    store(&mut dev, lo, prev, Anchor { key, policy_floor: gen, seq: 0, owner: prev.and_then(|a| a.owner), owner_gen: prev.map_or(0, |a| a.owner_gen), cfg: prev.map_or(CfgGens::ZERO, |a| a.cfg) })
+    let key = prev.and_then(|a| a.key); // (the key of an image on trial is in force, and is not kept)
+    start::save(&mut dev, lo, k.as_ref(), Anchor { key, policy_floor: gen, seq: 0, owner: prev.and_then(|a| a.owner), owner_gen: prev.map_or(0, |a| a.owner_gen), cfg: prev.map_or(CfgGens::ZERO, |a| a.cfg) }, false)
 }
 
 /// ADR 0058 D3: enroll (rotate = None) or rotate (Some((gen, sig))) the owner key and persist it. The vendor key
-/// and the POLICY floor are carried unchanged.
+/// and the POLICY floor are carried unchanged. A rotation is signed over `HQROT1`, or over `HQROT2` and this device's number
+/// once the record with the MAC is in force.
 #[cfg(all(feature = "cm5", feature = "p15-write"))]
 pub fn set_owner(k: &[u8; 32], proof: &[u8; 64], rotate: Option<(u64, [u8; 64])>) -> Result<u64, &'static str> {
     let Some((mut dev, lo)) = header_dev() else { return Err("no DataVolume: nothing can be pinned on this card") };
-    let prev = load(&dev, lo);
-    let cur = prev.unwrap_or(Anchor { key: effective().flatten(), policy_floor: policy_floor(), seq: 0, owner: None, owner_gen: 0, cfg: cfg_gens() });
-    let next = match rotate {
-        None => check_enroll(cur, k, proof),
-        Some((gen, sig)) => check_rotate(cur, k, gen, &sig, proof),
-    }
-    .map_err(owner_err)?;
-    if !store(&mut dev, lo, prev, next) {
-        return Err("anchor write / readback failed — nothing changed");
-    }
+    let fresh = Anchor { key: effective().flatten(), policy_floor: policy_floor(), seq: 0, owner: None, owner_gen: 0, cfg: cfg_gens() };
+    let next = start::set_owner(&mut dev, lo, mac_key().as_ref(), &crate::config_device_id(), fresh, (k, proof), rotate)?;
     install_owner(next.owner, next.owner_gen);
+    crate::ownerapi::write_anchor_note();
     Ok(next.owner_gen)
-}
-
-/// Forget the owner key; the vendor key and the POLICY floor (anti-rollback) stay. Idempotent. NOT called by the
-/// token-authorised factory reset (ADR 0059 Phase 0.6); kept for the owner-signed reset (HQRST1, Phase 2).
-#[cfg(all(feature = "cm5", feature = "p15-write"))]
-#[allow(dead_code)]
-pub fn clear_owner() -> Result<bool, &'static str> {
-    let Some((mut dev, lo)) = header_dev() else { return Err("no DataVolume") };
-    let prev = load(&dev, lo);
-    let Some(cur) = prev.filter(|a| a.owner.is_some()) else { return Ok(false) };
-    if !store(&mut dev, lo, prev, Anchor { owner: None, owner_gen: 0, ..cur }) {
-        return Err("anchor write / readback failed");
-    }
-    install_owner(None, 0);
-    Ok(true)
 }
 
 pub fn owner_err(e: OwnerErr) -> &'static str {
@@ -663,17 +711,17 @@ pub fn owner_err(e: OwnerErr) -> &'static str {
     }
 }
 
-/// An eMMC handle whose only writable sectors are the two anchor sectors (its own Gate-2 window).
+/// An eMMC handle whose only writable sectors are those of the `Header` region: the trust records (its own Gate-2 window).
 #[cfg(all(feature = "cm5", feature = "p15-write"))]
 fn header_dev() -> Option<(arch_aarch64::emmc::Emmc, u64)> {
     let mut dev = arch_aarch64::emmc::Emmc::probe().ok()?;
     let mut mbr = [0u8; 512];
     dev.read_block(0, &mut mbr).ok()?;
     let dv = crate::datavol::DataVol::from_mbr(&mbr)?;
-    let (lo, _) = dv.region(crate::datavol::Region::Header);
+    let (lo, hi) = dv.region(crate::datavol::Region::Header);
     let (blo, bhi) = dv.bounds();
     dev.set_data_volume(blo, bhi);
-    if dev.arm_write_window(lo, lo + 2) != (lo, lo + 2) {
+    if dev.arm_write_window(lo, hi) != (lo, hi) {
         return None;
     }
     Some((dev, lo))

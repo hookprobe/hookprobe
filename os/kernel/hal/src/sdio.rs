@@ -14,6 +14,42 @@ pub trait Mmio {
     fn w8(&self, o: usize, v: u8);
     fn w16(&self, o: usize, v: u16);
     fn w32(&self, o: usize, v: u32);
+    /// Start a command: the old status away, its argument, the command.
+    fn start(&self, arg: u32, cmd: u16) {
+        self.w32(INT_STATUS, 0xFFFF_FFFF);
+        self.w32(ARG1, arg);
+        self.w16(CMD_XFER + 2, cmd);
+    }
+    /// What the next data command moves.
+    fn shape(&self, block: u16, count: u16, mode: u16) {
+        self.w16(BLK_SIZE_CNT, block);
+        self.w16(BLK_SIZE_CNT + 2, count);
+        self.w16(CMD_XFER, mode);
+    }
+    /// Bytes into the data port, as little-endian words (the last one filled up with zeros).
+    fn fill(&self, data: &[u8]) {
+        for w in data.chunks(4) {
+            let mut b = [0u8; 4];
+            b[..w.len()].copy_from_slice(w);
+            self.w32(BUF_DATA, u32::from_le_bytes(b));
+        }
+    }
+}
+
+/// What the Wi-Fi bus server may write to the controller: exactly what [`Bus`] writes. Commands, polled data and the
+/// interrupt STATUS; never an address for the controller's own DMA, the DMA or auto-command bits of the transfer mode, the
+/// clock, the power, or a reset of the whole controller. Those stay with the kernel.
+pub fn el0_may_write(off: usize, width: usize, v: u64) -> bool {
+    match (off, width) {
+        (0x2F, 1) => v & !((RST_CMD | RST_DAT) as u64) == 0,
+        // block size (its DMA boundary bits stay 0), block count
+        (BLK_SIZE_CNT, 2) => v <= 0xFFF,
+        (0x06, 2) => v <= 0xFFFF,
+        (CMD_XFER, 2) => v & !((XM_READ | XM_BLKCNT_EN | XM_MULTI) as u64) == 0,
+        (0x0E, 2) => v <= 0x3FFF,
+        (ARG1 | BUF_DATA | INT_STATUS | INT_STATUS_EN, 4) => v <= u32::MAX as u64,
+        _ => false,
+    }
 }
 
 // --- SDHCI registers (SD Host Controller v3) ---
@@ -261,8 +297,6 @@ impl<M: Mmio> Bus<M> {
                 break;
             }
         }
-        m.w32(INT_STATUS, 0xFFFF_FFFF); // clear stale
-        m.w32(ARG1, arg);
         let mut flags = resp_kind;
         if crc_idx && resp_kind != 0 {
             flags |= CMD_CRC_CHK | CMD_IDX_CHK;
@@ -270,7 +304,7 @@ impl<M: Mmio> Bus<M> {
         if data {
             flags |= CMD_DATA;
         }
-        m.w16(CMD_XFER + 2, (idx << 8) | flags);
+        m.start(arg, (idx << 8) | flags);
         let mut spin = 0u32;
         loop {
             let st = m.r32(INT_STATUS);
@@ -321,9 +355,7 @@ impl<M: Mmio> Bus<M> {
         let n = out.len().min(512);
         self.stats.cmd53_rd += 1;
         self.stats.bytes_rd += n as u64;
-        self.m.w16(BLK_SIZE_CNT, n as u16);
-        self.m.w16(BLK_SIZE_CNT + 2, 1);
-        self.m.w16(CMD_XFER, XM_READ | XM_BLKCNT_EN);
+        self.m.shape(n as u16, 1, XM_READ | XM_BLKCNT_EN);
         let incr: u32 = if fnum == 2 { 0 } else { 1 };
         let arg = ((fnum & 7) << 28) | (incr << 26) | ((addr & 0x1_FFFF) << 9) | (n as u32 & 0x1FF);
         if self.cmd(CMD53_IO_RW_EXTENDED, arg, RESP_48, true, true).is_none() {
@@ -358,9 +390,7 @@ impl<M: Mmio> Bus<M> {
         let n = data.len().min(512);
         self.stats.cmd53_wr += 1;
         self.stats.bytes_wr += n as u64;
-        self.m.w16(BLK_SIZE_CNT, n as u16);
-        self.m.w16(BLK_SIZE_CNT + 2, 1);
-        self.m.w16(CMD_XFER, XM_BLKCNT_EN);
+        self.m.shape(n as u16, 1, XM_BLKCNT_EN);
         let arg = (1 << 31) | ((fnum & 7) << 28) | (1 << 26) | ((addr & 0x1_FFFF) << 9) | (n as u32 & 0x1FF);
         if self.cmd(CMD53_IO_RW_EXTENDED, arg, RESP_48, true, true).is_none() {
             self.cmd53_diag = (1, self.m.r32(INT_STATUS), self.m.r32(PRESENT_STATE));
@@ -370,17 +400,7 @@ impl<M: Mmio> Bus<M> {
             self.cmd53_diag = (if st & INT_ERR != 0 { 2 } else { 3 }, st, self.m.r32(PRESENT_STATE));
             return false;
         }
-        let mut i = 0;
-        while i < n {
-            let mut word = 0u32;
-            for b in 0..4 {
-                if i < n {
-                    word |= (data[i] as u32) << (b * 8);
-                    i += 1;
-                }
-            }
-            self.m.w32(BUF_DATA, word);
-        }
+        self.m.fill(&data[..n]);
         if let Err(st) = self.wait(INT_XFER_DONE, 2_000_000) {
             self.cmd53_diag = (if st & INT_ERR != 0 { 4 } else { 5 }, st, self.m.r32(PRESENT_STATE));
             return false;
@@ -396,9 +416,7 @@ impl<M: Mmio> Bus<M> {
         }
         self.stats.blk_rd += 1;
         self.stats.bytes_rd += need as u64;
-        self.m.w16(BLK_SIZE_CNT, bs as u16);
-        self.m.w16(BLK_SIZE_CNT + 2, nblocks as u16);
-        self.m.w16(CMD_XFER, XM_READ | XM_BLKCNT_EN | XM_MULTI);
+        self.m.shape(bs as u16, nblocks as u16, XM_READ | XM_BLKCNT_EN | XM_MULTI);
         let incr: u32 = if fnum == 2 { 0 } else { 1 };
         let arg = ((fnum & 7) << 28) | (1 << 27) | (incr << 26) | ((addr & 0x1_FFFF) << 9) | (nblocks & 0x1FF);
         if self.cmd(CMD53_IO_RW_EXTENDED, arg, RESP_48, true, true).is_none() {
@@ -432,9 +450,7 @@ impl<M: Mmio> Bus<M> {
         }
         self.stats.blk_wr += 1;
         self.stats.bytes_wr += need as u64;
-        self.m.w16(BLK_SIZE_CNT, bs as u16);
-        self.m.w16(BLK_SIZE_CNT + 2, nblocks as u16);
-        self.m.w16(CMD_XFER, XM_BLKCNT_EN | XM_MULTI);
+        self.m.shape(bs as u16, nblocks as u16, XM_BLKCNT_EN | XM_MULTI);
         let arg = (1 << 31) | ((fnum & 7) << 28) | (1 << 27) | (1 << 26) | ((addr & 0x1_FFFF) << 9) | (nblocks & 0x1FF);
         if self.cmd(CMD53_IO_RW_EXTENDED, arg, RESP_48, true, true).is_none() {
             self.cmd53_diag = (1, self.m.r32(INT_STATUS), self.m.r32(PRESENT_STATE));
@@ -447,10 +463,8 @@ impl<M: Mmio> Bus<M> {
                 return false;
             }
             self.m.w32(INT_STATUS, INT_BUF_WR_RDY); // W1C so the next block waits fresh
-            for _ in 0..(bs / 4) {
-                self.m.w32(BUF_DATA, u32::from_le_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]));
-                i += 4;
-            }
+            self.m.fill(&data[i..i + bs]);
+            i += bs;
         }
         if let Err(st) = self.wait(INT_XFER_DONE, 4_000_000) {
             self.cmd53_diag = (if st & INT_ERR != 0 { 4 } else { 5 }, st, self.m.r32(PRESENT_STATE));
@@ -1670,5 +1684,50 @@ mod tests {
         b.off = true;
         assert_eq!(b.cmd52(false, 1, 0, 0), None, "radio off: the bus is never touched");
         assert!(!b.cmd53_read_blocks(2, 0, &mut [0u8; 8], 1, 512), "a short buffer is refused");
+    }
+
+    /// Everything that [`Bus`] writes is allowed, whatever it sends, and the way to memory is not.
+    #[test]
+    fn the_server_may_write_what_the_bus_writes() {
+        struct Strict(Fake);
+        impl Mmio for Strict {
+            fn r8(&self, o: usize) -> u8 {
+                self.0.r8(o)
+            }
+            fn r16(&self, o: usize) -> u16 {
+                self.0.r16(o)
+            }
+            fn r32(&self, o: usize) -> u32 {
+                self.0.r32(o)
+            }
+            fn w8(&self, o: usize, v: u8) {
+                assert!(el0_may_write(o, 1, v as u64), "w8 {o:#x} {v:#x}");
+                self.0.w8(o, v)
+            }
+            fn w16(&self, o: usize, v: u16) {
+                assert!(el0_may_write(o, 2, v as u64), "w16 {o:#x} {v:#x}");
+                self.0.w16(o, v)
+            }
+            fn w32(&self, o: usize, v: u32) {
+                assert!(el0_may_write(o, 4, v as u64), "w32 {o:#x} {v:#x}");
+                self.0.w32(o, v)
+            }
+        }
+        let mut b = Bus::new(Strict(Fake::new()));
+        b.cardint = true;
+        let mut buf = [0u8; 2048];
+        for f in 0..3 {
+            let _ = (b.cmd52(true, f, 0x1_FFFF, 0xFF), b.cmd53_read(f, 0x1_FFFF, &mut buf[..511]), b.cmd53_write(f, 0x1_FFFF, &buf[..509]));
+            let _ = (b.cmd53_read_blocks(f, 0, &mut buf, 4, 512), b.cmd53_write_blocks(f, 0, &buf, 32, 64));
+        }
+        let _ = (b.cmd(7, 0xFFFF_FFFF, RESP_48, true, false), b.recover_abandoned(), b.cardint_arm(), b.rxfail(true), b.txfail());
+        let _ = (b.write_frame(&buf, 1600, true), b.read_frame(0x1800_2000, &mut buf, 1, false, true, None, &mut || {}));
+        for (o, w, v) in [(0, 4, 0), (0x58, 4, 0), (0x5C, 4, 0), (0x0C, 2, 1), (0x0C, 2, 4), (0x0C, 4, 0), (0x04, 4, 0), (0x04, 2, 0x1000),
+            (0x28, 1, 0), (0x29, 1, 0), (0x2C, 2, 0), (0x2C, 4, 0), (0x2F, 1, 1), (0x38, 4, 0), (0x3E, 2, 0), (0x08, 2, 0), (0x1008, 4, 0)] {
+            assert!(!el0_may_write(o, w, v), "{o:#x} {w} {v:#x}");
+        }
+        // every place and width, with a value that is allowed nowhere it matters: only these nine can be written at all
+        let open: Vec<(usize, usize)> = (0..0x2000).flat_map(|o| [1, 2, 4, 8].map(|w| (o, w))).filter(|&(o, w)| (0..=16).map(|b| (1u64 << b) >> 1).any(|v| el0_may_write(o, w, v))).collect();
+        assert_eq!(open, [(0x04, 2), (0x06, 2), (0x08, 4), (0x0C, 2), (0x0E, 2), (0x20, 4), (0x2F, 1), (0x30, 4), (0x34, 4)]);
     }
 }

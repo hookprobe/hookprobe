@@ -97,13 +97,13 @@ import sys, json, importlib.util
 spec = importlib.util.spec_from_file_location('ps', sys.argv[3]); ps = importlib.util.module_from_spec(spec); spec.loader.exec_module(ps)
 e = json.load(sys.stdin)['envelope']
 print(ps.mgmt_envelope(ps.load(sys.argv[2]), bytes.fromhex(e['device_id']), bytes.fromhex(e['epoch']), int(e['next_seq']), sys.argv[1], 0, int(e['generation']), bytes.fromhex(e['digest'])).hex())" "$1" "${2:-$KOWN}" "$PWD/tools/policy-sign.py"; }
-# SIGNX <msg> <arg> <generation> <digest hex | -> [KEYFILE]: an envelope for Mission Control's owner endpoints (R6 = D)
+# SIGNX <msg> <arg> <generation> <digest hex | -> [KEYFILE]: an envelope for Mission Control's owner endpoints (R6 = D); SIGNX_DEV=<32 hex> names another device
 SIGNX() { curl -s -m 10 $C "$B/api/config" | python3 -I -c "
 import sys, json, importlib.util
 spec = importlib.util.spec_from_file_location('ps', sys.argv[6]); ps = importlib.util.module_from_spec(spec); spec.loader.exec_module(ps)
 e = json.load(sys.stdin)['envelope']
 dg = bytes(32) if sys.argv[4] == '-' else bytes.fromhex(sys.argv[4])
-print(ps.mgmt_envelope(ps.load(sys.argv[5]), bytes.fromhex(e['device_id']), bytes.fromhex(e['epoch']), int(e['next_seq']), sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), dg).hex())" "$1" "$2" "$3" "$4" "${5:-$KOWN}" "$PWD/tools/policy-sign.py"; }
+print(ps.mgmt_envelope(ps.load(sys.argv[5]), bytes.fromhex(sys.argv[7] or e['device_id']), bytes.fromhex(e['epoch']), int(e['next_seq']), sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), dg).hex())" "$1" "$2" "$3" "$4" "${5:-$KOWN}" "$PWD/tools/policy-sign.py" "${SIGNX_DEV:-}"; }
 JAR=$(mktemp)
 
 echo "[2] boot heqk in QEMU (host :$HTTP→80, :$P4444→4444, :$P23→23)"
@@ -188,6 +188,7 @@ case ",$FEATX," in
 esac
 grep -qa "\[P-lansvc-sae\] PASS" "$LOG" && ok "ADR 0050 D4 step 5c: the WPA3-SAE station-frame walk in el0-lansvc — same PMK as in-kernel, malformed / oversized refused, fault rejects + forgets, no SAE material on the IO page ([P-lansvc-sae])" || bad "lansvc-sae: $(grep -a 'P-lansvc-sae' "$LOG" | head -2 | cut -c1-400)"
 grep -qa "\[P-el0srv\] PASS" "$LOG" && ok "ADR 0065 step 2: the resident EL0 driver substrate — device grant, RX/TX rings re-checked by the kernel, resident state, fault reset + backoff ([P-el0srv])" || bad "el0srv: $(grep -a 'P-el0srv' "$LOG" | head -2 | cut -c1-400)"
+grep -qa "\[P-el0srv-regs\] PASS" "$LOG" && ok "the Wi-Fi server reads its device page and cannot write it; the kernel passes the bus writes and refuses DMA, clock, power and reset ([P-el0srv-regs])" || bad "el0srv-regs: $(grep -a 'P-el0srv-regs' "$LOG" | head -1)"
 grep -qa "\[P-el0srv-keyer\] PASS" "$LOG" && ok "ADR 0065 step 3b: the WPA 4-way authenticator in el0-wifi — full handshake vs a simulated station, no key left on the shared page, a fault forgets the handshake ([P-el0srv-keyer])" || bad "el0srv-keyer: $(grep -a 'P-el0srv-keyer' "$LOG" | head -2 | cut -c1-400)"
 grep -qa "\[P-el0srv-sae\] PASS" "$LOG" && ok "ADR 0065 steps 3c/3d: WPA3-SAE + PMKSA in el0-wifi vs a real SAE station — 4-way keyed from the server's own PMK, the kernel never holds it ([P-el0srv-sae])" || bad "el0srv-sae: $(grep -a 'P-el0srv-sae' "$LOG" | head -2 | cut -c1-500)"
 grep -qa "\[P-relogin\] PASS" "$LOG" && ok "after a Wi-Fi firmware reload the radio is told only about logins el0-wpa still holds; a copied MAC + PMKID without the key gets no M3 and no keys; revoked and expired logins are gone ([P-relogin])" || bad "relogin: $(grep -a 'P-relogin' "$LOG" | head -1)"
@@ -357,7 +358,9 @@ CURFP=$(python3 -I -c "import hashlib,struct,sys; print(struct.unpack('<Q', hash
 NEWDG=$(python3 -I -c "import hashlib,sys; print(hashlib.sha256(bytes.fromhex(sys.argv[1])).hexdigest())" "$RPK")
 RT=$(curl -s -m 10 $C2 -H "Origin: $B" -H "X-HQ-CSRF: $CS2" --data "public_key=$RPK&proof=$PF&generation=2&signature=$RSG&seq=$((Q2+2))&envelope=$(SIGNX rotate $CURFP 2 $(printf '%064d' 1))" "$B/api/anchor/rotate")
 grep -q '"refused":"refused: envelope binds another target"' <<<"$RT" && ok "R6 = D: a rotate envelope signed for another new key is refused" || bad "rotate wrong target: $RT"
-RT2=$(curl -s -m 10 $C2 -H "Origin: $B" -H "X-HQ-CSRF: $CS2" --data "public_key=$RPK&proof=$PF&generation=2&signature=$RSG&seq=$((Q2+3))&envelope=$(SIGNX rotate $CURFP 2 $NEWDG)" "$B/api/anchor/rotate")
+RT3=$(curl -s -m 10 $C2 -H "Origin: $B" -H "X-HQ-CSRF: $CS2" --data "public_key=$RPK&proof=$PF&generation=2&signature=$RSG&seq=$((Q2+3))&envelope=$(SIGNX_DEV=$(printf '%032d' 7) SIGNX rotate $CURFP 2 $NEWDG)" "$B/api/anchor/rotate")
+grep -q '"refused":"refused: envelope is for another device"' <<<"$RT3" && ok "R6 = D: a rotate envelope for another device is refused, with the right keys and generation" || bad "rotate for another device: $RT3"
+RT2=$(curl -s -m 10 $C2 -H "Origin: $B" -H "X-HQ-CSRF: $CS2" --data "public_key=$RPK&proof=$PF&generation=2&signature=$RSG&seq=$((Q2+4))&envelope=$(SIGNX rotate $CURFP 2 $NEWDG)" "$B/api/anchor/rotate")
 grep -q '"refused":"no DataVolume' <<<"$RT2" && ok "R6 = D: a rotate envelope bound to the current + new key verifies; QEMU then refuses honestly (no DataVolume)" || bad "signed rotate: $RT2"
 rm -f "$JAR2"
 EN=$(curl -s -m 10 $C "$B/api/engines")

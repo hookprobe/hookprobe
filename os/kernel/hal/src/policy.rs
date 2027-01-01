@@ -646,7 +646,7 @@ fn addr_match(s: &[u8], p: &Policy) -> Option<AddrMatch> {
 
 /// Parse POLICY.TXT. Any malformed line rejects the whole file (never half-applied). Names must be
 /// defined before they are referenced (lists before ACL entries / bindings that use them).
-pub fn parse_policy(buf: &[u8], out: &mut Policy) -> Result<(), PolicyErr> {
+#[cfg_attr(target_os = "none", optimize(size))] pub fn parse_policy(buf: &[u8], out: &mut Policy) -> Result<(), PolicyErr> {
     *out = Policy::new();
     let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
     let mut magic = false;

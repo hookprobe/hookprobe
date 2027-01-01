@@ -102,14 +102,14 @@ pub fn begin(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<(u6
     if let Now::Checking { .. } | Now::Proving { .. } = s.now {
         return Err(CHECKING);
     }
-    let mut b = [[0u8; 192]; 3];
-    let [b0, b1, b2] = &mut b;
+    let mut b = [[0u8; 192]; 2];
+    let [b0, b1] = &mut b;
     let size: u64 = form_get(body, "size", b0).and_then(|v| v.parse().ok()).filter(|n| (signed::FIRST as u64..=MOST).contains(n)).ok_or("this is too large for a website, or empty")?;
     let generation: u64 = form_get(body, "generation", b1).and_then(|v| v.parse().ok()).ok_or("generation=<number> required")?;
     if s.shown.is_some_and(|(g, _)| generation <= g) {
         return Err("a website with this generation or a later one is shown: sign it again with a higher number");
     }
-    if !auth.reauth(form_get(body, "owner_key", b2).unwrap_or("").trim().as_bytes(), c.now_ms) {
+    if !auth.reauth_form(c.session, body, c.now_ms) {
         return Err("re-authentication failed");
     }
     let (store, mut disk) = website_writing().ok_or(NOT_HERE)?;

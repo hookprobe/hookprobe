@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 #![no_std]
+// `#[optimize(size)]` on single cold functions; the host tests use a stable compiler, which does not know it
+#![cfg_attr(target_os = "none", feature(optimize_attribute))]
 //! HookProbe HAL — the strict hardware-abstraction boundary.
 //!
 //! The `kernel` crate depends ONLY on these traits and contains NO

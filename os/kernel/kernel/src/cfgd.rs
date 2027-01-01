@@ -338,6 +338,10 @@ fn revert<D: BlockDev + ?Sized>(dev: &mut D, key: &[u8; 32], floor: u64) -> u64 
 /// Boot step (before the WAN / Wi-Fi / POLICY loaders). `floor` = the committed bundle floor (anchor).
 pub fn boot<D: BlockDev + ?Sized>(dev: &mut D, key: Option<[u8; 32]>, floor: u64, now_s: u64) -> Boot {
     clear();
+    if crate::anchor::start::locked().is_some() {
+        unsafe { STATE = Boot::None };
+        return Boot::None; // nothing verifies now, and a bundle that does not verify would be given up for good
+    }
     let r = (|| {
         let key = key?;
         let e = artstore::entry(dev, Ty::Config)?;
@@ -914,6 +918,18 @@ pub fn selftest() -> bool {
     let s5 = stage(d, 8, b"mode=dhcp\nmgmt_vlan=200\nmgmt=dhcp\n");
     let b5 = boot(d, Some(key), crate::anchor::cfg_gens().cfg_floor, 1300) == Boot::Trial(8) && touches_mgmt();
     let held = tick(d, 1301, true) == Tick::Idle && on_trial() && commit(d) == Ok(8);
+    // a start that cannot read the trust record: nothing is in force and nothing is written, also not for a bundle on trial;
+    // the next start has the same bundle
+    let locked_start = |d: &mut artstore::SparseDisk| {
+        use crate::anchor::start as st;
+        let (e, w) = (artstore::entry(&*d, Ty::Config), d.writes);
+        let was = st::test_kept(st::Kept::Locked("test"));
+        let none = boot(d, Some(st::NOBODY), 0, 1400) == Boot::None && section(KIND_WAN).is_none();
+        st::test_kept(was);
+        none && artstore::entry(&*d, Ty::Config) == e && d.writes == w
+    };
+    let kept = locked_start(d) && boot(d, Some(key), crate::anchor::cfg_gens().cfg_floor, 1500) == Boot::Committed(8)
+        && stage(d, 9, b"mode=dhcp\n") && locked_start(d) && boot(d, Some(key), crate::anchor::cfg_gens().cfg_floor, 1600) == Boot::Trial(9);
     // 6. D7: a policy that refuses HTTPS to the device on every management interface is refused at stage
     let lock = keeps_mgmt_path(Some(b"acl X default drop\ninterface lan acl in X\ninterface eth1 acl in X\ninterface mgmt acl in X\n"));
     let fine = keeps_mgmt_path(Some(b"acl X default drop\ninterface mgmt acl in X\n")) && keeps_mgmt_path(None);
@@ -925,10 +941,10 @@ pub fn selftest() -> bool {
     clear();
     unsafe { STATE = Boot::None };
     crate::anchor::test_set_cfg(saved_cfg);
-    let pass = s1 && b1 && c1 && r1 && s2 && b2 && t2 && back && s3 && b3 && crash && s4 && old && s5 && b5 && held && d7;
+    let pass = s1 && b1 && c1 && r1 && s2 && b2 && t2 && back && s3 && b3 && crash && s4 && old && s5 && b5 && held && d7 && kept;
     arch_aarch64::_print(format_args!(
-        " [P-cfgd] {} — ADR 0059 step 3 cfgd (single writer, staged -> trial -> commit / revert): a staged bundle boots as a TRIAL and the loaders read its sections={} healthy -> COMMIT, the bundle floor rises={} committed bundle on the next boot={} a trial that never gets healthy reverts after the window={} the next boot runs the last-known-good={} a second boot while PENDING (crash / power cut) reverts={} an older bundle never becomes a trial={} a bundle touching the management VLAN waits for the owner's confirm (never auto-committed)={} D7: a policy that leaves no management path is refused at stage={}\n",
-        if pass { "PASS" } else { "FAIL" }, s1 && b1, c1, r1, s2 && b2 && t2, back, s3 && b3 && crash, s4 && old, s5 && b5 && held, d7
+        " [P-cfgd] {} — ADR 0059 step 3 cfgd (single writer, staged -> trial -> commit / revert): a staged bundle boots as a TRIAL and the loaders read its sections={} healthy -> COMMIT, the bundle floor rises={} committed bundle on the next boot={} a trial that never gets healthy reverts after the window={} the next boot runs the last-known-good={} a second boot while PENDING (crash / power cut) reverts={} an older bundle never becomes a trial={} a bundle touching the management VLAN waits for the owner's confirm (never auto-committed)={} D7: a policy that leaves no management path is refused at stage={} | a start that is locked leaves a committed bundle and one on trial as they were={}\n",
+        if pass { "PASS" } else { "FAIL" }, s1 && b1, c1, r1, s2 && b2 && t2, back, s3 && b3 && crash, s4 && old, s5 && b5 && held, d7, kept
     ));
     pass
 }
@@ -1470,7 +1486,7 @@ pub fn applied_device(ok: bool, now_s: u64) -> Tick {
 }
 /// Read access for an executor that falls back to the per-file sources (the sealed view over cfgd's handle).
 #[cfg(all(feature = "cm5", feature = "p15-write"))]
-pub fn with_device<R>(f: impl FnOnce(&arch_aarch64::emmc::Emmc) -> R) -> Option<R> {
+#[optimize(size)] pub fn with_device<R>(f: impl FnOnce(&arch_aarch64::emmc::Emmc) -> R) -> Option<R> {
     device().map(|d| f(&*d))
 }
 

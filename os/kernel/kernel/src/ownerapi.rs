@@ -50,6 +50,20 @@ pub fn audit_artifact(ty: &str, value: u8, reason: &[u8], session: [u8; 4], ms: 
         }
     }
 }
+/// The note about the trust record, if one is due (`anchor::start`): before anything else is written to the journal. Without
+/// it the record still decides; a later start writes the note.
+#[cfg_attr(not(all(feature = "cm5", feature = "p15-write")), allow(dead_code))]
+pub fn write_anchor_note() {
+    if let Some(n) = crate::anchor::start::take_note() {
+        let done = unsafe { PERSISTENT } && unsafe {
+            match ((*core::ptr::addr_of_mut!(J)).as_mut(), (*core::ptr::addr_of_mut!(DEV)).as_mut()) {
+                (Some(j), Some(d)) => j.append(&mut **d, oj::anchor_note_rec(n)).is_ok(),
+                _ => false,
+            }
+        };
+        arch_aarch64::_print(format_args!(" [ANCHOR] note in the owner journal (trust record number {} or higher): {}\n", n, if done { "written" } else { "NOT written, the next start tries again" }));
+    }
+}
 static mut PERSISTENT: bool = false;
 /// Bytes the persistent journal has written (0 for the RAM journal) — `GET /api/system` storage.
 #[cfg_attr(not(feature = "appersist"), allow(dead_code))]
@@ -61,6 +75,8 @@ pub fn journal_used() -> u64 {
         }
     }
 }
+/// The journal on the card was read strictly, every head and every record to the end (asked in a locked start only).
+static mut WHOLE: bool = false;
 static mut LAST_REPLAY: oj::Replay = oj::Replay { records: 0, unknown: 0, damaged: false, full: false, rollback: false, anchor: 0 };
 
 /// Install the persistent store (AP image boot): `dev` armed for `[lo, hi)`, keyed by the device SRK.
@@ -68,6 +84,13 @@ static mut LAST_REPLAY: oj::Replay = oj::Replay { records: 0, unknown: 0, damage
 pub fn install(dev: &'static mut dyn BlockDev, lo: u64, hi: u64, srk: &[u8; 32]) -> oj::Replay {
     crate::mcauth::set_device_secret(srk);
     let mut j = oj::Journal::new(lo, hi, srk);
+    j.shut = crate::anchor::start::locked().is_some();
+    if j.shut {
+        // a locked start needs a journal that reads to its end. Three tries, and no new one after ten seconds
+        use crate::anchor::v4::Journal as Says;
+        let t = crate::superv::now_ms();
+        unsafe { WHOLE = (0..3).any(|i| (i == 0 || crate::superv::now_ms() < t + 10_000) && matches!(oj::Journal::look(&*dev, lo, hi, Some(srk)), Says::Noted(_) | Says::NoNote)) };
+    }
     let r = j.replay(&*dev); #[cfg(feature = "kr3")] crate::condsign::boot_check(); // kr3: pairings the anchor no longer verifies are dropped, loudly
     unsafe {
         DEV = Some(dev);
@@ -83,7 +106,9 @@ pub fn install_ram(srk: &[u8; 32]) {
     unsafe {
         let ram: &'static mut RamStore = &mut *core::ptr::addr_of_mut!(RAM);
         ram.s = [[0u8; 512]; 64];
-        J = Some(oj::Journal::new(0, 64, srk));
+        let mut j = oj::Journal::new(0, 64, srk);
+        j.shut = crate::anchor::start::locked().is_some();
+        J = Some(j);
         DEV = Some(ram);
         PERSISTENT = false;
         LAST_REPLAY = oj::Replay::default();
@@ -162,15 +187,14 @@ pub fn removes(body: &[u8], m: &[u8; 6]) -> bool {
 
 /// Run every guard, then preview or append. Ok(outcome) or Err(why refused).
 pub fn submit(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<Outcome, &'static str> {
-    let mut b = [[0u8; 192]; 10];
-    let [ref mut b0, ref mut b1, ref mut b2, ref mut b3, ref mut b4, ref mut b5, ref mut b6, ref mut b7, ref mut b8, ref mut b9] = b;
+    let mut b = [[0u8; 192]; 9];
+    let [ref mut b0, ref mut b1, ref mut b2, ref mut b3, ref mut b4, ref mut b5, ref mut b7, ref mut b8, ref mut b9] = b;
     let op = form_get(body, "op", b0).unwrap_or("");
     let kind_s = form_get(body, "kind", b1).unwrap_or("");
     let target_s = form_get(body, "target", b2).unwrap_or("");
     let value_s = form_get(body, "value", b3).unwrap_or("");
     let reason = form_get(body, "reason", b4).unwrap_or("");
     let permanent = form_get(body, "permanent", b5) == Some("true");
-    let key = form_get(body, "owner_key", b6).unwrap_or("");
     let seq: u64 = form_get(body, "seq", b7).and_then(|v| v.parse().ok()).unwrap_or(0);
     let dry = form_get(body, "dry_run", b8) == Some("1");
     // A-01 owner exceptions: a temporary grant's duration in seconds (absent = `permanent=true` decides)
@@ -205,7 +229,7 @@ pub fn submit(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<Ou
         if !permanent {
             return refuse(c, "permanent=true required");
         }
-        if !auth.reauth(key.trim().as_bytes(), c.now_ms) {
+        if !auth.reauth_form(c.session, body, c.now_ms) {
             return refuse(c, "re-authentication failed");
         }
         let _ = n;
@@ -248,12 +272,12 @@ pub fn submit(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<Ou
         return refuse(c, "reason required");
     }
     if kind == Kind::LanAccess {
-        return lan_access(c, opc, target_s, value_s, reason, permanent, expires, key, dry, tag, auth);
+        return lan_access(c, opc, target_s, value_s, reason, permanent, expires, body, dry, tag, auth);
     }
     // target + value (and the before/after preview)
     let mut tbuf = [0u8; oj::TARGET_MAX];
     let (tlen, value, before, after, shadow): (usize, u8, &'static str, &'static str, &'static str) = match kind {
-        Kind::Artifact | Kind::OwnerKey | Kind::OwnerKey2 | Kind::AlertHook | Kind::FactoryReset | Kind::LanAccess | Kind::NewDevices => return refuse(c, "kind"), #[cfg(feature = "kr3")] Kind::Conductor => return refuse(c, "kind"), #[cfg(feature = "htprt")] Kind::HtpDevice => return refuse(c, "kind"), #[cfg(feature = "htprt")] Kind::NodeKeys => return refuse(c, "kind"), #[cfg(feature = "graphsrv")] Kind::GraphLabel => return refuse(c, "kind"), // pairing goes through the node, never the rules API
+        Kind::Artifact | Kind::OwnerKey | Kind::OwnerKey2 | Kind::AnchorNote | Kind::AlertHook | Kind::FactoryReset | Kind::LanAccess | Kind::NewDevices => return refuse(c, "kind"), #[cfg(feature = "kr3")] Kind::Conductor => return refuse(c, "kind"), #[cfg(feature = "htprt")] Kind::HtpDevice => return refuse(c, "kind"), #[cfg(feature = "htprt")] Kind::NodeKeys => return refuse(c, "kind"), #[cfg(feature = "graphsrv")] Kind::GraphLabel => return refuse(c, "kind"), // pairing goes through the node, never the rules API
         Kind::DeviceLabel => {
             // G47: target = the device's MAC, value = the new label (owner_label grammar); remove = back to DEVICES.TXT
             let Some(m) = mac(target_s) else { return refuse(c, "target") };
@@ -336,7 +360,7 @@ pub fn submit(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<Ou
     if opc == OP_SET && !permanent {
         return refuse(c, "permanent=true required (or use a temporary action)");
     }
-    if !auth.reauth(key.trim().as_bytes(), c.now_ms) {
+    if !auth.reauth_form(c.session, body, c.now_ms) {
         return refuse(c, "re-authentication failed");
     }
     let mut r = oj::rec(kind, opc, &tbuf[..tlen], value, reason.as_bytes());
@@ -374,7 +398,7 @@ pub fn submit(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<Ou
 /// replayed at boot). Guardrails: only upstream private destinations, not too broad, never the management network
 /// or the device's own addresses; a device whose policy refuses the LAN stays refused (shown as shadowed).
 #[allow(clippy::too_many_arguments)]
-fn lan_access(c: &Ctx, opc: u8, target_s: &str, value_s: &str, reason: &str, permanent: bool, expires: Option<u32>, key: &str, dry: bool,
+fn lan_access(c: &Ctx, opc: u8, target_s: &str, value_s: &str, reason: &str, permanent: bool, expires: Option<u32>, body: &[u8], dry: bool,
     tag: [u8; 4], auth: &mut crate::mcauth::Auth) -> Result<Outcome, &'static str> {
     let device = match target_s {
         "any" => None,
@@ -431,7 +455,7 @@ fn lan_access(c: &Ctx, opc: u8, target_s: &str, value_s: &str, reason: &str, per
     if dry {
         return Ok(preview);
     }
-    if !auth.reauth(key.trim().as_bytes(), c.now_ms) {
+    if !auth.reauth_form(c.session, body, c.now_ms) {
         return refuse(c, "re-authentication failed");
     }
     // R4: refuse BEFORE anything is journaled when the exception could not be held (it used to report success)
@@ -650,11 +674,10 @@ fn nd_append(kind: Kind, op: u8, target: &[u8], value: u8, reason: &str, tag: [u
 /// * the approvals and the setting must all fit in the journal, else nothing is written;
 /// * the approvals are written first, the setting last.
 pub fn new_devices(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth, a: &Asker) -> Result<NewDev, &'static str> {
-    let (mut b0, mut b1, mut b2, mut b3, mut b4, mut b5) = ([0u8; 192], [0u8; 192], [0u8; 192], [0u8; 192], [0u8; 192], [0u8; 192]);
+    let (mut b0, mut b1, mut b2, mut b4, mut b5) = ([0u8; 192], [0u8; 192], [0u8; 192], [0u8; 192], [0u8; 192]);
     let value_s = form_get(body, "value", &mut b0).unwrap_or("");
     let reason = form_get(body, "reason", &mut b1).unwrap_or("");
     let permanent = form_get(body, "permanent", &mut b2) == Some("true");
-    let key = form_get(body, "owner_key", &mut b3).unwrap_or("");
     let seq: u64 = form_get(body, "seq", &mut b4).and_then(|v| v.parse().ok()).unwrap_or(0);
     let dry = form_get(body, "dry_run", &mut b5) == Some("1");
     let tag = crate::mcauth::session_tag(c.session);
@@ -718,7 +741,7 @@ pub fn new_devices(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth, a: &Ask
     if after != Pol::Full && !permanent {
         return no("permanent=true required");
     }
-    if !auth.reauth(key.trim().as_bytes(), c.now_ms) {
+    if !auth.reauth_form(c.session, body, c.now_ms) {
         return no("re-authentication failed");
     }
     // the approvals FIRST: a power cut before the setting lands leaves every device exactly as it was
@@ -899,15 +922,17 @@ pub fn render(w: &mut crate::mcstate::JsonBuf) {
     w.raw("]}");
 }
 
-/// G28 owner-key rotation (`POST /api/owner-key`): the owner replaces the Mission Control owner key. Same guards as
-/// every owner write (origin, CSRF, rate, replay) + re-authentication with the CURRENT key + `permanent=true`. The
-/// device stores only a fresh salt and verifier (never the key) as a sealed journal record, swaps the live verifier
-/// and ends EVERY session. The record names the OWNER.TXT it replaced, so re-flashing OWNER.TXT still recovers.
-pub fn rotate_owner_key(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth, salt: Option<[u8; 16]>) -> Result<u64, &'static str> {
-    let (mut b0, mut b1, mut b2, mut b3, mut b4) = ([0u8; 192], [0u8; 192], [0u8; 192], [0u8; 192], [0u8; 192]);
-    let key = form_get(body, "owner_key", &mut b0).unwrap_or("");
-    let new_key = form_get(body, "new_owner_key", &mut b1).unwrap_or("");
-    let reason = form_get(body, "reason", &mut b2).unwrap_or("");
+/// The change of the owner key whose new key is being stretched: (connection, its request, its session).
+static mut CHANGE: Option<(usize, [u8; 32], [u8; 4])> = None;
+/// What `rotate_ready` found for the request that is answered next, in the same pass.
+static mut ANSWER: Option<Result<crate::mcauth::Owner, &'static str>> = None;
+
+/// The guards of a change of the owner key, each asked once per request: origin, CSRF, rate, replay, a reason,
+/// `permanent=true`, a new key of 16-128 characters, and the CURRENT key. Gives (the new key, the reason).
+#[optimize(size)] fn rotate_guards<'k, 'w>(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth, nk: &'k mut [u8; 192], why: &'w mut [u8; 192]) -> Result<(&'k str, &'w str), &'static str> {
+    let (mut b3, mut b4) = ([0u8; 192], [0u8; 192]);
+    let new_key = form_get(body, "new_owner_key", nk).unwrap_or("").trim();
+    let reason = form_get(body, "reason", why).unwrap_or("");
     let permanent = form_get(body, "permanent", &mut b3) == Some("true");
     let seq: u64 = form_get(body, "seq", &mut b4).and_then(|v| v.parse().ok()).unwrap_or(0);
     let tag = crate::mcauth::session_tag(c.session);
@@ -929,23 +954,87 @@ pub fn rotate_owner_key(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth, sa
     if !permanent {
         return Err("permanent=true required");
     }
-    let nk = new_key.trim().as_bytes();
-    if nk.len() < 16 || nk.len() > 128 || nk == key.trim().as_bytes() {
-        return Err("new_owner_key: 16-128 characters, different from the current key");
+    const NEW: &str = "new_owner_key: 16-128 characters, different from the current key";
+    if new_key.len() < 16 || new_key.len() > 128 {
+        return Err(NEW);
     }
-    if auth.stretched() {
-        return Err("this owner key was stored by a newer version: change it there"); // the old form would take its protection away
+    let mut b0 = [0u8; 192]; // the current key: decoded last, wiped before anything else returns
+    let key = form_get(body, "owner_key", &mut b0).unwrap_or("").trim();
+    let same = new_key == key;
+    let known = !same && auth.reauth(tag, key.as_bytes(), c.now_ms);
+    hal::wpaauth::wipe(&mut b0);
+    if !known {
+        return Err(if same { NEW } else { "re-authentication failed" });
     }
-    if !auth.reauth(key.trim().as_bytes(), c.now_ms) {
-        return Err("re-authentication failed");
+    Ok((new_key, reason))
+}
+
+/// `POST /api/owner-key` on connection `who`, before it is answered. `false`: keep the request, its new key is being
+/// stretched; ask again when `Auth::busy_for` says so. `true`: answer it now (`rotate_owner_key` knows the rest).
+#[optimize(size)]
+pub fn rotate_ready(who: usize, c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth, salt: Option<[u8; 16]>) -> bool {
+    let (change, answer) = unsafe { (&mut *core::ptr::addr_of_mut!(CHANGE), &mut *core::ptr::addr_of_mut!(ANSWER)) };
+    *answer = None;
+    if !crate::mcauth::bind_ready() || !auth.check(c.session, c.now_ms) {
+        return true;
     }
-    let Some(salt) = salt else { return Err("no entropy for a new salt") };
-    let verifier = crate::mcauth::verifier_for(&salt, nk);
+    let (digest, tag) = (boot_abi::sha256::digest(body), crate::mcauth::session_tag(c.session));
+    if let Some(k) = change.take_if(|k| k.0 == who) {
+        let done = auth.store_take(who);
+        if (k.1, k.2) == (digest, tag) {
+            *answer = Some(done.ok_or("the new key was not ready: nothing was changed, try again"));
+            return true;
+        }
+    }
+    let (mut b1, mut b2) = ([0u8; 192], [0u8; 192]);
+    let begun = rotate_guards(c, body, auth, &mut b1, &mut b2).and_then(|(new, _)| {
+        let salt = salt.ok_or("no entropy for a new salt")?;
+        if auth.store_begin(who, new.as_bytes(), salt, c.now_ms) { Ok(()) } else { Err("another change of the owner key is running: try again") }
+    });
+    hal::wpaauth::wipe(&mut b1);
+    match begun {
+        Ok(()) => *change = Some((who, digest, tag)),
+        Err(why) => *answer = Some(Err(why)),
+    }
+    begun.is_err()
+}
+
+/// G28 owner-key rotation (`POST /api/owner-key`): the owner replaces the Mission Control owner key. Same guards as
+/// every owner write + re-authentication with the CURRENT key + `permanent=true` (`rotate_guards`). The device stores
+/// only a fresh salt and a verifier (never the key) as a sealed journal record, swaps the live verifier and ends EVERY
+/// session. The verifier is stretched and bound to this device (`rotate_ready` began it); a device without a secret of
+/// its own keeps the plain form. The record names the OWNER.TXT it replaced, so re-flashing OWNER.TXT still recovers.
+pub fn rotate_owner_key(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth, salt: Option<[u8; 16]>) -> Result<u64, &'static str> {
+    let tag = crate::mcauth::session_tag(c.session);
+    let (mut b1, mut b2) = ([0u8; 192], [0u8; 192]);
+    let (owner, reason) = if crate::mcauth::bind_ready() {
+        let owner = unsafe { (*core::ptr::addr_of_mut!(ANSWER)).take() }.unwrap_or(Err("the new key was not ready: nothing was changed, try again"))?;
+        (owner, form_get(body, "reason", &mut b2).unwrap_or(""))
+    } else {
+        if auth.stretched() {
+            return Err("this owner key is bound to a secret this device does not have: nothing was changed"); // the plain form would take its protection away
+        }
+        let next = rotate_guards(c, body, auth, &mut b1, &mut b2).and_then(|(new, reason)| {
+            let salt = salt.ok_or("no entropy for a new salt")?;
+            Ok((crate::mcauth::Owner::plain(salt, crate::mcauth::verifier_for(&salt, new.as_bytes())), reason))
+        });
+        hal::wpaauth::wipe(&mut b1); // also when it was refused
+        next?
+    };
     let mut t = [0u8; oj::TARGET_MAX];
-    t[..16].copy_from_slice(&salt);
-    t[16..48].copy_from_slice(&verifier);
-    t[48..64].copy_from_slice(&crate::mcauth::owner_file_hash()[..16]);
-    let mut r = oj::rec(Kind::OwnerKey, oj::OP_SET, &t, 0, reason.as_bytes());
+    t[..16].copy_from_slice(&owner.salt);
+    t[16..48].copy_from_slice(&owner.verifier);
+    t[48..64].copy_from_slice(&crate::ownerjournal::owner_file_hash()[..16]);
+    let mut r = if owner.iterations == 0 {
+        oj::rec(Kind::OwnerKey, oj::OP_SET, &t, 0, reason.as_bytes())
+    } else {
+        // `effective_owner` reads the count from the first four bytes, the owner's reason stands behind them
+        let mut why = [0u8; oj::REASON_MAX];
+        let n = reason.len().min(why.len() - 4);
+        why[..4].copy_from_slice(&owner.iterations.to_le_bytes());
+        why[4..4 + n].copy_from_slice(&reason.as_bytes()[..n]);
+        oj::rec(Kind::OwnerKey2, oj::OP_SET, &t, 2, &why[..4 + n])
+    };
     r.session = u32::from_le_bytes(tag);
     r.ms = c.now_ms;
     let res = unsafe {
@@ -957,7 +1046,7 @@ pub fn rotate_owner_key(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth, sa
     match res {
         Ok(seq) => {
             // every session ends (the browser that rotated signs in again with the new key)
-            *auth = crate::mcauth::Auth::new(Some(crate::mcauth::Owner::plain(salt, verifier)));
+            auth.replace(Some(owner));
             Ok(seq)
         }
         Err(oj::JErr::Full) => Err("journal full"),
@@ -1028,7 +1117,7 @@ pub fn factory_reset(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Re
     };
     match res {
         Ok(seq) => {
-            *auth = crate::mcauth::Auth::new(None); // every session ends now; the device reboots into the wipe
+            auth.replace(None); // every session ends now; the device reboots into the wipe
             unsafe { RESET_REBOOT = true };
             Ok(seq)
         }
@@ -1062,8 +1151,7 @@ fn hexn<const N: usize>(s: &str) -> Option<[u8; N]> {
 /// 2026-11-10 rule 3); afterwards only a rotation signed by the enrolled key. The device verifies every signature;
 /// the session only decides whether to try. Returns the owner-key generation now in force.
 pub fn anchor_set(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth, rotate: bool) -> Result<u64, &'static str> {
-    let (mut b0, mut b1, mut b2, mut b3, mut b4, mut b5) = ([0u8; 192], [0u8; 192], [0u8; 192], [0u8; 192], [0u8; 192], [0u8; 192]);
-    let key = form_get(body, "owner_key", &mut b0).unwrap_or("");
+    let (mut b1, mut b2, mut b3, mut b4, mut b5) = ([0u8; 192], [0u8; 192], [0u8; 192], [0u8; 192], [0u8; 192]);
     let pk = form_get(body, "public_key", &mut b1).and_then(hexn::<32>);
     let proof = form_get(body, "proof", &mut b2).and_then(hexn::<64>);
     let seq: u64 = form_get(body, "seq", &mut b3).and_then(|v| v.parse().ok()).unwrap_or(0);
@@ -1106,7 +1194,7 @@ pub fn anchor_set(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth, rotate: 
         // first enrollment (ADR 0058 D3, one-shot): no K_own exists yet to sign an envelope — the HQENR1 proof of
         // possession of the new key is the authority, behind the owner token re-authentication (accepted design)
         None => {
-            if !auth.reauth(key.trim().as_bytes(), c.now_ms) {
+            if !auth.reauth_form(c.session, body, c.now_ms) {
                 return refuse(c, "re-authentication failed").map(|_| 0);
             }
         }
@@ -1241,8 +1329,7 @@ pub fn wifi_calibrate(c: &Ctx, body: &[u8]) -> Result<(), &'static str> {
 /// G49: `POST /api/reboot` — reason + `permanent=true` + re-authentication, behind the owner-write guards (origin,
 /// CSRF, rate, replay). A plain restart: nothing is erased; staged configuration (A/B store) applies on the way up.
 pub fn reboot(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<(), &'static str> {
-    let (mut b0, mut b1, mut b2, mut b3) = ([0u8; 192], [0u8; 192], [0u8; 192], [0u8; 192]);
-    let key = form_get(body, "owner_key", &mut b0).unwrap_or("");
+    let (mut b1, mut b2, mut b3) = ([0u8; 192], [0u8; 192], [0u8; 192]);
     let reason = form_get(body, "reason", &mut b1).unwrap_or("");
     let permanent = form_get(body, "permanent", &mut b2) == Some("true");
     let seq: u64 = form_get(body, "seq", &mut b3).and_then(|v| v.parse().ok()).unwrap_or(0);
@@ -1265,7 +1352,7 @@ pub fn reboot(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<()
     if !permanent {
         return refuse(c, "permanent=true required").map(|_| ());
     }
-    if !auth.reauth(key.trim().as_bytes(), c.now_ms) {
+    if !auth.reauth_form(c.session, body, c.now_ms) {
         return refuse(c, "re-authentication failed").map(|_| ());
     }
     arch_aarch64::_print(format_args!(" [OWNER] reboot requested by the owner ({}) — restarting in 2 s\n", reason.trim()));
@@ -1279,7 +1366,6 @@ pub fn reboot(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<()
 #[cfg(feature = "wifi-inject")]
 pub fn wifi_inject(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<&'static str, &'static str> {
     let (mut b0, mut b1, mut b2, mut b3, mut b4) = ([0u8; 192], [0u8; 192], [0u8; 192], [0u8; 192], [0u8; 192]);
-    let key = form_get(body, "owner_key", &mut b0).unwrap_or("");
     let reason = form_get(body, "reason", &mut b1).unwrap_or("");
     let kind = form_get(body, "kind", &mut b2).unwrap_or("");
     let sta_s = form_get(body, "sta", &mut b3).unwrap_or("");
@@ -1300,7 +1386,7 @@ pub fn wifi_inject(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Resu
     if reason.trim().len() < 3 {
         return refuse(c, "reason required").map(|_| "");
     }
-    if !auth.reauth(key.trim().as_bytes(), c.now_ms) {
+    if !auth.reauth_form(c.session, body, c.now_ms) {
         return refuse(c, "re-authentication failed").map(|_| "");
     }
     let mut sta = None;
@@ -1358,10 +1444,9 @@ pub fn wipe_journal() -> Result<u64, &'static str> {
 /// min_severity (critical|high|medium|low), or `op=remove`. Same guards + re-auth as every owner write.
 pub fn alert_hook(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<u64, &'static str> {
     use crate::alerthook::{Hook, FMT_GOTIFY, FMT_JSON, FMT_NTFY, PATH_MAX};
-    let mut b = [[0u8; 192]; 11];
-    let [ref mut b0, ref mut b1, ref mut b2, ref mut b3, ref mut b4, ref mut b5, ref mut b6, ref mut b7, ref mut b8, ref mut b9, ref mut b10] = b;
+    let mut b = [[0u8; 192]; 10];
+    let [ref mut b0, ref mut b2, ref mut b3, ref mut b4, ref mut b5, ref mut b6, ref mut b7, ref mut b8, ref mut b9, ref mut b10] = b;
     let op = form_get(body, "op", b0).unwrap_or("");
-    let key = form_get(body, "owner_key", b1).unwrap_or("");
     let reason = form_get(body, "reason", b2).unwrap_or("");
     let permanent = form_get(body, "permanent", b3) == Some("true");
     let seq: u64 = form_get(body, "seq", b4).and_then(|v| v.parse().ok()).unwrap_or(0);
@@ -1416,7 +1501,7 @@ pub fn alert_hook(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Resul
         }
         _ => return Err("op: set|remove"),
     };
-    if !auth.reauth(key.trim().as_bytes(), c.now_ms) {
+    if !auth.reauth_form(c.session, body, c.now_ms) {
         return Err("re-authentication failed");
     }
     let mut r = r;
@@ -1436,11 +1521,20 @@ pub fn alert_hook(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Resul
     }
 }
 
+/// The journal on the card was read to its end in this start (known in a locked one only).
+fn journal_whole() -> bool {
+    unsafe { WHOLE && PERSISTENT && !LAST_REPLAY.damaged && !LAST_REPLAY.rollback }
+}
+
 /// G28 at boot: the owner that Mission Control uses — a journal rotation when it names THIS OWNER.TXT, else the
 /// file's owner (an OWNER.TXT re-flashed since the rotation is the physical-access recovery and wins).
 pub fn effective_owner(file_owner: Option<crate::mcauth::Owner>) -> (Option<crate::mcauth::Owner>, &'static str) {
+    // a locked start needs a journal that reads to its end
+    if crate::anchor::start::locked().is_some() && !journal_whole() {
+        return (None, "NOBODY: this start is locked and the journal cannot say which owner key counts. Restart first; if it stays so, install the image again over USB");
+    }
     match oj::owner_rotation() {
-        Some(r) if r.target[48..64] == crate::mcauth::owner_file_hash()[..16] => {
+        Some(r) if r.target[48..64] == crate::ownerjournal::owner_file_hash()[..16] => {
             let t = r.target;
             // Journal record layout: salt[0..16] ‖ verifier[16..48] ‖ OWNER.TXT hash prefix[48..64].
             let (Ok(salt), Ok(verifier)) = (<[u8; 16]>::try_from(&t[..16]), <[u8; 32]>::try_from(&t[16..48])) else {
@@ -1469,7 +1563,8 @@ pub fn rotate_selftest() -> bool {
     // The new owner's salt: in production rand16() (TRNG, fail-closed); here a derived test value.
     let Ok(test_salt) = <[u8; 16]>::try_from(&boot_abi::sha256::digest(b"P-owner-rotate test salt")[..16]) else { return false };
     let file_owner = Owner::plain(salt, verifier_for(&salt, old));
-    crate::mcauth::set_owner_file_hash([0x11; 32]);
+    crate::ownerjournal::set_owner_file_hash([0x11; 32]);
+    let secret = crate::mcauth::swap_device_secret(None); // first a device without a secret of its own: the plain form
     let mut auth = Auth::new(Some(file_owner));
     let id = match auth.login(old, 7_000, || Some([0x31; 16])) { Ok(i) => i, Err(_) => return false };
     let mut hex = [0u8; 32];
@@ -1514,8 +1609,26 @@ pub fn rotate_selftest() -> bool {
     let kept = oj::owner_rotation().is_some();
     let (eff, _) = effective_owner(Some(file_owner));
     let boot_rotated = eff.is_some_and(|o| o.verifier == verifier_for(&test_salt, new.as_bytes()));
-    crate::mcauth::set_owner_file_hash([0x22; 32]);
+    crate::ownerjournal::set_owner_file_hash([0x22; 32]);
     let (eff2, _) = effective_owner(Some(file_owner));
+    // a locked start without a readable journal: nobody signs in, the replaced key least of all
+    #[cfg(not(feature = "cm5"))]
+    let nobody = {
+        use crate::anchor::start::{test_kept, Kept};
+        let was = (test_kept(Kept::Locked("test")), unsafe { PERSISTENT });
+        unsafe { PERSISTENT = false };
+        let none = effective_owner(Some(file_owner)).0.is_none();
+        // persistent, but not read strictly to its end: nobody either
+        unsafe { (PERSISTENT, WHOLE) = (true, false) };
+        let unread = effective_owner(Some(file_owner)).0.is_none();
+        unsafe { WHOLE = true };
+        let some = unsafe { LAST_REPLAY.damaged || LAST_REPLAY.rollback } || effective_owner(Some(file_owner)).0.is_some();
+        test_kept(was.0);
+        unsafe { (PERSISTENT, WHOLE) = (was.1, false) };
+        none && unread && some
+    };
+    #[cfg(feature = "cm5")]
+    let nobody = true;
     let reflash_wins = eff2 == Some(file_owner);
     // alert hook set with the NEW key, then churn the journal until it compacts: both settings must survive
     // compaction and a replay (each carried record keeps its own sequence number)
@@ -1563,14 +1676,67 @@ pub fn rotate_selftest() -> bool {
         let q = crate::actions::last_seq(crate::mcauth::session_tag(Some(s3))) + 1;
         let n = form(&mut buf, "owner_key=new-owner-key-for-rotation-0001&new_owner_key=my+dog+%26+cat+100%25+%2B+1&reason=rotate&permanent=true", q);
         rotate_owner_key(&c3, &buf[..n], &mut auth, Some(test_salt)).is_ok()
-            && auth.login(crate::http::login_key(b"token=my+dog+%26+cat+100%25+%2B+1", &mut [0; 192]).as_bytes(), 10_100, || Some([0x36; 16])).is_ok()
+            && crate::http::with_login_key(b"token=my+dog+%26+cat+100%25+%2B+1", |k| auth.login(k, 10_100, || Some([0x36; 16]))).is_ok()
+            && { // the next request stays, everything that was received before it is gone
+                let (mut used, mut b) = (6, *b"secret--");
+                crate::http::tidy(&mut used, &mut b, 2);
+                crate::http::tidy(&mut used, &mut b, 2);
+                b == *b"se\0\0\0\0--" && used == 2
+            }
             && auth.login(b"my dog & cat 100% + 1", 10_200, || Some([0x37; 16])).is_ok()
     });
+    // a device with a secret: the new key is stretched first, and only then is anything changed
     oj::clear();
-    let pass = bad_reauth && weak && rotated && sessions_ended && old_refused && new_ok && kept && boot_rotated && reflash_wins && survive && signs;
+    crate::ownerjournal::set_owner_file_hash([0x11; 32]);
+    let _ = crate::mcauth::swap_device_secret(Some([0x6b; 32]));
+    let mut a2 = Auth::new(Some(file_owner));
+    let mut ids = [[0u8; 32]; 2];
+    for (k, h) in ids.iter_mut().enumerate() {
+        session_hex(&a2.login(old, 20_000, || Some([0x41 + k as u8; 16])).unwrap_or([0; 16]), h);
+    }
+    let mut toks = [[0u8; 32]; 2];
+    let [s1, s2] = [core::str::from_utf8(&ids[0]).unwrap_or(""), core::str::from_utf8(&ids[1]).unwrap_or("")];
+    let _ = crate::mcauth::csrf_token(Some(s1), &mut toks[0]);
+    let _ = crate::mcauth::csrf_token(Some(s2), &mut toks[1]);
+    let ctx = |s, t, now_ms| Ctx { session: Some(s), origin: "https://10.99.0.1", host: "10.99.0.1", csrf: core::str::from_utf8(t).unwrap_or(""), now_ms };
+    let (c1, c2) = (ctx(s1, &toks[0], 20_000), ctx(s2, &toks[1], 20_000));
+    let q = |s| crate::actions::last_seq(crate::mcauth::session_tag(Some(s))) + 1;
+    const ASK: &str = "owner_key=old-owner-key-for-rotation-test&new_owner_key=new-owner-key-for-rotation-0001&reason=my+reason&permanent=true";
+    // a wrong current key: answered at once, no work
+    let n = form(&mut buf, "owner_key=wrong-key-xxxxxxxxxxxxx&new_owner_key=new-owner-key-for-rotation-0001&reason=rotate&permanent=true", q(s1));
+    let wrong = rotate_ready(4, &c1, &buf[..n], &mut a2, Some(test_salt)) && a2.finish(20_000) == 0 && rotate_owner_key(&c1, &buf[..n], &mut a2, None) == Err("re-authentication failed");
+    // the connection goes while the work runs: nothing is changed
+    let n = form(&mut buf, ASK, q(s1));
+    let gone = !rotate_ready(4, &c1, &buf[..n], &mut a2, Some(test_salt)) && a2.busy_for(4, 20_010) && {
+        a2.leave(4);
+        a2.finish(20_010) == 0 && !a2.stretched() && oj::owner_rotation().is_none() && a2.check(Some(s1), 20_010)
+    };
+    // the whole way; a second change at the same time is refused, and the first is not disturbed
+    let n = form(&mut buf, ASK, q(s1));
+    let begun = !rotate_ready(5, &c1, &buf[..n], &mut a2, Some(test_salt)) && a2.busy_for(5, 20_020) && oj::owner_rotation().is_none();
+    let mut buf2 = [0u8; 300];
+    let m = form(&mut buf2, ASK, q(s2));
+    let second = rotate_ready(6, &c2, &buf2[..m], &mut a2, Some(test_salt)) && rotate_owner_key(&c2, &buf2[..m], &mut a2, None) == Err("another change of the owner key is running: try again");
+    let slices = a2.finish(20_020);
+    let stored = begun && second && slices > 1 && !a2.busy_for(5, 20_030) && rotate_ready(5, &c1, &buf[..n], &mut a2, None) && rotate_owner_key(&c1, &buf[..n], &mut a2, None).is_ok()
+        && a2.stretched() && !a2.check(Some(s1), 20_040) && !a2.check(Some(s2), 20_040);
+    let rec2 = oj::owner_rotation().is_some_and(|r| r.kind == Kind::OwnerKey2 as u8 && r.value == 2 && r.reason[..4] == hal::stretch::ITER_NEW.to_le_bytes() && &r.reason[4..r.rlen as usize] == b"my reason" && r.target[16..48] != verifier_for(&test_salt, new.as_bytes()));
+    // the next boot takes it, and only the new key signs in; on another device it is worth nothing
+    let sign = |secret: [u8; 32], key: &[u8]| {
+        let _ = crate::mcauth::swap_device_secret(Some(secret));
+        let mut b = Auth::new(effective_owner(Some(file_owner)).0);
+        let _ = b.before_login(1, [10, 99, 0, 9], key, 30_000, || Some([0x51; 16]));
+        b.finish(30_000);
+        b.login_from([10, 99, 0, 9], key, 30_001, || Some([0x52; 16])).is_ok()
+    };
+    let boots = sign([0x6b; 32], new.as_bytes()) && !sign([0x6b; 32], old) && !sign([0x6c; 32], new.as_bytes());
+    let _ = crate::mcauth::swap_device_secret(secret);
+    let bound = wrong && gone && stored && rec2 && boots;
+    oj::clear();
+    let pass = nobody && bad_reauth && weak && rotated && sessions_ended && old_refused && new_ok && kept && boot_rotated && reflash_wins && survive && signs && bound;
     arch_aarch64::_print(format_args!(
-        " [P-owner-rotate] {} — G28 owner-key rotation: wrong current key refused={} weak new key refused={} rotated={} every session ended={} old key refused={} new key signs in={} kept in the journal={} next boot uses it={} a re-flashed OWNER.TXT wins={} | alert hook set + both settings survive compaction and replay={} a key with spaces and signs signs in={}\n",
-        if pass { "PASS" } else { "FAIL" }, bad_reauth, weak, rotated, sessions_ended, old_refused, new_ok, kept, boot_rotated, reflash_wins, survive, signs));
+        " [P-owner-rotate] {} — G28 owner-key rotation: wrong current key refused={} weak new key refused={} rotated={} every session ended={} old key refused={} new key signs in={} kept in the journal={} next boot uses it={} a re-flashed OWNER.TXT wins={} | alert hook set + both settings survive compaction and replay={} a key with spaces and signs signs in={} | on a device with a secret: a wrong current key costs no work={}, the connection goes: nothing changed={}, stretched ({} slices) then stored, a second change refused={}, the record={}, the next boot takes only the new key and another device none={}\n",
+        if pass { "PASS" } else { "FAIL" }, bad_reauth, weak, rotated, sessions_ended, old_refused, new_ok, kept, boot_rotated, reflash_wins, survive, signs, wrong, gone, slices, stored, rec2, boots));
     pass
 }
 

@@ -3,6 +3,7 @@
 //! HTTP request + form bodies (`httpreq.rs`), DNS wire (`dnswire.rs`), TLS ClientHello / JA4 (`tlshello.rs`) and the
 //! frame classifier (`net.rs`), the ADR 0059 HQCFG1 configuration-bundle verifier (`cfgbundle.rs`), and the owner journal replay (`ownerjournal.rs`, A9). A parser that grows a `crate::` dependency breaks this build on purpose.
 #![allow(dead_code, unused_imports)]
+#![feature(optimize_attribute)] // as in the kernel's main.rs
 
 #[path = "../../../../os/kernel/kernel/src/httpreq.rs"]
 pub mod httpreq;
@@ -26,3 +27,4 @@ pub mod devpolicy;
 // A-01 (#1263): the journal replays owner exceptions into lanaccess::table(); a host stand-in over the real hal table
 pub mod lanaccess;
 pub mod wifikeys;
+pub mod anchor;

@@ -259,7 +259,7 @@ pub fn begin(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<u64
     let [b0, b1, b2] = &mut b;
     let size: usize = form_get(body, "size", b0).and_then(|v| v.parse().ok()).filter(|n| (1..=h.desk.len()).contains(n)).ok_or("this is too large for a program, or empty")?;
     let sha = crate::mcauth::unhex::<32>(form_get(body, "sha256", b1).unwrap_or("").as_bytes()).ok_or("sha256=<64 hex digits> required")?;
-    if !auth.reauth(form_get(body, "owner_key", b2).unwrap_or("").trim().as_bytes(), c.now_ms) {
+    if !auth.reauth_form(c.session, body, c.now_ms) {
         return Err("re-authentication failed");
     }
     h.begun += 1;
@@ -331,7 +331,7 @@ pub fn submit(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<Do
         "remove" => "removed",
         _ => return Err("op=agree|off|on|remove required"),
     };
-    if op != "off" && !auth.reauth(form_get(body, "owner_key", b2).unwrap_or("").trim().as_bytes(), c.now_ms) {
+    if op != "off" && !auth.reauth_form(c.session, body, c.now_ms) {
         return Err("re-authentication failed");
     }
     match op {

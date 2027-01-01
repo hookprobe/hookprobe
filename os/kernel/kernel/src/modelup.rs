@@ -466,7 +466,6 @@ fn begin_inner(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<c
     }
     let size: u64 = form_get(body, "size", b1).and_then(|v| v.parse().ok()).ok_or("size")?;
     let gen: u64 = form_get(body, "gen", b2).and_then(|v| v.parse().ok()).ok_or("gen")?;
-    let key = form_get(body, "owner_key", b3).unwrap_or("");
     if size < ms::SIG_BYTES as u64 + 48 || size > ms::MODEL_HALF * 512 {
         return Err("size");
     }
@@ -479,7 +478,7 @@ fn begin_inner(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<c
     if gen < floor()? {
         return Err("rollback refused: generation below the model floor");
     }
-    if !auth.reauth(key.trim().as_bytes(), c.now_ms) {
+    if !auth.reauth_form(c.session, body, c.now_ms) {
         return Err("re-authentication failed");
     }
     let d = acquire().ok_or("no eMMC model volume on this device")?;

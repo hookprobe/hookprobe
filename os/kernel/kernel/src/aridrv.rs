@@ -473,7 +473,7 @@ impl Driver {
         self.scans = self.scans.saturating_add(1);
     }
 
-    fn evaluate(&mut self, o: &Obs, trigger: Trigger) -> Act {
+    #[optimize(size)] fn evaluate(&mut self, o: &Obs, trigger: Trigger) -> Act {
         let mut cands = [Cand { cs: 0, phy_mbps: 0, free_pct: 0, quality: Quality::Modelled, samples: 0, weak: 0 }; CAND_N];
         // a request_to target narrows only an OPERATOR evaluation: a scheduled run (even one that started while the
         // request arrived) keeps its full candidate set and its own DFS rules (code review 2026-11-30)
@@ -598,7 +598,7 @@ impl Driver {
     }
 
     /// One second.
-    pub fn tick(&mut self, o: &Obs) -> Act {
+    #[optimize(size)] pub fn tick(&mut self, o: &Obs) -> Act {
         self.note_rx(o.rx_frames);
         if let Some(u) = o.utc_s {
             self.utc_base = Some(u.saturating_sub(o.now_s));
