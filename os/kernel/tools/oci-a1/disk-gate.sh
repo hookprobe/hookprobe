@@ -139,8 +139,9 @@ s = socket.socket(socket.AF_UNIX)
 s.connect(path)
 f = s.makefile("rw")
 f.readline()
-# The machine stands still meanwhile, so this shows that a late disk is found, and no more. Without the stop QEMU 8.2 gave no answer to
-# device_add and heqk's request ran into its 20 s (2027-01-01); why is not proven. A disk that arrives during a request is NOT tested.
+# The machine stands still meanwhile, so this shows that a late disk is found, and no more. Without the stop QEMU 8.2.2 hangs in its own
+# device_add (drain_call_rcu) and hands on no request meanwhile, so heqk's next one runs into its 20 s. Seen three times of three in QEMU's
+# threads and trace (2027-01-01): no request was open when the disk came. A disk that arrives during a request is NOT tested.
 plug = {"driver": "scsi-hd", "drive": "late-data", "bus": "scsi0.0", "lun": 1}
 for c in ({"execute": "qmp_capabilities"}, {"execute": "stop"}, {"execute": "device_add", "arguments": plug}, {"execute": "cont"}):
     f.write(json.dumps(c) + "\n")
