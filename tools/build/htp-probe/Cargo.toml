@@ -20,10 +20,15 @@ publish = false  # first-party: never published to crates.io (ADR 0063 G4)
 hsp-link = { path = "../../../os/conductor/hsp-link", default-features = false, features = ["pairing"] }
 htp-wire = { path = "../../../os/conductor/htp-wire", default-features = false, features = ["pair"] }
 hsp-wire = { path = "../../../os/conductor/hsp-wire" }
-htp-noise = { path = "../../../os/kernel/htp-noise", default-features = false, features = ["noise"] }
+# node-static: sensor-sim derives the TEST node's public keys from its public seeds, and its tests run the node's side
+htp-noise = { path = "../../../os/kernel/htp-noise", default-features = false, features = ["noise", "node-static"] }
 boot-abi = { path = "../../../os/kernel/boot-abi" }
 ed25519-compact = { version = "2", default-features = false }
 getrandom = "0.2"
+# sensor-sim (src/bin/sensor-sim): a simulated sensor unit for the kernel bench `sensorsvc` (backlog I-1 / I-2)
+hal = { path = "../../../os/kernel/hal", features = ["ridtap"] }
+sensor-ingest = { path = "../../../os/rf/sensor-ingest" }
+sensor-unit = { path = "../../../os/rf/sensor-unit" }
 
 [profile.release]
 opt-level = 3

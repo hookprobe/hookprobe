@@ -82,6 +82,33 @@ counts only.
 - **Cost with the feature on:** 32,752 bytes of image payload, 55,472 bytes of `.bss`, and about 22 frames (88 KiB) for
   the service. Off: the image has the same size as before, and only source line numbers in panic messages differ.
 
+**I-1 and I-2, 2027-01-01: V1 (host tests) and V2 (QEMU) against a simulated unit, in the bench feature `sensorsvc`; not
+validated on hardware.** The feature is not on the shipping list, and the shipping check refuses it. The draft `rf-sensing`
+is not ratified; the operator allowed this bench before that, and nothing here decides what the draft leaves open.
+
+- **What runs:** the simulated unit (`tools/build/htp-probe`, program `sensor-sim`, on `os/rf/sensor-unit`) opens an
+  `htp-noise` channel with a TEST key and sends records over UDP. The kernel's loop puts each datagram that passed the IPS
+  gate into a ring of 16 and hands over at most one a pass. The service is a second instance of `el0-ridtap` in its own
+  address space: it ends the channel and judges the records with `os/rf/sensor-ingest`. Only counts leave it, and the only
+  thing it sends is the handshake's answer.
+- **How to run it:** build the kernel with `plainmc,mcserve,sensorsvc`, then
+  `python3 tools/build/htp-probe/sensor-ingest-qemu.py KERNEL SENSOR_SIM`. It is not part of `validate.sh`.
+- **I-1:** records of the unit are taken whole. Repeated datagrams, repeated record numbers, an earlier boot, nine malformed
+  records, one too long, one that names another sensor, forged and stray datagrams and a key that is not enrolled are each
+  refused and counted as what they are. Of 400 good records sent at once, those above the rate are refused.
+- **I-2:** while the service faults, hangs or is flooded (3,000 forged datagrams a second), every datagram of other traffic
+  passes the gate, none is dropped, web requests are answered, and the machine boots once. A recorded exchange that is sent
+  to the restarted service is refused: each start draws a new secret.
+- **Limits of that:** the counters are those of the Mission Control loop's gate. The access point's forwarding path is CM5
+  code and does not run in QEMU. A hang holds the loop for the length of one call's bound (0.1 s here), then the service
+  rests for a second: no frame was lost, and a web request took up to 0.1 s longer. During a flood the unit's own records
+  compete for the same ring, so a flood can silence the unit; that shows as OP-01.
+- **V3, open:** everything on a CM5: the time of a call, its bound, and the access point's loop.
+- **Open for the operator:** whether the service gets a crate of its own (that needs a line in the kernel's protected
+  `build.rs`); whether the kernel or the service ends the channel; how a unit learns that the service started again; where the
+  highest boot number of a unit is kept across a restart; the limits, all made up; and the port and stream number, which are
+  bench values.
+
 **R0-4, U-6, U-3, U-4 and U-5, 2026-12-31: V2 (QEMU) with made-up input, inside the same bench feature; not validated on
 hardware, and nothing live feeds any of them.** `el0-ridtap` runs the `os/rf` libraries and answers with counts.
 `[P-ridtap]` passes only if both parts below pass.

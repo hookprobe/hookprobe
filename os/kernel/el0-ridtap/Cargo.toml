@@ -26,6 +26,10 @@ radio-environment = { path = "../../rf/radio-environment" }
 ais-decoder = { path = "../../rf/ais-decoder" }
 adsb-decoder = { path = "../../rf/adsb-decoder" }
 navigation-health = { path = "../../rf/navigation-health" }
+# The sensor-ingest service (kernel feature `sensorsvc`, backlog I-1): a second instance of this program, src/sensor.rs
+sensor-ingest = { path = "../../rf/sensor-ingest" }
+htp-noise = { path = "../htp-noise", default-features = false, features = ["node-static"] }
+boot-abi = { path = "../boot-abi" }
 
 [profile.release]
 panic = "abort"

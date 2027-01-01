@@ -11,6 +11,9 @@
 //! `receivers` reads ship positions, aircraft positions and a navigation module (U-3, U-4, U-5). Nothing but the kernel's
 //! self-test hands it anything.
 //!
+//! The same program is the sensor-ingest service of the bench `sensorsvc` (`sensor.rs`, backlog I-1): the kernel loads a second
+//! instance for it, with its own pages and address space, and neither instance can see the other's.
+//!
 //! The merged tracks (addresses, serial numbers, positions) stay in this server's .bss, expire there, and are gone at
 //! a reset. What goes back is `hal::ridtap::Rec`: counts. Allocation-free.
 #![no_std]
@@ -48,6 +51,7 @@ fn exit(status: u32, out_len: usize) -> ! {
 }
 
 mod receivers;
+mod sensor;
 
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
@@ -178,6 +182,47 @@ fn read(ing: &mut Ingest<TRACKS>, source: Source, event: &[u8], t_us: u64, sink:
     }
 }
 
+/// Valid when `SENSOR_READY`. Only the instance the kernel loads for `sensorsvc` is ever asked to fill it.
+static mut SENSOR: core::mem::MaybeUninit<sensor::Service> = core::mem::MaybeUninit::uninit();
+static mut SENSOR_READY: bool = false;
+
+/// The sensor-ingest service (`hal::sensorsvc`): its setup, or one datagram.
+fn sensor_call(cmd: u32) -> ! {
+    use hal::sensorsvc::{Setup, CMD_SETUP, COUNTS_LEN, DATAGRAM_MAX, H_REPLY_LEN, REPLY_MAX, REPLY_OFF};
+    let t_us = rd32(H_TIME_LO) as u64 | (rd32(H_TIME_HI) as u64) << 32;
+    let n = (rd32(H_IN_LEN) as usize).min(DATAGRAM_MAX);
+    // SAFETY: as in `_start`: nothing else runs, and the input ends before the replies.
+    let input = unsafe { core::slice::from_raw_parts((IO + IN_OFF) as *const u8, n) };
+    // SAFETY: one thread, one call at a time.
+    let service = unsafe { &mut *core::ptr::addr_of_mut!(SENSOR) };
+    if cmd == CMD_SETUP {
+        let Some(s) = Setup::decode(input).and_then(|s| sensor::Service::new(&s, t_us)) else { exit(ST_BAD_CMD, 0) };
+        service.write(s);
+        unsafe { SENSOR_READY = true };
+    }
+    if !unsafe { SENSOR_READY } {
+        exit(ST_BAD_CMD, 0);
+    }
+    // SAFETY: written above, or by an earlier call; a reset clears both.
+    let service = unsafe { service.assume_init_mut() };
+    let mut at = 0;
+    let write = |at: usize, b: &[u8]| b.iter().enumerate().for_each(|(i, v)| unsafe { write_volatile((IO + at + i) as *mut u8, *v) });
+    if cmd != CMD_SETUP {
+        service.on_datagram(input, t_us, |d| {
+            let fits = at + 2 + d.len() <= REPLY_MAX;
+            if fits {
+                write(REPLY_OFF + at, &(d.len() as u16).to_le_bytes());
+                write(REPLY_OFF + at + 2, d);
+                at += 2 + d.len();
+            }
+            fits
+        });
+    }
+    write(OUT_OFF, &service.counts().encode());
+    wr32(H_REPLY_LEN, at as u32);
+    exit(ST_OK, COUNTS_LEN)
+}
+
 #[no_mangle]
 pub extern "C" fn _start() -> ! {
     if rd32(H_MAGIC) != MAGIC {
@@ -194,6 +239,7 @@ pub extern "C" fn _start() -> ! {
             unsafe { write_volatile(BASE as *mut u32, 0) };
             exit(ST_OK, 0)
         }
+        hal::sensorsvc::CMD_SETUP | hal::sensorsvc::CMD_DATAGRAM => sensor_call(cmd),
         _ => exit(ST_BAD_CMD, 0),
     }
     let Some(source) = Source::from_u32(rd32(H_SOURCE)) else { exit(ST_BAD_CMD, 0) };

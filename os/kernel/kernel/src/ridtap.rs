@@ -164,7 +164,7 @@ fn report() {
         h.ext[1..].iter().fold(0u32, |a, b| a.saturating_add(*b)), h.unread, h.restarts, t.bt.peak, t.wifi.peak, h.us_max));
 }
 
-mod el0 {
+pub(crate) mod el0 {
     use hal::ridtap::*;
 
     crate::packed::packed_elf!(fn ridtap_elf = "el0_ridtap.elf");
@@ -174,7 +174,7 @@ mod el0 {
     #[cfg(not(feature = "cm5"))]
     const BASE: usize = BASE_QEMU;
     const STACK_PAGES: usize = STACK_SIZE / 0x1000;
-    const RW_MAX: usize = 8;
+    const RW_MAX: usize = 16;
     /// One event; QEMU runs much slower than the CM5.
     #[cfg(feature = "cm5")]
     const BUDGET_US: u64 = 5_000;
@@ -182,10 +182,10 @@ mod el0 {
     const BUDGET_US: u64 = 1_000_000;
     const _: () = assert!(IO_SIZE == 0x1000);
 
-    struct Server {
+    pub(crate) struct Server {
         entry: usize,
         aspace: crate::el0as::El0As,
-        io: usize,
+        pub(crate) io: usize,
         /// The writable pages: frame, offset in the ELF, bytes from it (the rest is zero).
         rw: [(usize, usize, usize); RW_MAX],
         nrw: usize,
@@ -209,7 +209,7 @@ mod el0 {
         unsafe {
             if !TRIED {
                 TRIED = true;
-                match load() {
+                match load("el0-ridtap") {
                     Ok(s) => {
                         SRV = Some(s);
                         arch_aarch64::_print(format_args!(" [RIDTAP] EL0 Remote ID reader loaded at {:#x} (bench, counts only)\n", BASE));
@@ -231,7 +231,8 @@ mod el0 {
         }
     }
 
-    fn load() -> Result<Server, &'static str> {
+    /// A new instance of the program: its own pages and address space.
+    pub(crate) fn load(name: &'static str) -> Result<Server, &'static str> {
         use crate::el0as::Map;
         let img = ridtap_elf();
         let parsed = crate::elf::parse(img).map_err(|_| "ELF parse")?;
@@ -277,19 +278,24 @@ mod el0 {
         if s.io == 0 || !aspace.map(BASE + IO_OFF, s.io, Map::Data) {
             return Err("map IO refused");
         }
-        crate::el0as::register("el0-ridtap", s.entry, s.aspace);
+        crate::el0as::register(name, s.entry, s.aspace);
         Ok(s)
     }
 
     impl Server {
-        fn w32(&self, off: usize, v: u32) {
+        pub(crate) fn w32(&self, off: usize, v: u32) {
             unsafe { core::ptr::write_volatile((self.io + off) as *mut u32, v) };
         }
-        fn r32(&self, off: usize) -> u32 {
+        pub(crate) fn r32(&self, off: usize) -> u32 {
             unsafe { core::ptr::read_volatile((self.io + off) as *const u32) }
         }
-        fn clear_io(&self) {
+        pub(crate) fn clear_io(&self) {
             unsafe { core::ptr::write_bytes(self.io as *mut u8, 0, IO_SIZE) };
+        }
+        /// Let the program run on the IO page as it stands. False = it did not come back by itself.
+        pub(crate) fn run(&mut self, budget_us: u64) -> bool {
+            let sp = BASE + STACK_OFF + STACK_SIZE;
+            crate::el0as::excursion(&self.aspace, self.entry, sp, budget_us) == crate::Excursion::Exited
         }
         /// One call. `None` = fault, timeout or an answer that is not a record: the server is reset.
         fn call(&mut self, cmd: u32, source: Source, event: &[u8], t_us: u64, step: u32, budget_us: u64) -> Option<Rec> {
@@ -304,10 +310,8 @@ mod el0 {
             self.w32(H_TIME_HI, (t_us >> 32) as u32);
             self.w32(H_STEP, step);
             unsafe { core::ptr::copy_nonoverlapping(event.as_ptr(), (self.io + IN_OFF) as *mut u8, n) };
-            let sp = BASE + STACK_OFF + STACK_SIZE;
-            let how = crate::el0as::excursion(&self.aspace, self.entry, sp, budget_us);
             let mut rec = None;
-            if how == crate::Excursion::Exited && self.r32(H_STATUS) == ST_OK && self.r32(H_OUT_LEN) as usize == REC_LEN {
+            if self.run(budget_us) && self.r32(H_STATUS) == ST_OK && self.r32(H_OUT_LEN) as usize == REC_LEN {
                 let mut b = [0u8; REC_LEN];
                 unsafe { core::ptr::copy_nonoverlapping((self.io + OUT_OFF) as *const u8, b.as_mut_ptr(), REC_LEN) };
                 rec = Rec::decode(&b);
@@ -320,7 +324,7 @@ mod el0 {
             rec
         }
         /// Restore the writable pages from the signed image, in place (no frame is taken); the tracks go with them.
-        fn reset(&mut self) {
+        pub(crate) fn reset(&mut self) {
             let img = ridtap_elf();
             for &(f, off, n) in &self.rw[..self.nrw] {
                 fill(f, img, off, n);

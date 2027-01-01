@@ -81,7 +81,7 @@ mod lansvc;
 mod httplens;
 // Bench: Bluetooth and Wi-Fi scan events handed to el0-ridtap (rid-ingest), counts only.
 #[cfg(feature = "ridtap")]
-mod ridtap; #[cfg(all(feature = "evtime", not(feature = "cm5")))] mod evtime; // bench T-1: time with a bound, a self-test only
+mod ridtap; #[cfg(all(feature = "evtime", not(feature = "cm5")))] mod evtime; #[cfg(feature = "sensorsvc")] mod sensorsvc; // evtime: bench T-1, a self-test only
 // Storage K6 / K7 / K8 (bench): the EL0 storage service's event loop, datagrams and block requests. On the CM5 el0-stor
 // runs in the fourth private block of its own address space (arch `storwin`, 0x1_4060_0000); its gates run after the
 // lansvc self-test there (`storsvc::cm5_gates`). This block keeps its line count, so later lines do not move.

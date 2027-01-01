@@ -1200,6 +1200,9 @@ pub mod httplensabi;
 /// runs `os/rf/rid-ingest`. The host tests always build it.
 #[cfg(any(test, feature = "ridtap"))]
 pub mod ridtap;
+/// Backlog I-1 / I-2 (bench only): the call ABI of the sensor-ingest service, a second instance of `el0-ridtap`.
+#[cfg(any(test, feature = "ridtap"))]
+pub mod sensorsvc;
 /// The EL0 storage service's call ABI (bench feature `storsvc`): the event loop of
 /// `docs/storage/kernel-interface-requirements.md` K6 / K7 / K8. The host tests always build it.
 #[cfg(any(test, feature = "storsvc"))]

@@ -203,6 +203,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hal"
+version = "0.0.26"
+dependencies = [
+ "boot-abi",
+]
+
+[[package]]
 name = "hsp-link"
 version = "0.0.26"
 dependencies = [
@@ -232,10 +239,13 @@ dependencies = [
  "boot-abi",
  "ed25519-compact",
  "getrandom",
+ "hal",
  "hsp-link",
  "hsp-wire",
  "htp-noise",
  "htp-wire",
+ "sensor-ingest",
+ "sensor-unit",
 ]
 
 [[package]]
@@ -384,6 +394,25 @@ name = "semver"
 version = "1.0.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
+
+[[package]]
+name = "sensor-command"
+version = "0.0.26"
+dependencies = [
+ "sensor-ingest",
+]
+
+[[package]]
+name = "sensor-ingest"
+version = "0.0.26"
+
+[[package]]
+name = "sensor-unit"
+version = "0.0.26"
+dependencies = [
+ "sensor-command",
+ "sensor-ingest",
+]
 
 [[package]]
 name = "sha2"

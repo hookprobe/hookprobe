@@ -373,6 +373,11 @@ ridtap = ["hal/ridtap", "arch-aarch64/ridtap", "dep:rid-ingest"]
 # os/rf/evidence-time against a clock made to drift, with made-up figures. The kernel's time and records are not touched.
 # Gate [P-evtime].
 evtime = ["dep:evidence-time"]
+# BENCH, QEMU only, never shipped (backlog I-1 / I-2): datagrams of ONE simulated sensor unit (UDP 7661 on the Mission Control
+# loop) to the sensor-ingest service, a second instance of el0-ridtap in its own address space (htp-noise channel,
+# os/rf/sensor-ingest). TEST keys; counts only; decides nothing (src/sensorsvc.rs). Run by
+# tools/build/htp-probe/sensor-ingest-qemu.py.
+sensorsvc = ["ridtap", "mcserve", "hal/storsvc"]
 # BENCH ONLY (ADR 0089 D3, Proposed; K-NIR KN-1..KN-4): hal::svcdeps (needs between probes) and the service-level
 # probes in kernel/src/svcprobe.rs + wandns.rs, with the [P-svcdeps] / [P-wandns] rows in mc-e2e
 # (HEQK_MCE2E_FEATX=svcdeps). Nothing in the AP loop uses it yet; never in the shipping flavour.

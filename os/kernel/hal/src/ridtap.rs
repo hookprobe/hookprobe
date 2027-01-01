@@ -240,9 +240,10 @@ pub const BASE_QEMU: usize = 0xBF00_0000;
 /// The upper half of the third private 2 MiB block (`mmu_cm5::AS_WINDOW` with arch `httplens`, which `ridtap` turns
 /// on). `el0-httplens` ends in the lower half.
 pub const BASE_CM5: usize = 0x1_4050_0000;
-pub const IMAGE_MAX: usize = 0x2_0000;
+/// Room for the sensor-ingest service too (`hal::sensorsvc`): its channel's cryptography is most of the image and the stack.
+pub const IMAGE_MAX: usize = 0x6_0000;
 pub const STACK_OFF: usize = IMAGE_MAX;
-pub const STACK_SIZE: usize = 0x8000;
+pub const STACK_SIZE: usize = 0x1_8000;
 pub const IO_OFF: usize = STACK_OFF + STACK_SIZE;
 pub const IO_SIZE: usize = 0x1000;
 pub const WINDOW_END: usize = IO_OFF + IO_SIZE;
