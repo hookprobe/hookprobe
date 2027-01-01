@@ -239,7 +239,7 @@ fn refused(r: st::Refusal) -> &'static str {
 }
 
 /// What every change asks for: the session was checked before, and this is the owner's own page.
-fn own_page(c: &Ctx) -> Result<[u8; 4], &'static str> {
+pub fn own_page(c: &Ctx) -> Result<[u8; 4], &'static str> {
     if !crate::actionapi::origin_ok(c.origin, c.host) {
         return Err("origin");
     }

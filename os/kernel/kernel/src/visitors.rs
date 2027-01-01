@@ -68,16 +68,16 @@ pub struct Page {
 }
 
 impl Website {
-    /// Proves the package, starts the page server with its front, and serves it. After an error everything is as it was, and what was served
-    /// goes on. `front` has [`FRONT`] bytes.
-    pub fn open<M: Medium + ?Sized>(m: &M, store: &mut Store, c: Checked, front: &'static mut [u8], room: &mut [u8]) -> Result<Self, Not> {
+    /// Proves the package, starts the page server with its front, and serves it. One that has just come in is named now, for this start and the
+    /// next ones. After an error everything is as it was, and what was served goes on. `front` has [`FRONT`] bytes.
+    pub fn open<M: Medium + ?Sized>(m: &mut M, store: &mut Store, c: Checked, front: &'static mut [u8], room: &mut [u8]) -> Result<Self, Not> {
         let site = proven(m, &c, front, room).map_err(Not::Package)?;
         if site.names().next().is_none() {
             return Err(Not::NoName);
         }
         let program = apps::built_in(PROGRAM, site.front(), IO_PAGES).map_err(Not::Program)?;
         let mut w = Self { site, program };
-        if let Err(why) = store.serve(m, c) {
+        if let Err(why) = store.name(m, c).and_then(|c| store.serve(m, c)) {
             w.end();
             return Err(Not::Store(why));
         }
@@ -147,6 +147,11 @@ impl Page {
             return Err(Refusal::Damaged);
         }
         Ok(Some(piece))
+    }
+
+    /// The generation of the website that it belongs to.
+    pub fn version(&self) -> u64 {
+        self.held.package().version
     }
 
     pub fn end(self, store: &mut Store) {

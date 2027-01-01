@@ -73,6 +73,14 @@ struct Doors {
     door: [Door; DOORS],
     guest: [Guest; GUESTS],
     site: Option<Website>,
+    /// The one before it, until its page server has ended.
+    old: Option<Website>,
+    /// Which of the two fronts `site` has.
+    front: usize,
+    /// A page of `site` went out whole: nothing older may come back.
+    works: bool,
+    /// The generation of `site`.
+    version: u64,
     tokens: u32,
     filled: i64,
 }
@@ -82,6 +90,10 @@ static mut ALL_DOORS: Doors = Doors {
     door: [Door::Free; DOORS],
     guest: [const { Guest { door: None, done: false, news: false, got: 0, since: 0, moved: 0, out: None } }; GUESTS],
     site: None,
+    old: None,
+    front: 0,
+    works: false,
+    version: 0,
     tokens: BURST,
     filled: 0,
 };
@@ -89,7 +101,7 @@ static mut RX: [[u8; TCP_RX]; DOORS] = [[0; TCP_RX]; DOORS];
 static mut TX: [[u8; TCP_TX]; DOORS] = [[0; TCP_TX]; DOORS];
 static mut INPUT: [[u8; IN]; GUESTS] = [[0; IN]; GUESTS];
 static mut HEADS: [[u8; ANSWER_MAX]; GUESTS] = [[0; ANSWER_MAX]; GUESTS];
-static mut FRONTS: [u8; FRONT] = [0; FRONT];
+static mut FRONTS: [[u8; FRONT]; 2] = [[0; FRONT]; 2];
 static mut DESK: [u8; ROOM] = [0; ROOM];
 
 /// Core 0 only, and never kept over a call from outside.
@@ -240,6 +252,7 @@ impl Doors {
                     Ok(Some(piece)) => send(th, s, g, piece, secs),
                     Ok(None) => {
                         if let Some(page) = out.page.take() {
+                            self.works |= page.version() == self.version;
                             page.end(store);
                         }
                         continue;
@@ -274,9 +287,44 @@ impl Doors {
         }
     }
 
+    /// Proves this one and shows it from now on. After an error the one before it is still shown.
+    fn show<M: hal::pagestore::Medium>(&mut self, disk: &mut M, store: &mut hal::pagestore::Store, c: hal::pagestore::Checked) -> Result<(), crate::visitors::Not> {
+        let (version, other) = (c.package().version, 1 - self.front);
+        // SAFETY: core 0. `site` reads from the other one, and `old` has ended before anybody comes here
+        let front = unsafe { &mut *core::ptr::addr_of_mut!(FRONTS[other]) };
+        let w = Website::open(disk, store, c, front, desk())?;
+        for name in w.names() {
+            kprint!(" [SITE] {}: generation {}\n", name, version);
+        }
+        crate::siteapi::shows(version, w.names());
+        self.old = self.site.replace(w);
+        (self.front, self.works, self.version) = (other, false, version);
+        Ok(())
+    }
+
+    /// What the owner brings, a step at a time.
+    fn news(&mut self, now: i64) {
+        if core::mem::replace(&mut self.works, false) {
+            if let Some((store, mut disk)) = clouddisk::website_writing() {
+                let _ = store.worked(&mut disk); // writes once for each website
+            }
+        }
+        if self.old.as_mut().is_some_and(|w| !w.end()) {
+            return;
+        }
+        self.old = None;
+        if let Some((c, session)) = crate::siteapi::step(desk(), now as u64) {
+            let version = c.package().version;
+            let r = match clouddisk::website_writing() {
+                Some((store, mut disk)) => self.show(&mut disk, store, c),
+                None => Err(crate::visitors::Not::Store(hal::pagestore::Refusal::Disk)),
+            };
+            crate::siteapi::over(version, r, session, now as u64);
+        }
+    }
+
     /// The website that lies on the data disk, proven from its first byte to its last. One that is not right gives way to the one before it.
     fn open_site(&mut self) {
-        let front = || unsafe { &mut *core::ptr::addr_of_mut!(FRONTS) };
         if !crate::sitepages::has_key() {
             kprint!(" [SITE] this image has no key for pages: no website\n");
             return; // and nothing on the disk is called wrong for that
@@ -284,7 +332,7 @@ impl Doors {
         #[cfg(feature = "sitegate")]
         bring_test_site();
         for _ in 0..3 {
-            let Some((store, disk)) = clouddisk::website() else { return };
+            let Some((store, mut disk)) = clouddisk::website() else { return };
             let found = store.table(&disk).map(|t| store.check(&t));
             let why = match found {
                 Ok(None) => return kprint!(" [SITE] no website on the data disk yet\n"),
@@ -297,17 +345,8 @@ impl Doors {
                             Err(why) => break Err(crate::visitors::Not::Store(why)),
                         }
                     };
-                    match whole.and_then(|c| { let v = c.package().version; Website::open(&disk, store, c, front(), desk()).map(|w| (w, v)) }) {
-                        Ok((w, version)) => {
-                            for name in w.names() {
-                                kprint!(" [SITE] {}: generation {}\n", name, version);
-                            }
-                            self.site = Some(w);
-                            if let Some((store, mut disk)) = clouddisk::website_writing() {
-                                let _ = store.worked(&mut disk);
-                            }
-                            return;
-                        }
+                    match whole.and_then(|c| self.show(&mut disk, store, c)) {
+                        Ok(()) => return,
                         Err(why) => why,
                     }
                 }
@@ -382,6 +421,7 @@ impl McNode {
             self.door(t, d, now, secs);
         }
         self.give_way(t, now, secs);
+        t.news(now);
     }
 
     fn door(&mut self, t: &mut Doors, d: usize, now: i64, secs: u64) {

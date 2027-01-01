@@ -22,11 +22,21 @@ if [ -z "${HEQK_EFI:-}" ]; then
   HEQK_FEATURES=cloud,mcserve,wpa3,$([ "${SITE:-0}" = 1 ] && echo sitegate || echo vmgate) BOOT=0 "$HERE/boot-heqk.sh" "$OUT/build"
   HEQK_EFI=$OUT/build/efiboot/aarch64-unknown-uefi/release/efiboot.efi
 fi
-MKDISK_BOOT_MB=64 "$HERE/mkdisk.sh" "$OUT/image" "$HEQK_EFI" >/dev/null
+OWNER=()
+if [ "${SITE:-0}" = 1 ]; then   # an owner for this test, who brings a website
+  python3 -I - "$OUT" <<'PY'
+import hashlib, os, secrets, sys
+salt, key = os.urandom(16), "GATE" + secrets.token_hex(12)
+open(f"{sys.argv[1]}/owner.key", "w").write(key)
+open(f"{sys.argv[1]}/OWNER.TXT", "w").write(f"HQOWN1 {salt.hex()} {hashlib.sha256(salt + key.encode()).hexdigest()}".ljust(127) + "\n")
+PY
+  OWNER=("$OUT/OWNER.TXT")
+fi
+MKDISK_BOOT_MB=64 "$HERE/mkdisk.sh" "$OUT/image" "$HEQK_EFI" ${OWNER[@]+"${OWNER[@]}"} >/dev/null
 cp "$OUT/image.img" "$OUT/cert.img"
 rm -f "$OUT/data.img"; truncate -s 10243M "$OUT/data.img"   # the smallest that is laid out; empty space costs nothing
 exec python3 -I - "$HERE/run-oci-a1.sh" "$OUT" "${CERT_PORT:-18443}" <<'PY'
-import atexit, codecs, glob, hashlib, os, re, shutil, signal, socket, ssl, subprocess, sys, threading, time
+import atexit, codecs, glob, hashlib, json, os, re, shutil, signal, socket, ssl, subprocess, sys, threading, time
 run, out, port = sys.argv[1], sys.argv[2], int(sys.argv[3])
 os.chdir(out)
 WAIT = int(os.environ.get("WAIT", "600"))
@@ -213,6 +223,95 @@ def website(when):
     step(f"PASS {when}: the website and Mission Control, each under its own name and not under the other's")
 
 
+class Owner:
+    """Mission Control's own page, signed in."""
+
+    def __init__(self, name):
+        self.name, self.key, self.more = name, open("owner.key").read(), ""
+        self.t = reach(name)
+        self.more = "Cookie: " + re.search(r"hq_session=\w+", self.post("/api/login", f"token={self.key}", raw=True)).group(0) + "\r\n"
+        self.more += f"Origin: https://{name}\r\nX-HQ-CSRF: {self.get('/api/session')['csrf']}\r\n"
+
+    def get(self, path):
+        for _ in range(2):   # an idle connection may have been closed
+            try:
+                status, body = ask(self.t, path, self.name, self.more)
+                assert status == 200, (path, status, body)
+                return json.loads(body)
+            except (OSError, AssertionError):
+                self.t = reach(self.name)
+        sys.exit(f"[cert-gate] FAIL: no answer for {path}")
+
+    def post(self, path, body, raw=False):
+        body = body if isinstance(body, bytes) else body.encode()
+        self.t.sendall(f"POST {path} HTTP/1.1\r\nHost: {self.name}\r\n{self.more}Content-Length: {len(body)}\r\n\r\n".encode() + body)
+        got = b""
+        while b"\r\n\r\n" not in got:
+            d = self.t.recv(4096)
+            assert d, f"no answer for {path}: {got!r}"
+            got += d
+        head, body = got.split(b"\r\n\r\n", 1)
+        if raw:
+            self.t.close()
+            self.t = reach(self.name)
+            return head.decode()
+        n = int(re.search(rb"(?i)content-length: (\d+)", head).group(1))
+        while len(body) < n:
+            body += self.t.recv(4096)
+        if b"connection: close" in head.lower():   # after so many requests
+            self.t.close()
+            self.t = reach(self.name)
+        return json.loads(body)
+
+    def bring(self, file, generation, change=lambda b: b):
+        """A website, as Mission Control will send it; how it ended."""
+        b = change(file)
+        u = self.post("/api/site/begin", f"size={len(b)}&generation={generation}&owner_key={self.key}")
+        if not u["ok"]:
+            return u["refused"]
+        for at in range(0, len(b), u["chunk_max"]):
+            r = self.post(f"/api/site/chunk?id={u['id']}&off={at}", b[at:at + u["chunk_max"]])
+            assert r["ok"], r
+        r = self.post("/api/site/finish", f"id={u['id']}")
+        assert r["ok"], r
+        for _ in range(100):
+            s = self.get("/api/site")
+            if not s["coming"]:
+                assert s["last"]["generation"] == generation, s
+                return s["last"]["why"]
+            time.sleep(0.3)
+        sys.exit("[cert-gate] FAIL: the check of a website does not end")
+
+
+def update():
+    """The owner brings the next website; nothing else gets in, and visitors always have one."""
+    www = "site.example.org"
+    made = os.path.dirname(glob.glob("build/kernel/**/out/pages/two", recursive=True)[0])
+    one, two, other = (open(os.path.join(made, f), "rb").read() for f in ("one", "two", "other"))
+    o = Owner("a.example.org")
+    assert o.get("/api/site")["shown"] == {"generation": 1, "names": ["www.example", www]}, o.get("/api/site")
+    with reach("a.example.org") as t:
+        assert ask(t, "/api/site", "a.example.org")[0] == 401, "what is shown, for somebody who is not signed in"
+    for what, file, generation, change, want in (
+            ("another key", other, 3, lambda b: b, "not signed with the key"), ("another number", two, 7, lambda b: b, "generation is not the one"),
+            ("a page with one other letter", two, 2, lambda b: b[:-1] + bytes([b[-1] ^ 1]), "a page is not the one"), ("the same again", one, 1, lambda b: b, "a later one is shown")):
+        said = o.bring(file, generation, change)
+        assert said and want in said, (what, said)
+        assert o.get("/api/site")["shown"]["generation"] == 1, what
+    u = o.post("/api/site/begin", f"size={len(two)}&generation=2&owner_key={o.key}")
+    assert o.post("/api/site/begin", f"size={len(two)}&generation=2&owner_key={o.key}")["replaced"], "an upload was given up without a word"
+    assert not o.post(f"/api/site/chunk?id={u['id']}&off=0", b"x")["ok"], "a piece for the upload that was given up"
+    assert o.post("/api/site/begin", f"size={len(two)}&generation=2&owner_key=wrong")["refused"] == "re-authentication failed"
+    # a visitor who stays on the line while it changes
+    with reach(www) as t:
+        assert ask(t, "/", www)[0] == 200
+        said = o.bring(two, 2)
+        assert said is None, said
+        assert ask(t, "/", www)[0] == 200, "the visitor on the line lost the website"
+    assert o.get("/api/site")["shown"]["generation"] == 2
+    step("PASS the owner brings the next website over HTTPS; one with another key, another number or one changed letter is refused, and the old one stays")
+
+
 def crowd():
     """Visitors who ask nothing, and connections that say nothing."""
     www, control = "site.example.org", "a.example.org"
@@ -299,6 +398,7 @@ if SITE:
     m.until(r"\[SITE\] site\.example\.org: generation 1")
     website("with the first certificate")
     crowd()
+    update()
 m.stop()
 
 m = Machine(2)
@@ -310,6 +410,7 @@ assert served("www.example.org", "authority.crt") == one, "another certificate a
 step("PASS after a restart: the same key, the same certificate, HTTPS from the start")
 if SITE:
     website("after a restart")
+    assert "generation 2" in m.text and "generation 1" not in m.text, "the old website after a restart"
 m.stop()
 
 m = Machine(3)
