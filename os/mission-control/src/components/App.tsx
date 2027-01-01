@@ -17,6 +17,7 @@ import { setProView } from '../store/layer';
 import { sourceText } from '../store/sourceName';
 import { dnsLive, startDnsLive } from '../store/dnsLive';
 import { devices } from '../store/obsLive';
+import { targetText } from '../store/deviceNames';
 import { queueKnown, queueStatus, toReview } from '../store/investigateLive';
 import { protectiveActions, refreshActions } from '../store/actions';
 import { startStory, todayEvents, hhmm, storySource } from '../store/story';
@@ -224,7 +225,7 @@ const App: Component = () => {
             <p class="l0-label">Protective actions in force</p>
             <Show when={handled().length > 0} fallback={<p class="l0-muted">None right now. Every action expires on its own.</p>}>
               <For each={handled()}>{(a) => (
-                <p>{a.kind.replace('_', ' ')} · <span class="l0-num" style={{ 'font-weight': 500 }}>{a.target}</span>
+                <p>{a.kind.replace('_', ' ')} · <span class="l0-num" style={{ 'font-weight': 500 }}>{targetText(devices(), a.target)}</span>
                   {a.expires_in_s ? ` · ${Math.ceil(a.expires_in_s / 60)} min left` : ''}</p>
               )}</For>
             </Show>

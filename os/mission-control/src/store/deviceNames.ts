@@ -86,6 +86,18 @@ export function whoAt(devices: Rows, ip: string, at?: number | null): string {
   return name ? `${name} · ${ip}` : ip;
 }
 
+/**
+ * What an action is about (`target` of `/api/actions`: a hardware address, an address, a domain or an incident), for a list: with the
+ * name of the device when one is known. A hardware address is always the same device. An address is the device that has it now, which is
+ * right for an action in force; `past`, for the record of actions, leaves it alone, because the row has no time.
+ */
+export function targetText(devices: readonly (Nameable & Pick<DeviceRow, 'ip'> & Partial<Pick<DeviceRow, 'mac'>>)[], target: string, past = false): string {
+  const mac = target.toLowerCase();
+  const device = devices.find((d) => d.mac?.toLowerCase() === mac) ?? (past ? undefined : devices.find((d) => d.ip === target));
+  const name = named(device)?.name;
+  return name ? `${name} · ${target}` : target;
+}
+
 /** Who a detection is about, for a list. A source that is no IPv4 address of this network is said as before (`sourceText`). */
 export const detectionSource = (devices: Rows, d: Pick<DetectionRow, 'src_ip' | 'ts' | 'src_device'>): string =>
   (d.src_device || !d.src_ip || standIn(d.src_ip) ? sourceText(d.src_ip, d.src_device) : whoAt(devices, d.src_ip, d.ts));

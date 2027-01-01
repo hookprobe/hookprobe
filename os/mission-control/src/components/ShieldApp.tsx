@@ -27,7 +27,7 @@ import { dnsLive, startDnsLive, VERDICT_LABEL, QTYPE, type DnsLive, dnsState, dn
 import { actionsView, protectiveActions, refreshActions, promptAndRun, revokeAction } from '../store/actions';
 import { setCopilotOpen, substrate } from '../store/mock';
 import { devices, refetch as refetchDevices } from '../store/obsLive';
-import { holderAt, named } from '../store/deviceNames';
+import { holderAt, named, targetText } from '../store/deviceNames';
 import AppShell from './AppShell';
 import { dnsAudit, blockSource, type DnsLiveX } from '../store/explain';
 import PageHeader from './PageHeader';
@@ -354,9 +354,9 @@ const ShieldLive: Component<{ d: DnsLive }> = (props) => {
             <For each={protectiveActions()}>
               {(a) => (
                 <li class="shield-list-row">
-                  <span class="shield-domain">{a.kind.replace('_', ' ')} · {a.target}</span>
+                  <span class="shield-domain">{a.kind.replace('_', ' ')} · {targetText(devices(), a.target)}</span>
                   <span>{a.expires_in_s ? `${Math.ceil(a.expires_in_s / 60)} min left` : 'in force'}</span>
-                  <button class="shield-remove" onClick={async () => setMsg(await revokeAction(a))}>End now</button>
+                  <button class="shield-remove" onClick={async () => setMsg(await revokeAction(a, targetText(devices(), a.target)))}>End now</button>
                 </li>
               )}
             </For>
@@ -365,7 +365,7 @@ const ShieldLive: Component<{ d: DnsLive }> = (props) => {
         <Show when={(actionsView()?.audit.length ?? 0) > 0}>
           <ul class="shield-list" aria-label="Audit log, newest first">
             <For each={actionsView()!.audit.slice(0, 15)}>
-              {(x) => <li class="shield-list-row"><span>{x.kind.replace('_', ' ')} · {x.target}</span><span>{x.ok ? 'accepted' : `refused: ${x.result}`} · "{x.reason}" · session {x.session}</span></li>}
+              {(x) => <li class="shield-list-row"><span>{x.kind.replace('_', ' ')} · {targetText(devices(), x.target, true)}</span><span>{x.ok ? 'accepted' : `refused: ${x.result}`} · "{x.reason}" · session {x.session}</span></li>}
             </For>
           </ul>
         </Show>

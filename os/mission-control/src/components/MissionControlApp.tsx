@@ -22,6 +22,7 @@ import { queueKnown, queueStatus, startInvestigateLive, toReview } from '../stor
 import { detections, engines, startDetectLive } from '../store/detectLive';
 import { actionsView, protectiveActions, refreshActions } from '../store/actions';
 import { devices } from '../store/obsLive';
+import { targetText } from '../store/deviceNames';
 import { networkView, startNetworkLive } from '../store/networkLive';
 import { startStory, storyEvents, hhmm } from '../store/story';
 import { CAMERA, SAMPLE_AT, sampleWhen } from '../store/sampleClock';
@@ -198,8 +199,8 @@ const MissionControlApp: Component = () => {
             <span class="l0-label">Autonomous actions</span>
             <Show when={sample()} fallback={
               <Show when={actions().length + audit().length > 0} fallback={<span class="pcard-note">No protective actions recorded since start-up.</span>}>
-                <For each={actions()}>{(a) => <span class="prow"><span>{a.kind.replace('_', ' ')} · {a.target}</span><span>{a.expires_in_s ? `${Math.ceil(a.expires_in_s / 60)} min left` : 'in force'}</span></span>}</For>
-                <For each={audit()}>{(a) => <span class="prow"><span>{a.kind.replace('_', ' ')} · {a.target}</span><span>why: {a.reason}</span></span>}</For>
+                <For each={actions()}>{(a) => <span class="prow"><span>{a.kind.replace('_', ' ')} · {targetText(devices(), a.target)}</span><span>{a.expires_in_s ? `${Math.ceil(a.expires_in_s / 60)} min left` : 'in force'}</span></span>}</For>
+                <For each={audit()}>{(a) => <span class="prow"><span>{a.kind.replace('_', ' ')} · {targetText(devices(), a.target, true)}</span><span>why: {a.reason}</span></span>}</For>
               </Show>
             }>
               <span class="prow"><span>Isolated Kitchen camera (you approved)</span><span>why →</span></span>

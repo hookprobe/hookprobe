@@ -17,6 +17,8 @@ import { substrate, deviceStats } from '../store/mock';
 import { healthChecked, degraded } from '../store/health';
 import { capList } from '../store/capabilities';
 import { actionsView, refreshActions, NoAnswer, post, whyFailed } from '../store/actions';
+import { devices, readDevices } from '../store/obsLive';
+import { targetText } from '../store/deviceNames';
 import { ownerRules, refreshOwnerRules } from '../store/ownerRules';
 import { uploadView, refreshUploads, uploadPack, rollbackPack, PACK_LABEL, CONNECTIVITY, type UploadStep } from '../store/packUpload';
 import { fetchPlannerStatus, type PlannerStatus } from '../store/plannerApi';
@@ -70,7 +72,7 @@ const AdministrationApp: Component = () => {
   const [erase, setErase] = createSignal('');
 
   onMount(() => {
-    void refreshActions(); void refreshOwnerRules(); void refreshUploads(); void refreshSystem(); startNetworkLive();
+    void refreshActions(); void readDevices(); void refreshOwnerRules(); void refreshUploads(); void refreshSystem(); startNetworkLive();
     void fetchPlannerStatus().then(setPlanner).catch(() => setPlanner('unreachable'));
   });
 
@@ -282,7 +284,7 @@ const AdministrationApp: Component = () => {
               <div class="pcard">
                 <p class="l0-label">Actions (accepted and refused)</p>
                 <Show when={(actionsView()?.audit.length ?? 0) > 0} fallback={<p class="pcard-note">{sample() ? 'isolate · Kitchen camera · accepted · "malware contact"' : 'No actions recorded since start-up.'}</p>}>
-                  <For each={actionsView()!.audit.slice(0, 30)}>{(a) => <span class="prow"><span>{a.kind.replace('_', ' ')} · {a.target} · "{a.reason}"</span><span>{a.ok ? 'accepted' : `refused: ${a.result}`} · {a.session}</span></span>}</For>
+                  <For each={actionsView()!.audit.slice(0, 30)}>{(a) => <span class="prow"><span>{a.kind.replace('_', ' ')} · {targetText(devices(), a.target, true)} · "{a.reason}"</span><span>{a.ok ? 'accepted' : `refused: ${a.result}`} · {a.session}</span></span>}</For>
                 </Show>
               </div>
               <div class="pcard">

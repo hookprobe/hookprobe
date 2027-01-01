@@ -59,13 +59,13 @@ export function runAction(kind: Kind, target: string, ttlS: number, reason: stri
 }
 
 /** End one action now. Returns a message for the page. What lets traffic flow again is asked about first; the end of an
- *  exception in Shield only protects more. The device takes the end without the password (`actionapi.rs`, `revoke`). */
-export async function revokeAction(a: ActiveAction): Promise<string> {
-  const opens = a.kind === 'isolate' ? { title: 'Let this device back in?', body: `${a.target} gets the access of its zone again, at once.` }
-    : a.kind === 'hold_ip' ? { title: 'Let this address through again?', body: `Traffic between your network and ${a.target} flows again, at once.` } : null;
+ *  exception in Shield only protects more. `who`: how the page names the target (`targetText`). The device takes the end without the password (`actionapi.rs`, `revoke`). */
+export async function revokeAction(a: ActiveAction, who = a.target): Promise<string> {
+  const opens = a.kind === 'isolate' ? { title: 'Let this device back in?', body: `${who} gets the access of its zone again, at once.` }
+    : a.kind === 'hold_ip' ? { title: 'Let this address through again?', body: `Traffic between your network and ${who} flows again, at once.` } : null;
   if (opens && !(await approve({ ...opens, confirm: 'End now', destructive: true }))) return 'Cancelled.';
   const r = await said(post('/api/actions/revoke', { id: String(a.id) }));
-  return r.ok ? `Ended ${a.kind.replace('_', ' ')} on ${a.target}.` : refusal(r);
+  return r.ok ? `Ended ${a.kind.replace('_', ' ')} on ${who}.` : refusal(r);
 }
 
 /** What a hold does, and why it is not offered for a source without an IPv4 address (`actionapi.rs` refuses it: "target"). */

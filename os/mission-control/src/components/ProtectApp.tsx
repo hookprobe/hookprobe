@@ -19,6 +19,8 @@ import { substrate } from '../store/mock';
 import { CAMERA } from '../store/sampleClock';
 import { healthChecked } from '../store/health';
 import { protectiveActions, refreshActions, revokeAction } from '../store/actions';
+import { devices, readDevices } from '../store/obsLive';
+import { targetText } from '../store/deviceNames';
 import { ownerRules, refreshOwnerRules, noEffect, lanExceptions, refreshLanExceptions, KIND_LABEL, NEW_DEVICES_KIND, type OwnerChange, type OwnerKind } from '../store/ownerRules';
 import { enforcement, intel, refreshProtect } from '../store/protectLive';
 import AppShell from './AppShell';
@@ -53,6 +55,7 @@ const ProtectApp: Component = () => {
   onMount(() => {
     const tick = () => { void refreshProtect(); void refreshActions(); void refreshOwnerRules(); void refreshLanExceptions(); };
     tick();
+    void readDevices();
     const t = setInterval(tick, 10_000);
     onCleanup(() => clearInterval(t));
   });
@@ -152,11 +155,11 @@ const ProtectApp: Component = () => {
               <Show when={active().length > 0} fallback={<p class="pcard-note">No temporary actions in force.</p>}>
                 <For each={active()}>{(a) => (
                   <span class="prow" style={{ 'align-items': 'center' }}>
-                    <span>{a.kind.replace('_', ' ')} · {a.target}</span>
+                    <span style={{ 'overflow-wrap': 'anywhere' }}>{a.kind.replace('_', ' ')} · {targetText(devices(), a.target)}</span>
                     <span style={{ display: 'flex', gap: '8px', 'align-items': 'center' }}>
                       {a.expires_in_s ? `${Math.ceil(a.expires_in_s / 60)} min left` : 'in force'}
                       <button class="hp-btn" style={{ 'min-height': '32px' }} disabled={sample()} title={sample() ? 'Preview: no device is answering' : undefined}
-                        onClick={async () => setMsg(await revokeAction(a))}>End now</button>
+                        onClick={async () => setMsg(await revokeAction(a, targetText(devices(), a.target)))}>End now</button>
                     </span>
                   </span>
                 )}</For>
