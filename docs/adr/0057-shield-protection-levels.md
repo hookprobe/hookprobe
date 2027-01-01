@@ -26,7 +26,9 @@ classification *source* the operator controls and anyone can inspect: it is the 
 | newly observed / uncertain (DGA score, unknown) | observe | observe | observe |
 
 `off` (G22) blocks no ordinary category for that device; malware / phishing still block (D4), as they do
-through a session pause. The network default is `balanced`, so today's behaviour is unchanged. A device whose
+through a session pause. The owner's own block of a name (ADR 0055 `shield_block`) also holds with `off`: it is
+the owner's explicit choice, not a list (operator 2027-01-01). A session pause (ADR 0053, one hour at most)
+still lifts it for its time. The network default is `balanced`, so today's behaviour is unchanged. A device whose
 profile is `standard` (or that is unlisted) follows the network default; an explicit `relaxed | balanced |
 strict` does not. The device-level `strict` also blocks encrypted DNS / Private Relay (G22); the network
 `#! level=strict` changes categories only (encrypted DNS keeps its own `#! encrypted_dns=` directive).
