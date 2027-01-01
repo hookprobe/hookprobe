@@ -14,7 +14,7 @@
  * Only the first is somebody's decision. The others are the device's own word or the gateway's guess, and any device can send
  * any name. Every page takes the first of the five that the row has, in this order, so a device has one name everywhere.
  */
-import type { DetectionRow, DeviceRow } from './api';
+import type { DetectionRow, DeviceRow, IncidentRow } from './api';
 import { sourceText, standIn } from './sourceName.ts';
 
 export type NameBasis = 'label' | 'announced' | 'hostname' | 'announced_model' | 'model';
@@ -110,3 +110,14 @@ export function incidentSource(devices: Rows, ip: string, times: readonly number
 }
 /** Said of an incident when `incidentSource` finds a new lease. */
 export const INCIDENT_NEW_LEASE = 'Whether all of these were one device is not known: the address got a new lease after the oldest of them.';
+
+/**
+ * How many detections the device counts for an incident of its list. A row of `GET /api/incidents` has no number of its own:
+ * heqk writes it at the end of the title, "… from 10.99.0.7 (3 detections)" (`render_incidents` in `mcstate.rs`, read on
+ * 2027-01-01). A title without it, or one that came cut, gives no number here, and then a lease names nobody.
+ */
+export const countInTitle = (title: string): number => Number(/ \((\d+) detections\)$/.exec(title)?.[1] ?? Infinity);
+
+/** Who an incident of the list is about: `incidentSource`, from the detections that this page holds. */
+export const incidentRowSource = (devices: Rows, detections: readonly Pick<DetectionRow, 'src_ip' | 'ts'>[], i: Pick<IncidentRow, 'device_ip' | 'title'>): { text: string; newLease: boolean } =>
+  incidentSource(devices, i.device_ip, detections.filter((d) => d.src_ip === i.device_ip).map((d) => d.ts), countInTitle(i.title));
