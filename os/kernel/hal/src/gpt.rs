@@ -125,7 +125,7 @@ pub fn find<D: BlockDev>(dev: &D, kind: &[u8; 16]) -> Result<Option<Part>, &'sta
 
 /// Sectors of a MiB.
 pub const MIB: u64 = 2048;
-const PROGRAMS_MIB: u64 = 2048;
+pub(crate) const PROGRAMS_MIB: u64 = 2048;
 const RECORDS_MIB: u64 = 8192;
 /// The smallest disk that is laid out: the table, the secret, programs, records, and room for the second table.
 pub const SMALLEST_MIB: u64 = 1 + 1 + PROGRAMS_MIB + RECORDS_MIB + 1;

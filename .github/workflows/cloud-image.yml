@@ -17,6 +17,7 @@ on:
       - "os/kernel/arch-aarch64/src/virtio_*.rs"
       - "os/kernel/hal/src/scsi.rs"
       - "os/kernel/hal/src/gpt.rs"
+      - "os/kernel/hal/src/pagestore.rs"
       - "os/kernel/kernel/src/clouddisk.rs"
       - "os/kernel/kernel/src/vmcert.rs"
 

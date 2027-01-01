@@ -8,8 +8,10 @@
 //! **The data disk** (ADR 0097 A1) holds what only this machine has, so that a new image takes nothing away. It is known by its
 //! partition types alone. heqk makes its table once, on an empty disk, when the owner says so at the serial console.
 //!
-//! **The root secret** (ADR 0097) has a partition of its own there, and that is the only one opened for writing. Everything about
-//! the two copies is in the crate `heqk-rootsecret`; here are only the sectors and the random numbers.
+//! **The root secret** (ADR 0097) has a partition of its own there. Everything about the two copies is in the crate
+//! `heqk-rootsecret`; here are only the sectors and the random numbers.
+//!
+//! **At most one partition is open for writing,** and only while something is written there ([`Writing`]). In between none is.
 //!
 //! The system disk is on purpose not what `VirtioBlk::open()` gives: the self-tests behind `p15-write` write from sector 8192
 //! on, which is inside the boot partition here.
@@ -216,14 +218,23 @@ enum Root {
 }
 /// Core 0 only.
 static mut ROOT: Root = Root::New;
-/// Where its partition begins, once it is open for writing.
-static mut ROOT_FIRST: u64 = 0;
 
-struct Place<'a> {
+/// One partition of the data disk, open for writing for as long as this lives.
+struct Writing<'a> {
     d: &'a mut VirtioScsi,
     first: u64,
 }
-impl rootsecret::Disk for Place<'_> {
+impl<'a> Writing<'a> {
+    fn open(d: &'a mut VirtioScsi, part: &gpt::Part) -> Option<Self> {
+        d.open_writes(part).then_some(Writing { d, first: part.first() })
+    }
+}
+impl Drop for Writing<'_> {
+    fn drop(&mut self) {
+        self.d.close_writes();
+    }
+}
+impl rootsecret::Disk for Writing<'_> {
     fn read(&mut self, at: u64, block: &mut [u8; rootsecret::BLOCK]) -> bool {
         self.d.read_blocks(self.first + at / 512, block).is_ok()
     }
@@ -284,15 +295,14 @@ fn open_root() -> Option<[u8; rootsecret::SECRET]> {
             return None;
         }
     };
-    unsafe { ROOT_FIRST = part.first() };
-    if !d.open_writes(&part) {
+    let Some(mut place) = Writing::open(d, &part) else {
         kprint!(" [ROOT] no secret: its partition cannot be written\n");
         return None;
-    }
+    };
     static mut BLOCK: [u8; rootsecret::BLOCK] = [0; rootsecret::BLOCK];
     let block = unsafe { &mut *core::ptr::addr_of_mut!(BLOCK) };
     let mut secret = [0; rootsecret::SECRET];
-    match rootsecret::open(&mut Place { d, first: part.first() }, random, block, &mut secret) {
+    match rootsecret::open(&mut place, random, block, &mut secret) {
         Ok(how) => {
             kprint!(" [ROOT] {}\n", match how {
                 How::Found => "the secret of this machine is there, both copies good",
@@ -318,10 +328,10 @@ fn open_root() -> Option<[u8; rootsecret::SECRET]> {
 
 /// The place of the certificate, if there is a secret: it stands in the same partition (ADR 0097 D5).
 #[cfg(feature = "mctls")]
-fn beside() -> Option<Place<'static>> {
+fn beside() -> Option<Writing<'static>> {
     root_secret()?;
     match data() {
-        Slot::Open(d) => Some(Place { d, first: unsafe { ROOT_FIRST } }),
+        Slot::Open(d) => gpt::find(d, &gpt::SECRET).ok().flatten().and_then(|part| Writing::open(d, &part)),
         _ => None,
     }
 }
@@ -397,7 +407,7 @@ fn rows() -> bool {
     kprint!(" [P-scsi] {} disk {}:{}, {} MiB, boot partition at sector {} (FAT32 {}), long read = single reads {}, past the end refused {}, write cache {}\n",
         if ok { "PASS" } else { "FAIL" }, u.target, u.lun, d.block_count() / 2048, first, fat, same, past, cache(d));
     #[cfg(feature = "scsigate")]
-    return write_gate(d, data()) & ok & root_gate();
+    return write_gate(d, data()) & ok & root_gate() & pages_gate(data());
     #[cfg(not(feature = "scsigate"))]
     ok
 }
@@ -461,4 +471,131 @@ fn write_gate(system: &mut VirtioScsi, data: &mut Slot) -> bool {
         kprint!(" [P-scsi-write] last command refused: {:#04x}, response {}, status {}, sense {:x}/{:02x}/{:02x}, write cache {}\n", r.command, r.response, r.status, r.sense.0, r.sense.1, r.sense.2, cache(d));
     }
     ok
+}
+
+/// The pages, in the partition for programs (`hal::pagestore`). Reading needs no open partition.
+#[cfg(feature = "scsigate")]
+mod pages {
+    use super::{VirtioScsi, Writing};
+    use hal::{pagestore::Medium, BlockDev, BlockErr};
+
+    pub struct Reading<'a>(pub &'a VirtioScsi);
+    impl Medium for Reading<'_> {
+        fn read(&self, lba: u64, out: &mut [u8]) -> Result<(), BlockErr> {
+            self.0.read_blocks(lba, out)
+        }
+        fn write(&mut self, _: u64, _: &[u8]) -> Result<(), BlockErr> {
+            Err(BlockErr::WriteRefused)
+        }
+        fn flush(&mut self) -> Result<(), BlockErr> {
+            Err(BlockErr::WriteRefused)
+        }
+    }
+    impl Medium for Writing<'_> {
+        fn read(&self, lba: u64, out: &mut [u8]) -> Result<(), BlockErr> {
+            self.d.read_blocks(lba, out)
+        }
+        fn write(&mut self, lba: u64, data: &[u8]) -> Result<(), BlockErr> {
+            self.d.write(lba, data)
+        }
+        fn flush(&mut self) -> Result<(), BlockErr> {
+            self.d.flush()
+        }
+    }
+}
+
+/// `[P-pages]` (feature `scsigate`, QEMU gate only): each start finds the package of the one before, and brings in the next while
+/// that one is read. The bytes say which version they are, in place of a signature. One that is damaged gives way to the one before it.
+#[cfg(feature = "scsigate")]
+fn pages_gate(data: &mut Slot) -> bool {
+    use hal::pagestore::{place, Checked, Medium, Refusal, Store};
+    const LEN: usize = 3 * 1024 * 1024 + 77;
+    const N: usize = 64 * 1024;
+    static mut BUF: [u8; N] = [0; N];
+    let buf = unsafe { &mut *core::ptr::addr_of_mut!(BUF) };
+    let Slot::Open(d) = data else {
+        kprint!(" [P-pages] SKIP no data disk\n");
+        return true;
+    };
+    let Ok(Some(part)) = gpt::find(d, &gpt::PROGRAMS) else {
+        kprint!(" [P-pages] SKIP no partition for programs\n");
+        return true;
+    };
+    if part.last() - part.first() + 1 < place::END {
+        kprint!(" [P-pages] SKIP the partition for programs is small\n");
+        return true;
+    }
+    let byte = |version: u64, at: usize| ((at as u32).wrapping_mul(0x9e37_79b1) >> 11) as u8 ^ version as u8;
+    fn whole(m: &impl Medium, mut c: hal::pagestore::Check, buf: &mut [u8]) -> Result<Checked, Refusal> {
+        loop {
+            if let Some(c) = c.step(m, buf)? {
+                return Ok(c);
+            }
+        }
+    }
+    let mut go = || -> Result<(u64, u32, bool), Refusal> {
+        let (mut s, mut back, mut good) = (Store::new(part.first() + place::PAGES), 0, true);
+        // what a start finds
+        while let Some(c) = s.check(&s.table(&pages::Reading(d))?) {
+            match whole(&pages::Reading(d), c, buf) {
+                Ok(c) => {
+                    s.serve(&pages::Reading(d), c)?;
+                    break;
+                }
+                Err(Refusal::Damaged) => {
+                    back += 1;
+                    s.failed(&mut Writing::open(d, &part).ok_or(Refusal::Disk)?)?;
+                }
+                Err(why) => return Err(why),
+            }
+        }
+        let held = s.hold();
+        let found = held.as_ref().map_or(0, |h| h.package().version);
+        let version = found + 1;
+        // the next one comes, in pieces that are no whole sectors
+        let mut w = Writing::open(d, &part).ok_or(Refusal::Disk)?;
+        let mut i = s.begin(&mut w, version, LEN as u64)?;
+        for at in (0..LEN).step_by(N - 3) {
+            let n = (LEN - at).min(N - 3);
+            for (k, b) in buf[..n].iter_mut().enumerate() {
+                *b = byte(version, at + k);
+            }
+            i.write(&mut w, &buf[..n])?;
+        }
+        let check = i.finish(&mut w)?;
+        let c = whole(&w, check, buf)?;
+        let c = s.name(&mut w, c)?;
+        s.serve(&w, c)?;
+        // no second one while somebody reads from its half
+        good &= held.is_none() || s.begin(&mut w, version + 1, 1).err() == Some(Refusal::Busy);
+        drop(w);
+        good &= d.write(part.first() + place::PAGES, &[0; 512]).is_err();
+        let new = s.hold().ok_or(Refusal::Nothing)?;
+        for h in held.iter().chain([&new]) {
+            let (v, mut at) = (h.package().version, 0);
+            loop {
+                let piece = h.read(&pages::Reading(d), at as u64, buf)?;
+                if piece.is_empty() {
+                    break;
+                }
+                good &= piece.iter().enumerate().all(|(k, b)| *b == byte(v, at + k));
+                at += piece.len();
+            }
+            good &= at == LEN;
+        }
+        Ok((found, back, good))
+    };
+    let (ticks, from) = (crate::clock::freq() / 1000, crate::clock::ticks());
+    let done = go();
+    let ms = (crate::clock::ticks() - from) / ticks.max(1);
+    match done {
+        Ok((found, back, good)) => {
+            kprint!(" [P-pages] {} found version {} after {} damaged; version {} is in and both read back, the disk closed afterwards, {} ms\n", if good { "PASS" } else { "FAIL" }, found, back, found + 1, ms);
+            good
+        }
+        Err(why) => {
+            kprint!(" [P-pages] FAIL {:?}\n", why);
+            false
+        }
+    }
 }
