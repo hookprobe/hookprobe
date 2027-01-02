@@ -1163,6 +1163,7 @@ Names are provisional, to be reconciled with the graph tables.
 | about | the sensor, and for OP-12 the observation, that an operational alert is about | Observed |
 | supported by / contradicted by | what speaks for and against | the writer's (D2 rule 1) |
 | assessed by | the assessment of a detection or hypothesis | `Declared` when the owner made it. Made by a rule, it is a join in the kernel and no edge (A9.1 rule 3) |
+| rests on (exists, D1) | the observations and senders a hypothesis rests on (A9.3 point 7) | Inferred, always |
 | correlated with | two records that may belong together | Inferred, always |
 
 ### A9.3 · How the kinds fit the graph's tables (accepted by the operator 2027-01-02)
@@ -1183,14 +1184,22 @@ in the draft. They are settled like this:
 6. **The quota is one device's share (4,096 edges and 4,096 nodes) for each sensor, with Remote ID senders charged apart,** so that
    made-up senders cannot push out measurements. In the model the undivided share held a quiet scene at one-minute
    windows and a busy one at five. Against made-up senders it was split: 3,072 of each for the sensor and 1,024 of each for the senders.
+7. **A hypothesis rests on the observations that its detections fired on** *(operator, 2027-01-02, added after the first six)*. Its detections are
+   in the kernel (point 2), so an edge to them cannot hold it. *Rests on* stays `Inferred`, and is written only to an observation the graph
+   holds already: a guess brings no measurement into the graph. It is still no support for an assessment (A9.1 rule 3).
 
 **The quota is a starting figure.** The model's scenes are stated, not observed, and nothing was measured on a device. Rule 5 of A9.1
-stands: it is measured before the kinds ship. The model also counted detections as nodes, which point 2 takes out of the graph
-server, so its figures have to be taken again without them.
+stands: it is measured before the kinds ship. The figures in point 6 counted detections as nodes.
+**Taken again without them on 2027-01-02:** the busy scene holds 7,272 nodes and 7,273 edges at one-minute windows (7,610 and 14,370 before), and
+14,032 edges with point 7. With the split it fits three-minute windows, and the quiet scene one-minute windows. In an undivided share an hour of made-up
+senders now keeps new measurements out for a week; with the split, none.
 
 **The figure of point 6 does not fit a second sensor** (K-NIR, 2027-01-02, by sum and not by a run). Normal traffic needs about 5,400 of the 16,384 nodes, and the
 table is meant to hold one misbehaving device with its 4,096 (A2.4). With one sensor at its share that is 13,592; with two it is 17,688, and the home loses part of its
 week. Proposed: one share for all radio sensors together. To be settled, with the measurement, before a second sensor writes to the graph.
+**Run in the model the same day:** one share of 4,096 nodes for everything radio holds the quiet scene at one-minute windows with one to four sensors. The
+busy scene needs 3, 7.5, 10 and 30 minutes with one, two, three and four. Its nodes fit; its edges, up to 5,244, go above one device's 4,096. Each sensor needs a part
+of its own inside the share: a faulty one left a healthy one 21 of 595 observations without it, and all of them with it. Still a proposal.
 
 ## State of the work against D10's gates (2026-12-20)
 
