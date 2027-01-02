@@ -12,7 +12,11 @@ fn package(lines: &str, entries: &[E]) -> Vec<u8> {
 }
 
 fn package_with(lines: &str, list: &str, entries: &[E]) -> Vec<u8> {
-    let (mut table, mut text, mut pages) = (vec![], [lines, list].concat().into_bytes(), vec![]);
+    package_for("", lines, list, entries)
+}
+
+fn package_for(names: &str, lines: &str, list: &str, entries: &[E]) -> Vec<u8> {
+    let (mut table, mut text, mut pages) = (vec![], [lines, list, names].concat().into_bytes(), vec![]);
     for E(path, kind, gzip, content, lasting, body) in entries {
         table.extend((text.len() as u32).to_le_bytes());
         table.extend((path.len() as u16).to_le_bytes());
@@ -32,7 +36,8 @@ fn package_with(lines: &str, list: &str, entries: &[E]) -> Vec<u8> {
     p.extend((text.len() as u32).to_le_bytes());
     p.extend((lines.len() as u32).to_le_bytes());
     p.extend((list.len() as u32).to_le_bytes());
-    p.extend([0; 24]);
+    p.extend((names.len() as u32).to_le_bytes());
+    p.extend([0; 20]);
     [p, table, text, pages].concat()
 }
 
@@ -133,6 +138,45 @@ fn a_host_that_is_no_text_is_no_host() {
     let bad = b"GET / HTTP/1.1\r\nHost: \xff.example\r\n\r\n";
     assert_eq!(heqk_site::host(bad), None);
     assert_eq!(ask_in(&package(LINES, &pages()), bad).map(|g| (g.status, g.keep)), Some((400, false)));
+}
+
+#[test]
+fn a_website_is_shown_under_its_first_name() {
+    let p = package_for("example.org\nwww.example.org\nexample.net\n", LINES, "", &pages());
+    let site = open(&p).unwrap();
+    let led = |request: &[u8]| {
+        let mut out = [0; OUT];
+        let a = heqk_site::first_name(&heqk_site::Served::from(site), request, &mut out)?;
+        assert!(a.bytes == 0 && !a.added && a.form.is_none() && a.keep == (a.used > 0) && (a.used == 0 || a.used == request.len()));
+        let head = std::str::from_utf8(&out[..a.head]).unwrap().to_owned();
+        assert!(head.starts_with(&format!("HTTP/1.1 {} ", a.status)) && head.ends_with("\r\n\r\n") && head.matches("\r\n\r\n").count() == 1, "{head}");
+        // asked again each time: with another order of the names, a browser that kept the old answer would go back and forth
+        assert!(a.status != 301 || (head.contains(LINES) && head.contains("\r\nCache-Control: public, max-age=0, ")), "{head}");
+        let to = head.lines().find_map(|l| l.strip_prefix("Location: ")).map(str::to_owned);
+        Some((a.status, to, a.keep))
+    };
+    let get = |path: &str, host: &str| led(format!("GET {path} HTTP/1.1\r\nHost: {host}\r\n\r\n").as_bytes());
+    let to = |at: &str| Some((301, Some(format!("https://example.org{at}")), true));
+    for host in ["www.example.org", "WWW.Example.org", "www.example.org:443", "example.net"] {
+        assert_eq!(get("/", host), to("/"), "{host}");
+    }
+    for at in ["/blog/", "/blog", "/no-such-page/?a=1&b=%20?", "/caf%C3%A9", "//elsewhere.example/", "/\\elsewhere.example", "/@elsewhere.example"] {
+        assert_eq!(get(at, "www.example.org"), to(at), "{at}: as it was asked for, and always on this website");
+    }
+    assert_eq!(led(b"HEAD /blog/ HTTP/1.1\r\nHost: www.example.org\r\nConnection: close\r\n\r\n"), Some((301, Some("https://example.org/blog/".into()), false)));
+    for host in ["example.org", "EXAMPLE.org:443", "elsewhere.example", "www.example.org.elsewhere.example", "", "www.example.org:x"] {
+        assert_eq!(get("/", host), None, "{host}");
+    }
+    // not complete, no good request, or a form: somebody else answers
+    for other in ["GET / HTTP/1.1\r\nHost: www.example.org\r\n", "GET /a#b HTTP/1.1\r\nHost: www.example.org\r\n\r\n", "GET / HTTP/1.1\r\nHost: www.example.org\r\nHost: example.org\r\n\r\n",
+                  "GET / HTTP/1.1\r\nHost: www.example.org\r\nX: a\rLocation: b\r\n\r\n", "PUT / HTTP/1.1\r\nHost: www.example.org\r\n\r\n",
+                  "POST /contact/send HTTP/1.1\r\nHost: www.example.org\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 0\r\n\r\n"] {
+        assert_eq!(led(other.as_bytes()), None, "{other}");
+    }
+    // one that does not fit into an answer
+    assert_eq!(get(&format!("/{}", "a".repeat(OUT)), "www.example.org"), Some((414, None, false)));
+    let nobody = package(LINES, &pages());
+    assert!(heqk_site::first_name(&heqk_site::Served::from(open(&nobody).unwrap()), b"GET / HTTP/1.1\r\nHost: www.example.org\r\n\r\n", &mut [0; OUT]).is_none());
 }
 
 #[test]

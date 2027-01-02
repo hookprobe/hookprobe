@@ -210,8 +210,20 @@ def ask(t, path, host, more=""):
     return int(head.split()[1]), body
 
 
+def leads(t, path, host):
+    """Where an address leads to for good."""
+    t.sendall(f"GET {path} HTTP/1.1\r\nHost: {host}\r\n\r\n".encode())
+    got = b""
+    while b"\r\n\r\n" not in got:
+        d = t.recv(4096)
+        assert d, f"no answer for {host}{path}: {got!r}"
+        got += d
+    found = re.match(rb"HTTP/1.1 301 .*?\r\nLocation: ([^\r]*)\r\n", got, re.S)
+    return found and found[1].decode()
+
+
 def website(when):
-    """`site.example.org` is the website in the package, and every other name is Mission Control."""
+    """`site.example.org` is the first name of the website in the package, and every name that is not in it is Mission Control."""
     www, control = "site.example.org", "a.example.org"
     made = glob.glob("build/kernel/**/out/app/www/index.html", recursive=True)
     assert made, "the pages of the test website are not there"
@@ -222,6 +234,9 @@ def website(when):
         assert ask(t, "/api/health", www)[0] == 404, "the website answers for Mission Control"
     with reach(www) as t:
         assert ask(t, "/", control)[0] == 421, "Mission Control over the website's connection"
+    with reach("www.example") as t:
+        for path in "/", "/picture.png?a=1":
+            assert leads(t, path, "www.example") == f"https://{www}{path}", "its other name does not lead to the first one"
     with reach(control) as t:
         assert ask(t, "/api/health", control)[0] == 200, "no Mission Control"
     with reach(control) as t:
@@ -308,7 +323,7 @@ def update():
     made = os.path.dirname(glob.glob("build/kernel/**/out/pages/two", recursive=True)[0])
     one, two, other = (open(os.path.join(made, f), "rb").read() for f in ("one", "two", "other"))
     o = Owner("a.example.org")
-    assert o.get("/api/site")["shown"] == {"generation": 1, "names": ["www.example", www]}, o.get("/api/site")
+    assert o.get("/api/site")["shown"] == {"generation": 1, "names": [www, "www.example"]}, o.get("/api/site")
     with reach("a.example.org") as t:
         assert ask(t, "/api/site", "a.example.org")[0] == 401, "what is shown, for somebody who is not signed in"
     for what, file, generation, change, want in (

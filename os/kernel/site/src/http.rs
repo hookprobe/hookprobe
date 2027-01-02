@@ -162,10 +162,32 @@ pub const MISDIRECTED: &[u8] = b"HTTP/1.1 421 Misdirected Request\r\nContent-Len
 /// Which website the first request in `input` asks for: its `Host`, without the port. `None` if the head is not complete, if
 /// [`answer`] refuses it anyway, or if it names none. Compare it without regard to capital letters.
 pub fn host(input: &[u8]) -> Option<&str> {
+    whole(input)?.0.host.map(without_port)
+}
+
+/// A website is shown under one name, the first of those in its package. Who asks for it under another one is led to the same address under the
+/// first, so that nobody finds every page twice. `None`: no other name was asked for, or it is no good request; [`answer`] it.
+pub fn first_name(site: &Served<'_>, input: &[u8], out: &mut [u8; OUT]) -> Option<Answer> {
+    let ((r, end), first) = (whole(input)?, site.site.names().next()?);
+    let host = without_port(r.host?);
+    if r.form.is_some() || host.eq_ignore_ascii_case(first) || !site.site.is_for(host) {
+        return None;
+    }
+    let (at, len) = r.question;
+    let question = input.get(at..at.checked_add(len)?).and_then(|q| core::str::from_utf8(q).ok())?;
+    let said = Said { used: if r.keep { end.checked_add(4)? } else { 0 }, head_only: r.head_only, ..Said::no(301) };
+    lead(site, &said, format_args!("https://{first}{}", r.path), question, out).ok().or_else(|| refuse(out, 414))
+}
+
+/// The first request, if its head is complete and good, and how long that is without its empty line.
+fn whole(input: &[u8]) -> Option<(Request<'_>, usize)> {
     let window = input.get(..HEAD_MAX).unwrap_or(input);
     let end = window.windows(4).position(|w| w == b"\r\n\r\n")?;
-    let host = parse(window.get(..end)?).ok()?.host?;
-    Some(host.rsplit_once(':').filter(|(_, port)| port.bytes().all(|b| b.is_ascii_digit())).map_or(host, |(name, _)| name))
+    Some((parse(window.get(..end)?).ok()?, end))
+}
+
+fn without_port(host: &str) -> &str {
+    host.rsplit_once(':').filter(|(_, port)| port.bytes().all(|b| b.is_ascii_digit())).map_or(host, |(name, _)| name)
 }
 
 /// A method in capital letters, as far as it is there.

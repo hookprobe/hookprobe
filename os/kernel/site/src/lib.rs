@@ -42,7 +42,7 @@ pub mod form;
 mod http;
 pub mod sending;
 pub mod signed;
-pub use http::{answer, answer_from, head, host, say, Answer, Said, HEAD_MAX, MISDIRECTED, OUT};
+pub use http::{answer, answer_from, first_name, head, host, say, Answer, Said, HEAD_MAX, MISDIRECTED, OUT};
 
 use sha2::{Digest, Sha256};
 
@@ -298,7 +298,7 @@ impl<'a> Site<'a> {
         self.generation
     }
 
-    /// The names that this website has, signed with its pages: a package for one website is not shown under the name of another. Without a
+    /// The names that this website has, the one that it is shown under first ([`first_name`]). They are signed with its pages: a package for one website is not shown under the name of another. Without a
     /// name it is shown to nobody on a public machine.
     pub fn names(&self) -> impl Iterator<Item = &'a str> {
         self.names.split_terminator('\n')

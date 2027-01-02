@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! sitepack pack FOLDER OUT --generation N [--names A,B] [--redirects FILE] [--lines FILE] [--open FILE]   one package, and the 58 bytes to sign
+//!                                                                           the first name is the one it is shown under, the others lead there
 //! sitepack check PACKAGE FOLDER                                              every file of the folder is answered with its own bytes
 //! sitepack both PACKAGE SECOND                                              whether SECOND may stand beside PACKAGE
 //! sitepack serve PACKAGE [PORT]                                              the package in a browser, on this computer only
