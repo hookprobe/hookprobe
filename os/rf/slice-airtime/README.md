@@ -6,7 +6,7 @@ plan allows one device there. See the workspace [README](../README.md) for scope
 verification status and boundaries.
 
 ```
-cargo test -p slice-airtime               # 23 tests
+cargo test -p slice-airtime               # 24 tests
 ```
 
 `no_std`, no heap, no floating point. It is the second half of backlog item U-2 (use
@@ -79,8 +79,9 @@ has the detector in it: the meter is handed the reports a detector would give.
 - **Not a cause.** Nothing here names a source or an intent.
 - **Not the alert.** A change is reported. A record, a detection built on it and any
   alert belong to the kernel's rule path; none is built here.
-- **Not a threshold.** `Config::factor` has no default. No recording of these slices
-  has been read, and how many lawful devices share one at a real site is not known.
+- **Not a threshold.** `Config::factor` has no default. One recording of these slices has
+  been read, 51 s of one place (below), and how many lawful devices share one at a real site
+  is not known.
 - **Not a quiet slice.** `NoLonger` means the sum can no longer be said to be above.
 
 ## Limits
@@ -95,6 +96,22 @@ has the detector in it: the meter is handed the reports a detector would give.
   a bin not at all; `Meter::metered` says which part. It counts the slice, not a
   device, and something strong beside a slice that spills into its bins is counted as
   on air in it.
+- **Noise over the whole band is on air in every slice.** On the published recording of 863 to
+  870 MHz that [`capture-replay`](../capture-replay/) names, its pieces end to end, 126
+  windows at 1024 bins:
+
+  | Slice, MHz | One device's limit | Mean share | With `passing_over(15)` |
+  |---|---|---|---|
+  | 868.6 to 868.7 | 10 ‰ | 13.4 ‰ | 3.3 ‰ |
+  | 869.2 to 869.25 | 1 ‰ | 8.6 ‰ | 2.8 ‰ |
+  | 869.25 to 869.3 | 1 ‰ | 9.2 ‰ | 3.3 ‰ |
+  | 869.3 to 869.4 | 10 ‰ | 16.5 ‰ | 6.7 ‰ |
+  | 869.65 to 869.7 | 100 ‰ | 32.6 ‰ | 19.5 ‰ |
+
+  So with no transmitter known of, two slices were at nine times one device's limit, and a
+  `factor` of 8 or less would have spoken there had it gone on for the hour. What is left with the
+  setting was not explained. `Meter::passing_over` is off unless asked for: a strong
+  transmitter also lifts the whole band, and its time is then left out.
 - **Under the threshold is not on air.** A test holds a carrier 10 dB over the noise in
   a slice, under the detector's 13 dB, and the share is 0.
 - **"On air" is the detector's word.** It means a level over the detector's threshold,

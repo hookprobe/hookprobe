@@ -28,6 +28,10 @@
 //!   are there so a rule can tell them apart; this crate does not.
 //! - Any other legitimate hopper: cordless phones, telemetry radios, some industrial
 //!   links, radio-control equipment of every kind.
+//! - **Noise with a clock.** A switching supply or a motor lifts the whole band at a steady
+//!   interval, and whatever stands out in each rise is a burst somewhere else. On a
+//!   published recording of 863 to 870 MHz in use this was nearly every firing (the README
+//!   of `capture-replay`). `burst-extract` can pass such frames over.
 //! - **Several emitters at once.** The analysis assumes the burst list is one emitter.
 //!   The `burst-sorter` crate splits a mixed list into per-emitter groups first.
 //!   A front end that hands over a mix (for example three Wi-Fi networks on three
@@ -41,7 +45,7 @@
 //!   multiple of the true one. The same holds for the grid spacing.
 //! - An emitter that waits for a free channel has no steady clock and is missed.
 //! - Thresholds are heuristics. Tried on twelve published recordings of drones alone on
-//!   air (see the README) and on no band in use; no detection or false-alarm rate is
+//!   air (see the README) and on one of a band in use; no detection or false-alarm rate is
 //!   claimed.
 //!
 //! `no_std`, no heap, integer arithmetic only.

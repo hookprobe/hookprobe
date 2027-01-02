@@ -277,3 +277,28 @@ fn a_share_is_cut_to_a_whole_per_mille_and_the_threshold_is_met_at_its_own_level
     meter.close(1, &report(240_400, 0), 120_000, |r| shares.push(r.on_air_pm));
     assert_eq!(shares, [None, Some(3), Some(996), None]);
 }
+
+#[test]
+fn a_rise_of_the_whole_band_is_time_on_air_in_no_slice_if_so_asked() {
+    const WIDE: usize = burst_extract::BAND_RISE_BINS;
+    // 868.4 to 871.6 MHz; a sender in slice a for 20 frames of each window's thousand, and
+    // the whole band 20 dB up for 30 others
+    let cfg = narrow(868_400_000);
+    let shares = |rise: i16| {
+        let mut meter = Meter::<8>::new(&cfg, WIDE, &plan()).unwrap().passing_over(rise);
+        let mut given = Vec::new();
+        for window in 0..3u64 {
+            for n in 0..FRAMES {
+                let frame: [i16; WIDE] = core::array::from_fn(|i| 400 + if (500..530).contains(&n) || ((100..120).contains(&n) && (16..24).contains(&i)) { 200 } else { 0 });
+                assert!(meter.push_frame(&frame));
+            }
+            let report = steady_detector::WindowReport { start_us: window * WINDOW_US as u64, frames: FRAMES as u32, floor_db10: 400, floor_moved: false, spans: 0, detections: 0, lost: 0 };
+            meter.close(1, &report, WINDOW_US, |r| given.push((A.holds(r.centre_hz, r.width_hz), r.on_air_pm)));
+        }
+        let of = |a: bool| given.iter().filter(|g| g.0 == a).filter_map(|g| g.1).collect::<Vec<_>>();
+        (of(true), of(false), meter.passed_over())
+    };
+    // the first window gives no share, as without this
+    assert_eq!(shares(0), (vec![50; 2], vec![30; 8], 0));
+    assert_eq!(shares(burst_extract::BAND_RISE_DB10), (vec![20; 2], vec![0; 8], 60));
+}

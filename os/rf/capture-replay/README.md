@@ -14,7 +14,7 @@ way such a file gets in. It runs the same stages the tests run and hands on the 
 events.
 
 Every capture in its tests is made by the tests. **`broadcasts` has read four published
-recordings and the pipeline behind `Replay` twelve** (below); nothing here has read a
+recordings and the pipeline behind `Replay` thirteen, one of them of a band in use** (below); nothing here has read a
 recording from a receiver of our own. The tests show that bytes in a stated format reach the pipeline unchanged and that the counts
 are right. They say nothing about any receiver or any transmitter. **Not called by the
 kernel**: the library is `no_std` and reads the bytes it is handed, and the example beside
@@ -183,6 +183,48 @@ apart from this code, from the gaps between bursts of like length in the first 2
 - **What this is not.** Each drone was the only thing on air, strong, and beside the antenna.
   It says nothing of a range, of a band with other traffic in it, or of false alarms there.
 
+### A band in use, 863 to 870 MHz
+
+"IoT device identification - Background" by A. K. Hagelskjær,
+B. H. Grevenkop-Castenskiold, M. H. Jespersen, T. Arildsen, E. de Carvalho and
+P. Popovski, 2020-04-29, CC BY 4.0
+([doi:10.5281/zenodo.3638139](https://doi.org/10.5281/zenodo.3638139)): 10 million samples a
+second around 866.5 MHz, taken in a laboratory of Aalborg University on 2018-11-15, in 102
+pieces of half a second. Whether one piece follows the next is not stated. Read on 2027-01-02,
+brought to `i16le` with one gain for all pieces by a script that is not here. The files are
+not in the repository. **What was on air is not known**, so a firing below is called false
+only where the reason for it was found.
+
+- **The hopping rule fired on noise.** About every 17.3 ms, or half that, the whole band rises
+  for a moment, as from a switching supply or a motor; what made it is not known. Whatever
+  stands out furthest in such a moment comes out as a burst, somewhere else each time and on a
+  steady clock, which is what the rule asks for. All but three of the 264 firings in the first
+  row below have that interval.
+- **`--band-rise 15` takes most of them out.** It passes over each frame in which three
+  quarters of the bins stand 1.5 dB over where they usually do. That was 14 to 16 in a hundred
+  frames here: time not watched.
+
+  | Hopping-rule firings | 256 bins | 512 bins | 1024 bins |
+  |---|---|---|---|
+  | as the settings are | 11 | 122 | 131 |
+  | with `--band-rise 15` | 0 | 3 | 20 |
+
+- **A link put into it was still found.** A made-up one (1 ms every 10 ms, 200 kHz wide, 13
+  frequencies, 15 dB and then 30 dB over the noise in its own width) was added to 34 of the pieces. At
+  256 bins its interval came out 33 or 34 times without the setting and 34 with it; at 1024
+  bins 27 to 29 times without and 29 to 31 with it.
+- **It is off unless asked for, because it can lose a drone.** A transmitter beside the antenna
+  lifts the whole band as well. On the twelve recordings above, the Phantom 4 fired in two
+  windows with it and in three without, and the Mambo's video, which does not hop on a steady
+  clock, in one and in none. The Mavic Pro gave 6 firings and not 12, in the same three
+  windows. The other nine gave the same firings.
+- **No light aircraft, and none claimed.** `broadcasts` listened on both channels in every
+  piece and read no packet: no false one in 51 s, and nothing to say of a true one.
+- The ExpressLRS, steady and periodic rules fired nowhere. Half a second is too short to try
+  the steady one; the pieces end to end, through its narrow set-up, gave no firing either.
+- **What this is not.** One place, one day, 51 seconds. The 1.5 dB were chosen on this
+  recording and tried on no other of a band in use. Nothing here is a false-alarm rate.
+
 ## What the made-up recordings show
 
 8 MS/s around 866.4 MHz in 256 bins, noise of 6 counts, a made-up link on the EU868 plan
@@ -225,7 +267,7 @@ with a packet every 5 ms. The figures are those recordings' and nothing else's.
 
 ## Limits
 
-- No recording from a receiver of our own has been read, and none of a band in everyday use. Nothing here is a detection rate, a
+- No recording from a receiver of our own has been read, and one of a band in use. Nothing here is a detection rate, a
   false-alarm rate or a range.
 - A correction is one set of figures for a whole recording and the whole band. A
   receiver whose two branches differ more at one frequency than at another, or whose

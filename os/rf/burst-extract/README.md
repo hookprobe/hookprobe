@@ -26,6 +26,13 @@ and never looks at what a transmission carries.
   (`min_duration_us`, none by default): the frames a burst was seen in, times the frame
   period. Both apply. Three frames are 48 µs at one frame period and 384 µs at another, so
   a caller whose frame period follows from a sample rate should set the time.
+- A frame in which the whole band rises can be passed over (`band_rise_db10`, off by
+  default): with three quarters of the bins that far above where they usually stand, no burst
+  begins, ends or is measured in it. On a published recording of a band in use, noise of that
+  kind made the hop rule fire 131 times at 1024 bins and 20 with the setting at 1.5 dB. A
+  transmitter beside the antenna lifts the band too and is then partly missed
+  ([`capture-replay`](../capture-replay/) has the figures). `BandRise` is the test by itself;
+  it needs 256 bins.
 - `Window<M>` keeps the most recent bursts in time order, as the detectors need them, and
   beside each the bandwidth it was measured with (`push_wide`, `widths`; 0 where it is
   not known). The detectors take a burst as a time and a frequency; the width is for the
@@ -36,7 +43,7 @@ and never looks at what a transmission carries.
 `tests/chain.rs` runs the whole Layer-3 path on a synthetic capture: spectra → bursts →
 `burst-sorter` → detectors → an `RfEvidence` record.
 
-**Limits.** Tested on synthetic spectra only (modelled noise with rectangular signals
+**Limits.** Its tests are on synthetic spectra only (modelled noise with rectangular signals
 added); real receivers have spurs, gain steps and impulsive noise. A burst's start time is
 good to one frame, two when a noise spike directly precedes it, so the frame period must be
 well under the detectors' 100–150 µs timing tolerance. A burst within the merge margin of

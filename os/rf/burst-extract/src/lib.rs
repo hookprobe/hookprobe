@@ -52,7 +52,8 @@
 //!   with rectangular signals added. Real receivers have spurs, gain steps, sloping
 //!   filters and impulsive noise. Twelve published recordings, each of one drone alone on
 //!   air, were read by hand (the README of `capture-replay`); links several megahertz
-//!   wide came out in pieces there at the default margin.
+//!   wide came out in pieces there at the default margin. One of a band in use was read the
+//!   same way: noise that lifts the whole band came out as bursts.
 //! - **Time resolution is one frame.** A burst's start is the time of the first frame it
 //!   was seen in, so it can be up to one frame early or late. A noise spike in the frame
 //!   directly before a burst is absorbed into it and makes the start one frame earlier
@@ -219,14 +220,60 @@ struct Open {
     weighted_bin: u64,
 }
 
+/// Tells the frames in which the whole band rose at once.
+///
+/// It is given each frame's levels, every one against a reference of the caller's that
+/// does not follow single frames (its own floor, or one floor for the band), and follows
+/// the level that three quarters of them usually reach. Only counts are taken: no level is
+/// sorted or kept.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BandRise {
+    /// The level three quarters of the bins usually reach, in sixteenths of a tenth of a dB.
+    usual_q: i32,
+    /// Frames learned from, up to [`WARMUP_FRAMES`].
+    learned: u32,
+}
+
+impl BandRise {
+    /// Read one frame: whether at least three quarters of its bins stand `rise_db10` or
+    /// more above where three quarters of them usually do. Never for a `rise_db10` of 0 or
+    /// less, for fewer than [`BAND_RISE_BINS`] bins, or in the first [`WARMUP_FRAMES`]
+    /// frames.
+    pub fn rose(&mut self, rise_db10: i16, levels: impl ExactSizeIterator<Item = i32>) -> bool {
+        let bins = levels.len();
+        if rise_db10 <= 0 || bins < BAND_RISE_BINS {
+            return false;
+        }
+        let usual = self.usual_q >> FLOOR_SHIFT;
+        let (mut reach, mut pass, mut risen) = (0usize, 0usize, 0usize);
+        for level in levels {
+            let above = level - usual;
+            reach += (above >= 0) as usize;
+            pass += (above > 0) as usize;
+            risen += (above >= rise_db10 as i32) as usize;
+        }
+        // one small step a frame, whatever the distance: a frame far off counts for no
+        // more than one a little off, and a rise that stays is usual before long
+        let most = bins - bins / 4;
+        let learning = self.learned < WARMUP_FRAMES;
+        self.learned += learning as u32;
+        let step = if learning { LEARNING_STEP } else { 1 };
+        if pass >= most {
+            self.usual_q += step;
+        } else if reach < most {
+            self.usual_q -= step;
+        }
+        !learning && risen >= most
+    }
+}
+
 /// A burst extractor over spectra of `N` bins.
 pub struct Extractor<const N: usize> {
     cfg: Config,
     /// Per-bin floor, in sixteenths of a tenth of a dB.
     floor_q: [i32; N],
-    /// The level against its floor that three quarters of the bins usually reach, in
-    /// sixteenths of a tenth of a dB.
-    usual_q: i32,
+    /// Where the bins usually stand together, each against its own floor.
+    band: BandRise,
     open: [Option<Open>; MAX_OPEN],
     stats: Stats,
 }
@@ -238,7 +285,7 @@ impl<const N: usize> Extractor<N> {
         if N == 0 || N > u16::MAX as usize || cfg.bin_hz == 0 || cfg.frame_us == 0 {
             return None;
         }
-        Some(Extractor { cfg, floor_q: [0; N], usual_q: 0, open: [None; MAX_OPEN], stats: Stats::default() })
+        Some(Extractor { cfg, floor_q: [0; N], band: BandRise::default(), open: [None; MAX_OPEN], stats: Stats::default() })
     }
 
     /// Running counts since the extractor was made.
@@ -275,7 +322,8 @@ impl<const N: usize> Extractor<N> {
         }
         let warming = self.stats.frames < WARMUP_FRAMES as u64;
         self.stats.frames += 1;
-        if self.band_rose(bins, warming) {
+        let floors = &self.floor_q;
+        if self.band.rose(self.cfg.band_rise_db10, bins.iter().zip(floors).map(|(&x, q)| x as i32 - (q >> FLOOR_SHIFT))) {
             self.stats.passed_over += 1;
             return Ok(());
         }
@@ -326,32 +374,6 @@ impl<const N: usize> Extractor<N> {
             }
         }
         Ok(())
-    }
-
-    /// Whether three quarters of the bins stand well above where they usually do; and
-    /// follow where that is. Only counts are taken, no bin is sorted or kept.
-    fn band_rose(&mut self, bins: &[i16], warming: bool) -> bool {
-        if self.cfg.band_rise_db10 <= 0 || N < BAND_RISE_BINS {
-            return false;
-        }
-        let usual = self.usual_q >> FLOOR_SHIFT;
-        let (mut reach, mut pass, mut risen) = (0usize, 0usize, 0usize);
-        for (&x, q) in bins.iter().zip(&self.floor_q) {
-            let above = x as i32 - (q >> FLOOR_SHIFT) - usual;
-            reach += (above >= 0) as usize;
-            pass += (above > 0) as usize;
-            risen += (above >= self.cfg.band_rise_db10 as i32) as usize;
-        }
-        // one small step a frame, whatever the distance: a frame far off counts for no
-        // more than one a little off, and a rise that stays is usual before long
-        let most = N - N / 4;
-        let step = if warming { LEARNING_STEP } else { 1 };
-        if pass >= most {
-            self.usual_q += step;
-        } else if reach < most {
-            self.usual_q -= step;
-        }
-        !warming && risen >= most
     }
 
     /// Close every burst still open, as at the end of a capture.
@@ -1006,5 +1028,23 @@ mod tests {
         let mut ex = Extractor::<BINS>::new(passing_over()).unwrap();
         run(&mut ex, 200, |f, _| if f == 100 { FLOOR + 60 } else { FLOOR });
         assert_eq!(ex.stats().passed_over, 0);
+    }
+
+    #[test]
+    fn where_the_bins_usually_stand_is_held_to_a_tenth_of_a_decibel() {
+        // exactly three quarters of the bins at `at`, the rest far under it
+        for at in [30, -30] {
+            let frame = |by: i32| (0..WIDE).map(move |i| by + if i < WIDE * 3 / 4 { at } else { at - 120 });
+            let mut band = BandRise::default();
+            for _ in 0..1_000 {
+                assert!(!band.rose(BAND_RISE_DB10, frame(0)));
+            }
+            // in each of two frames that follow one another, so it does not swing about it
+            for _ in 0..2 {
+                let now = |by: i32| { let mut b = band; b.rose(BAND_RISE_DB10, frame(by)) };
+                assert_eq!((now(14), now(15)), (false, true), "{at}");
+                band.rose(BAND_RISE_DB10, frame(0));
+            }
+        }
     }
 }
