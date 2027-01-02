@@ -322,7 +322,7 @@ echo "$CF" | jget "all(d['sections'][k]=={'present':False,'digest':None} for k i
 # SVN), no release version and no DataVolume, so those are null (never invented)
 SY=$(curl -s -m 10 $C "$B/api/system")
 [ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 "$B/api/system")" = 401 ] && ok "/api/system: owner session only (401 without)" || bad "/api/system without a session is not 401"
-echo "$SY" | HB="$HEQK_BUILD_ID" jget "set(d)=={'version','codename','build','slot','trial','svn','storage'} and set(d['storage'])=={'used','total','retention_days'} and d['build']==__import__('os').environ['HB'] and isinstance(d['version'],str) and d['version'] and isinstance(d['codename'],str) and d['codename'] and d['slot'] is None and d['trial'] is None and d['svn'] is None and all(v is None for v in d['storage'].values())" | grep -q True && ok "/api/system: version + codename (the release) / build / slot / trial / svn / storage present, build = this build ($HEQK_BUILD_ID), nulls where QEMU has no A/B, SVN or DataVolume" || bad "/api/system: $SY"
+echo "$SY" | HB="$HEQK_BUILD_ID" jget "set(d)=={'version','codename','build','slot','trial','svn','boot_loader','storage'} and d['boot_loader'] is None and set(d['storage'])=={'used','total','retention_days'} and d['build']==__import__('os').environ['HB'] and isinstance(d['version'],str) and d['version'] and isinstance(d['codename'],str) and d['codename'] and d['slot'] is None and d['trial'] is None and d['svn'] is None and all(v is None for v in d['storage'].values())" | grep -q True && ok "/api/system: version + codename (the release) / build / slot / trial / svn / storage present, build = this build ($HEQK_BUILD_ID), nulls where QEMU has no A/B, SVN or DataVolume" || bad "/api/system: $SY"
 # [P-cfgd-pppoe] / [P-cfgd-mgmt] / [P-cfgd-volatile] / [P-cfgd-wifi-after] run in validate.sh's boot (rows Pcfgdpppoe ...), not in this mcserve boot
 CFR=$(curl -s -m 10 $C -H "Origin: $B" -H "X-HQ-CSRF: $CSRF" --data "reason=confirm+test&permanent=true&seq=$((SQN+5))" --data-urlencode "owner_key=$TOKEN" "$B/api/config/confirm")
 grep -q '"refused":"refused: needs an owner-signed envelope"' <<<"$CFR" && ok "R6 = D: a token-only /api/config/confirm (session + owner_key, no envelope) is refused" || bad "token-only confirm: $CFR"
@@ -631,9 +631,10 @@ sleep 1
 N1=$(curl "${C[@]}" -b "$JAR2" "$BS/api/detections?limit=256" | jget "$R152")
 [ "$N0/$N1" = 0/1 ] && ok "all the use before raised no owner-key finding; 14 wrong keys raised exactly one (rule 152)" || bad "owner-key findings before/after guessing: $N0/$N1 (expected 0/1)"
 AC=$(curl "${C[@]}" -b "$JAR2" "$BS/api/access?limit=128")
-[ "$(echo "$AC" | jget "(d['totals']['key_refused'], d['totals']['slowed_down'], d['findings'])")" = "(5, 9, 1)" ] \
+# (five a minute, and the minute began with the last sign-in of this address: if it ends between two of the 14, up to four come on top)
+[ "$(echo "$AC" | jget "(lambda r, s: 5 <= r <= 9 and r + s == 14 and d['findings'] == 1)(d['totals']['key_refused'], d['totals']['slowed_down'])")" = True ] \
   && [ "$(echo "$AC" | jget "any(r['what']=='signed_in' and r['user']=='owner' and r['src_ip'] and r['first']>1.7e9 and r['count']>=1 for r in d['rows']) and any(s['reads']>0 for s in d['sessions'])")" = True ] \
-  && ! grep -q "$TOKEN\|WRONG-KEY" <<<"$AC" && ok "GET /api/access: 5 refused, 9 slowed; who, from where, when and how many; never a key" || bad "access record: $(head -c 700 <<<"$AC")"
+  && ! grep -q "$TOKEN\|WRONG-KEY" <<<"$AC" && ok "GET /api/access: 14 wrong keys, at most five a minute looked at ($(echo "$AC" | jget "(d['totals']['key_refused'], d['totals']['slowed_down'])")); who, from where, when and how many; never a key" || bad "access record: $(head -c 700 <<<"$AC")"
 sleep 11
 TH=$(tr -d '\r' < "$LOG2" | grep -a "MC-TLS hb" | tail -1)
 echo "        $TH"
