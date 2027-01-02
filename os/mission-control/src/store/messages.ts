@@ -9,6 +9,7 @@
 import { createSignal } from 'solid-js';
 import { fetchJson } from './api';
 import { post, said } from './actions';
+import { refusedText } from './refused';
 
 export interface MessageRow { id: string; came: number | null; answered: number | null }
 export interface MessagesView {
@@ -29,13 +30,11 @@ type Result = { ok: boolean; refused?: string; failed?: boolean };
 /** The refusals that the page does something about (kernel `messages.rs`). */
 export const OTHER_KEY = 'the messages are closed with another owner key: type the former one too, or begin anew without them';
 const WORDS: Record<string, string> = {
-  're-authentication failed': 'The device password is wrong. Nothing changed.',
   'this is not the former owner key': 'The former password is not the right one either. Nothing changed.',
   'the messages are not open: type the owner key': 'The messages are closed again. Open them with the device password.',
-  'rate limited: at most 20 writes a minute per session': 'Too many changes in a minute. Wait a moment and try again.',
   [OTHER_KEY]: 'The messages are still closed with the former device password.',
 };
-export const inWords = (r: Result): string => (r.failed ? r.refused! : WORDS[r.refused ?? ''] ?? `The device refused it: ${r.refused}.`);
+export const inWords = (r: Result): string => (r.failed ? r.refused! : WORDS[r.refused ?? ''] ?? refusedText(r.refused));
 
 export const [messagesView, setMessagesView] = createSignal<MessagesView | null>(null);
 /** Rows older than the first page, once the owner asks for them. */

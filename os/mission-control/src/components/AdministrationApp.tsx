@@ -39,11 +39,12 @@ import { startNetworkLive } from '../store/networkLive';
 import Icon from './Icon';
 import PlanStep from './PlanStep';
 import Answer from './Answer';
+import { refusedText } from '../store/refused';
 
 type Sec = 'edge' | 'packs' | 'website' | 'messages' | 'signing' | 'identity' | 'ai' | 'audit' | 'feedback' | 'reset';
 /** The device's refusals for a password change, in words (kernel ownerapi::rotate_owner_key). */
 const PW_REFUSED: Record<string, string> = {
-  're-authentication failed': 'the current password is wrong.',
+  're-authentication failed': 'the device did not accept the current password. After five wrong tries, wait a minute: until then it does not accept the right one either.',
   'new_owner_key: 16-128 characters, different from the current key': 'the new password must be 16 to 128 characters and different from the current one.',
   'reason required': 'give a reason of at least 3 characters.',
   'rate limited: at most 20 writes a minute per session': 'too many changes in a minute; wait a moment and try again.',
@@ -141,7 +142,7 @@ const AdministrationApp: Component = () => {
     // R6 = D: authorised by an HQMGMT1 envelope (msg 32) signed with your signing key, not the owner token.
     try {
       const r = await postSigned<{ ok: boolean; refused?: string; note?: string }>('/api/factory-reset', { confirm: 'ERASE', reason: reason.trim(), permanent: 'true' }, { msg: MSG.FACTORY_RESET });
-      setMsg(r.ok ? (r.note ?? 'Factory reset sealed. The device restarts.') : `Refused by the device: ${r.refused}`);
+      setMsg(r.ok ? (r.note ?? 'Factory reset sealed. The device restarts.') : refusedText(r.refused, 'Refused by the device'));
     } catch (e) { setMsg(e instanceof Error ? e.message : String(e)); }
   };
 

@@ -21,6 +21,7 @@ import { networkView } from '../store/networkLive';
 import { approve, askOwnerKey } from '../store/approve';
 import Icon from './Icon';
 import Answer from './Answer';
+import { refusedText } from '../store/refused';
 
 const input = { font: 'inherit', 'font-size': '16px', 'min-height': '44px', padding: '0 12px', background: 'var(--hp-surface)', color: 'var(--hp-text-primary)', border: '1px solid var(--hp-border)', 'border-radius': 'var(--hp-radius)', width: '100%', 'box-sizing': 'border-box' } as const;
 const LOSS = 'If you lose both this browser’s key and the backup, getting control back needs physical access to the device: re-flashing its boot card. A factory reset does not change which signing key the device trusts.';
@@ -75,7 +76,7 @@ const SigningKeyPanel: Component<{ compact?: boolean; /** compact, but this key 
     if (!k) throw new Error('Cancelled.');
     const p = await enrollProof();
     const r = await enroll({ public_key: p.publicKey, proof: p.proof, owner_key: k });
-    if (!r.ok) throw new Error(`The device refused: ${r.refused}`);
+    if (!r.ok) throw new Error(refusedText(r.refused));
   }, 'Done: the device now trusts this signing key.');
 
   const doRotate = () => run(async () => {

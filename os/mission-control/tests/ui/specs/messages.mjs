@@ -49,7 +49,7 @@ export default async function (t) {
   await show();
   ok(await seen(page.locator('text=Visitors cannot write to you yet.'), 5000), 'without a key: nobody can write, and the page says so');
   await button('Take messages').click(); await t.approve({ key: 'wrong' });
-  ok(await seen(page.locator('text=The device password is wrong. Nothing changed.'), 5000), 'a wrong password: said in words');
+  ok(await seen(page.locator('text=The device did not accept the password, so nothing changed.'), 5000), 'a wrong password: said in words');
   await button('Take messages').click(); await t.approve({ key });
   ok(await seen(page.locator('text=Visitors can write to you now.'), 5000), 'the first key');
 

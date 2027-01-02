@@ -26,12 +26,12 @@ export default async function (t) {
     if (p === '/api/config') return r.fulfill(json({ state: 'none', generation: 0, floor: 0, on_trial: false, needs_confirm: false, window_s: 300, elapsed_s: 0, auto_rollback: true, health: '',
       envelope: { format: 'HQMGMT1', device_id: DEV, epoch: '0102030405060708', next_seq: 5, generation: 0, digest: '00'.repeat(32), owner_enrolled: true } }));
     if (p === '/api/upload' && m === 'GET') return r.fulfill(json({ store: true, chunk_max: 16384, in_flight: null, recent: [], types: [{ type: 'config', cap: 16384, generation: 0, source: 'boot', applies: 'live' }] }));
-    if (p === '/api/upload/begin') return r.fulfill(json({ ok: false, refused: 'rate' }));
+    if (p === '/api/upload/begin') return r.fulfill(json({ ok: false, refused: 're-authentication failed' }));
     if (p === '/api/reboot') return r.fulfill(json({ ok: false, refused: 'rate' }));
     if (p === '/api/dns') return r.fulfill(json({ lists: { blocked_domains: 3, allowed_domains: 0, block_file: 'loaded', allow_file: 'none', signed: true, generation: 1, skipped_lines: 0, truncated: 0, refused: null },
       policy: { encrypted_dns: 'block', private_relay: 'report' }, counters: { allowed: 1, blocked: 4 }, top_blocked: [], clients: [], recent: [] }));
     if (p === '/api/actions/revoke') { active = active.filter((a) => a.id !== Number(f.get('id'))); return r.fulfill(json({ ok: true })); }
-    if (p === '/api/actions' && m === 'POST') return r.fulfill(json({ ok: false, refused: 'rate' }));
+    if (p === '/api/actions' && m === 'POST') return r.fulfill(json({ ok: false, refused: 're-authentication failed' }));
     if (p === '/api/actions') return r.fulfill(json({ active, audit: [] }));
     return r.fulfill(json({}, 404));
   });
@@ -55,6 +55,7 @@ export default async function (t) {
     await page.locator('.dev-btn').last().click(); await page.waitForTimeout(300);
     await page.click('button:has-text("Isolate 1 h")'); await t.approve({ reason: 'a test', key: 'the old label password' });
     await read(`${at}, a device that is open`);
+    ok((await answer.innerText()).startsWith('The device did not accept the password, so nothing changed.'), `${at}: a password that is not accepted is said in words`);
     await page.keyboard.press('Escape'); await page.waitForTimeout(300);
     await page.locator('.dev-btn').first().click(); await page.waitForTimeout(300);
     ok(!(await answer.count()), `${at}: another device does not show the answer about the one before`);

@@ -16,6 +16,7 @@ import { postSigned, MSG, TYPE_CODE } from './envelope';
 import { sha256Pure } from './sha256';
 import { imageProblem } from './osImage';
 import type { SystemView } from './system';
+import { refusedText } from './refused';
 
 export interface PackSlot { type: string; cap: number; generation: number; source: 'store' | 'boot'; applies?: 'now' | 'next_boot';
   /** The verified generation a rollback would return to (GET /api/upload, kernel PR #1047; null = nothing to roll back to). */
@@ -90,7 +91,7 @@ export async function uploadPack(type: string, file: File, askKey: () => Promise
 
 async function send(type: string, bytes: Uint8Array, sha: string, key: string, progress: (s: UploadStep, sent: number) => void, activating: () => void): Promise<UploadResult> {
   const b = await post<Resp>('/api/upload/begin', { type, size: String(bytes.length), sha256: sha, owner_key: key });
-  if (!b.ok || !b.id) { open = null; throw new Error(`Refused at begin: ${b.refused}`); }
+  if (!b.ok || !b.id) { open = null; throw new Error(refusedText(b.refused)); }
   open!.id = b.id;
   const max = b.chunk_max ?? 16384;
   const { csrf } = await session();
@@ -98,7 +99,7 @@ async function send(type: string, bytes: Uint8Array, sha: string, key: string, p
     progress('upload', off);
     const r = await fetch(`/api/upload/chunk?id=${b.id}&off=${off}`, { method: 'POST', credentials: 'same-origin', headers: { 'X-HQ-CSRF': csrf, 'content-type': 'application/octet-stream' }, body: bytes.slice(off, off + max) }).catch(() => { throw new NoAnswer(); });
     const j = (await r.json().catch(() => ({ ok: false, refused: `HTTP ${r.status}` }))) as Resp;
-    if (!j.ok) throw new Error(`Refused while uploading: ${j.refused}`);
+    if (!j.ok) throw new Error(refusedText(j.refused, 'Refused while uploading'));
   }
   progress('verify', bytes.length);
   const f = await post<Resp>('/api/upload/finish', { id: b.id });
