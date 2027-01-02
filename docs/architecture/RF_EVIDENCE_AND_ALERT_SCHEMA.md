@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # RF observation, detection and alert schema
 
-**Status:** proposal for review, 2026-12-24. It implements the operator's decision DEC-02 of 2026-12-24 (see
+**Status:** proposal for review, 2026-12-24; its rules and its list of conditions are in force with ADR 0089 Amendment A9
+(2027-01-02), the field sizes are not fixed. It implements the operator's decision DEC-02 of 2026-12-24 (see
 [`adr-proposals/RATIFICATION_2026-12-24.md`](adr-proposals/RATIFICATION_2026-12-24.md)) on top of ADR 0089 and
 ADR 0023. No code exists for any of it. Field sizes are proposals to be fixed when the record formats are written
 by the kernel owner (ADR 0089 D4).
@@ -26,7 +27,7 @@ ADR 0089 D2 sets a record's class from the writer's capability, never from the r
 
 | Stage | What it states | Example | ADR 0089 class | Writer |
 |---|---|---|---|---|
-| Observation | A measurement | "Power in 2,400 to 2,483 MHz rose 18 dB above the calibrated floor from T1 to T2, uncertainty ±40 ms" | `Observed` | The kernel, from an onboard radio tap or from a record received over an enrolled sensor's authenticated channel (needs amendment draft `rf-vocabulary`) |
+| Observation | A measurement | "Power in 2,400 to 2,483 MHz rose 18 dB above the calibrated floor from T1 to T2, uncertainty ±40 ms" | `Observed` | The kernel, from an onboard radio tap or from a record received over an enrolled sensor's authenticated channel (ADR 0089 Amendment A9) |
 | Detection | An authorised rule fired on observations | "Rule RF-0003 v2 fired: sustained wideband power rise" | As existing detections: a rule firing recorded by the kernel (ADR 0023 D1) | The kernel's rule path |
 | Hypothesis | A candidate explanation, with alternatives | "Nearby transmitter, faulty equipment, or a moved antenna" | `Inferred`, an `explanation` node (ADR 0089 D8) | A correlator or model at EL0 |
 | Assessment | A weighed conclusion with its confidence and what contradicts it | "Two sensors agree and a network detection overlaps; confidence 70" | `Observed` when an authorised assessment rule produced it; `Declared` when the owner did | The kernel's rule path, or the owner |
@@ -40,7 +41,7 @@ that peer and never `Observed` here.
 | Kind | Opened by | State when opened | May it feed `decide()`? | May it change QSecBit? |
 |---|---|---|---|---|
 | `OperationalAlert` | A listed condition on an observation or on sensor health | open | No | No |
-| `ProvisionalThreatAlert` | A detection, through an authorised alert rule | provisional | No (section 6) | Proposed: no, while provisional |
+| `ProvisionalThreatAlert` | A detection, through an authorised alert rule | provisional | No (section 6) | No, while provisional |
 | `ThreatAlert` | An assessment | open | No (section 6) | Proposed: yes, as other alerts |
 
 A provisional alert moves to exactly one of: **confirmed** (an assessment supports it; it becomes a `ThreatAlert`),
@@ -164,8 +165,8 @@ None of these has run: there is no code.
 
 ## 10. Open decisions
 
-1. Does the five-stage progression apply to RF only (assumed here), or to network detections too?
-2. Does a provisional RF alert change QSecBit? Proposed: no.
+1. ~~Does the five-stage progression apply to RF only?~~ **Yes, RF only** (operator, 2027-01-02).
+2. ~~Does a provisional RF alert change QSecBit?~~ **No** (operator, 2027-01-02).
 3. Default expiry of a provisional alert.
 4. Who signs RF rule sets: the release key only, or also the owner?
 5. Where the rule path runs. ADR 0089 lets only the kernel write `Observed`; evaluating RF rules in an EL0 service
