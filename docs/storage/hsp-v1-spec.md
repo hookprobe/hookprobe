@@ -377,6 +377,10 @@ detail is a generation or an index, never a secret.
   until it had been idle for the idle time.
   - No such transfer of this device: an empty answer, as if it had just been given up (the request sent again).
   - A wrong token, or a transfer that has committed: `BAD_TRANSFER`.
+  - **The node may hold every chunk, and only the commit is missing.** Then the client still has to make the manifest from the chunks it
+    reads again. Until 2027-01-02 this client sent the commit without one: the node stored the file, `push` said so, and nobody could
+    open it. The library now refuses a commit without a manifest (`Error::NoManifest`), and a test cuts an upload after
+    every datagram (`hsp-sync/tests/power.rs`).
   - The space comes back at a reclaim, once no root in the ring names the chunks.
 - **The node takes its own snapshots on a schedule** (threat model E3; `hsp_core::Schedule`, off until the
   service sets it). The operator's limits (2026-12-13): one a day, 30 kept, each locked for 30 days.

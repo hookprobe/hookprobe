@@ -107,6 +107,9 @@ pub enum Error {
     Changed,
     /// The source or the sink gave a size that cannot be: a chunk of no blocks or more than [`MAX_CHUNK_BLOCKS`].
     Size,
+    /// The commit has no manifest. The node would take the object, and no shell could ever open it. See
+    /// [`Upload::pass_held`].
+    NoManifest,
     /// The transfer is over (it finished or failed); nothing more to send.
     Over,
     /// The node answered from a root older than one this client has seen ([`Newest`]): the highest seen, and
@@ -1088,7 +1091,8 @@ impl<'h> Upload<'h> {
     }
 
     /// Whether the next request is the commit: every chunk is at the node. The last moment for
-    /// [`Upload::set_manifest`].
+    /// [`Upload::set_manifest`]. An upload taken up again can have chunks left that the node holds already: call
+    /// [`Upload::pass_held`] first, or the commit comes without this having said so.
     pub fn at_commit(&self) -> bool {
         self.state == Up::Commit
     }
@@ -1169,12 +1173,10 @@ impl<'h> Upload<'h> {
         }
     }
 
-    /// The next request, written into `msg` and `bulk`.
-    pub fn next(&mut self, src: &mut impl Source, msg: &mut [u8], bulk: &mut [u8]) -> Result<Send, Error> {
-        if self.state == Up::Over {
-            return Err(self.failed.unwrap_or(Error::Over));
-        }
-        // In a transfer taken up again, chunks the node has are read and hashed here and not sent.
+    /// In a transfer taken up again, the chunks the node has are read and hashed here and not sent: go past those
+    /// that are next. If they are the last ones, the commit is next, and [`Upload::at_commit`] says so only after
+    /// this. [`Upload::next`] does it too, but then it is too late for [`Upload::set_manifest`].
+    pub fn pass_held(&mut self, src: &mut impl Source, bulk: &mut [u8]) -> Result<(), Error> {
         while let Up::Chunk(index, 0) = self.state {
             if self.wanted(index) {
                 break;
@@ -1196,6 +1198,19 @@ impl<'h> Upload<'h> {
                 *h = ours;
             }
             self.at_chunk(usize::from(index) + 1);
+        }
+        Ok(())
+    }
+
+    /// The next request, written into `msg` and `bulk`. A commit without a manifest is [`Error::NoManifest`], and
+    /// nothing of the upload changes: set it and ask again.
+    pub fn next(&mut self, src: &mut impl Source, msg: &mut [u8], bulk: &mut [u8]) -> Result<Send, Error> {
+        if self.state == Up::Over {
+            return Err(self.failed.unwrap_or(Error::Over));
+        }
+        self.pass_held(src, bulk)?;
+        if self.state == Up::Commit && self.manifest.is_empty() {
+            return Err(Error::NoManifest);
         }
         let request = self.number();
         let (transfer, token) = (self.transfer, self.token);

@@ -208,3 +208,41 @@ fn a_version_it_did_not_hear_of_is_its_own() {
     println!("{n} writes and flushes, {} times no answer", silent.load(Relaxed));
     assert!(n > 20 && silent.load(Relaxed) > 5, "it stopped before the end");
 }
+
+/// The link goes down after any datagram of an upload, and the node stays up, so it keeps what it has of it. The
+/// next run stores the file, and what it stored opens: also where the node had every chunk and only the commit was
+/// missing.
+#[test]
+fn an_upload_cut_at_any_datagram_is_finished_and_opens() {
+    let taken_up = AtomicUsize::new(0);
+    fn one(at: usize, wait: i64, taken_up: &AtomicUsize) -> bool {
+        let (node, state, folder) = (Served::start(), Dir::new("cut-state"), Dir::new("cut-folder"));
+        // Three chunks of 16 kB, so that every datagram of an upload of several chunks is a place to cut.
+        let cfg = || hsp_sync::Config { chunk_blocks: 4, window: 2, ..cfg(&state.0) };
+        init(&state.0, &mut entropy()).unwrap();
+        folder.write("a", b"a");
+        node.run(|s| push(s, &cfg(), &folder.0, &mut entropy())).unwrap();
+        folder.write("a", b"a, the second version");
+        folder.write("d", &big()[..40_000]);
+        let from = node.heard.load(Relaxed) + at;
+        node.deaf_from.store(from, Relaxed);
+        let first = node.run_for(wait, |s| push(s, &cfg(), &folder.0, &mut entropy()));
+        let cut = node.heard.load(Relaxed) > from;
+        node.deaf_from.store(usize::MAX, Relaxed);
+        if !cut && first.is_err() {
+            assert!(wait < 20_000, "datagram {at}: no cut, and still {first:?}");
+            return one(at, wait * 10, taken_up);
+        }
+        let again = node.run(|s| push(s, &cfg(), &folder.0, &mut entropy())).unwrap();
+        taken_up.fetch_add(again.resumed, Relaxed);
+        let to = Dir::new("cut-to");
+        let got = node.run(|s| pull(s, &cfg(), &to.0)).unwrap();
+        assert!(again.skipped.is_empty() && got.refused.is_empty(), "datagram {at}: first {first:?}, again {again:?}, then {got:?}");
+        assert!(["a", "d"].iter().all(|n| to.read(n) == folder.read(n)), "datagram {at}");
+        cut
+    }
+    // The first two datagrams are the session's.
+    let n = every(1, |at| one(at + 2, 300, &taken_up));
+    println!("{n} datagrams, {} uploads taken up", taken_up.load(Relaxed));
+    assert!(n > 30 && taken_up.load(Relaxed) > 10, "it stopped before the end: {n}");
+}

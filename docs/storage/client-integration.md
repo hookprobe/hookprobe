@@ -199,6 +199,8 @@ node. A client shell uses the platform's own interfaces because the system loads
   and set when the upload is at its commit (`Upload::at_commit`, `Upload::set_manifest`). It works with a
   transfer taken up again: the chunks the node has are sealed again on the client, for their hashes and the
   root, and not sent.
+  - **Call `Upload::pass_held` before you ask `at_commit`.** When the node already has every chunk, the upload reaches its commit
+    without sending one. `next` refuses a commit without a manifest (`Error::NoManifest`); nothing is lost, set it and ask again.
 - **An object opened as it comes down** (`seal::Opening`): the manifest, then every chunk in order, then
   `finish`. A chunk's bytes are the owner's as soon as it opens. The object is whole only when `finish` says so:
   a node that leaves out the last chunks is seen there and nowhere earlier. A shell must not show a file as
