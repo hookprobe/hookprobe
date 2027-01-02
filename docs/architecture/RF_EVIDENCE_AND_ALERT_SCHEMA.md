@@ -85,7 +85,7 @@ A rule may produce a detection, a provisional alert or an assessment only if all
 4. It declares its inputs (observation kinds, bands, minimum number of sensors), its finding class, the highest
    confidence it may assign, and its known false-positive cases.
 5. It ships with test vectors, and a gate replays them.
-6. It is named in the active deployment-profile manifest (draft `two-profiles`).
+6. It is named in the active deployment-profile manifest (ADR 0102).
 
 An assessment rule has one more condition: it needs at least two independent supports, for example two sensors, or
 an RF detection and a network detection that overlap in time. **A hypothesis never counts as a support** (ADR 0089 A9.1

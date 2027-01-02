@@ -106,6 +106,7 @@ bootc/Debian Linux tier remain as dated records and apply only to `legacy/linux-
 | [0099](0099-receive-only-rf-sensing.md) | Receive-only RF sensing, network-attached first | Accepted 2027-01-02 (operator); open items at its end, D1 and D6 before counsel | — |
 | [0100](0100-knowing-load-before-adding-machines.md) | Knowing the load before adding machines: counts at the source, a recommendation, a person who acts | Proposed 2027-01-02; D3 (figures stay on our own machines) decided the same day (operator) | — |
 | [0101](0101-evidence-time.md) | Evidence time carries its uncertainty and its trust: unknown, own, network or confirmed; nothing is deleted, expires or lets somebody in by a time that is not confirmed | Accepted 2027-01-02 (operator); the drift figure needs a run on a CM5, the estimator's place and the second source HomePods' agreement | — |
+| [0102](0102-two-deployment-profiles.md) | One system, two deployment profiles: `heqk-only` carries the mechanism, `hookprobe-full` the judgement as well; the manifest is in the signed image, and protection is never lost in silence | Accepted 2027-01-02 (operator); `heqk-only` is a candidate in the emulator until D8 holds | — |
 
 **Duplicate number 0052 — resolved 2026-11-12 (operator decision).** Two files carried 0052: Shield v2 (2026-11-07)
 keeps 0052; the autonomous CI/CD ADR (2026-11-08) is now **[0063](0063-autonomous-cicd-gate-spine-and-heal-loop.md)**.
