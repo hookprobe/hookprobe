@@ -265,7 +265,75 @@ pub fn load<D: hal::BlockDev>(dev: &D) -> Option<Result<WifiCfg, CfgErr>> {
             }
         }
     }
-    Some(parse(body))
+    let c = parse(body);
+    if let Ok(mut kept) = c {
+        hal::wpaauth::wipe(&mut kept.psk);
+        // SAFETY: core 0, at boot and before a live change
+        unsafe { *core::ptr::addr_of_mut!(FROM_FILE) = Some(kept) };
+    }
+    Some(c)
+}
+
+/// What the WIFI.TXT in force says, without its password.
+static mut FROM_FILE: Option<WifiCfg> = None;
+
+/// What the owner has chosen for the Wi-Fi, in the words of the file: the bundle in force, or else WIFI.TXT. What is not there, the device
+/// decides by itself. `None`: neither says anything (the setup network). The password is not in it.
+#[cfg(feature = "netsvc")]
+pub fn chosen() -> Option<WifiCfg> {
+    let Some(section) = crate::cfgd::section(crate::cfgbundle::KIND_WIFI) else {
+        // SAFETY: core 0
+        return unsafe { *core::ptr::addr_of!(FROM_FILE) };
+    };
+    let mut c = parse(section).ok()?;
+    hal::wpaauth::wipe(&mut c.psk);
+    Some(c)
+}
+
+/// `{"channel":"40","country":"DE",...}`: only what was chosen, each as the file writes it.
+#[cfg(feature = "netsvc")]
+pub fn render_chosen(c: Option<WifiCfg>, w: &mut crate::mcstate::JsonBuf) {
+    use core::fmt::Write;
+    let Some(c) = c else { return w.raw("null") };
+    let _ = write!(w, "{{\"psk_set\":{}", c.psk_len != 0);
+    if c.channel != 0 {
+        let _ = write!(w, ",\"channel\":\"{}\"", c.channel);
+    }
+    if let Some(word) = word(c.security) {
+        let _ = write!(w, ",\"security\":\"{}\"", word);
+    }
+    if c.max_clients != 0 {
+        let _ = write!(w, ",\"max_clients\":\"{}\"", c.max_clients);
+    }
+    if c.country != [0, 0] {
+        let _ = write!(w, ",\"country\":\"{}\"", core::str::from_utf8(&c.country).unwrap_or("??"));
+    }
+    if c.utc_offset_min != UTC_OFFSET_UNSET {
+        let m = c.utc_offset_min.unsigned_abs();
+        let _ = write!(w, ",\"utc_offset\":\"{}{:02}:{:02}\"", if c.utc_offset_min < 0 { '-' } else { '+' }, m / 60, m % 60);
+    }
+    w.raw("}");
+}
+
+/// `security=` of the file. `None`: not said.
+#[cfg(feature = "netsvc")]
+fn word(security: u8) -> Option<&'static str> {
+    match security {
+        SEC_WPA2 => Some("wpa2"),
+        SEC_WPA3 => Some("wpa3"),
+        SEC_WPA3_TRANSITION => Some("wpa3-transition"),
+        _ => None,
+    }
+}
+
+/// The security that the radio runs: for people, and in the word of the file.
+#[cfg(feature = "netsvc")]
+pub fn running() -> (&'static str, &'static str) {
+    #[cfg(all(feature = "cm5", feature = "wpa3"))]
+    let mode = arch_aarch64::cyw43::ap_security();
+    #[cfg(not(all(feature = "cm5", feature = "wpa3")))]
+    let mode = SEC_WPA2;
+    (match mode { SEC_WPA3 => "WPA3-SAE", SEC_WPA3_TRANSITION => "WPA2-PSK + WPA3-SAE", _ => "WPA2-PSK" }, word(mode).unwrap_or("wpa2"))
 }
 
 /// `[P-wificfg]`
@@ -330,6 +398,21 @@ pub fn selftest() -> bool {
         && parse(b"ssid=x\npsk=12345678\nmax_clients=0\n") == Err(CfgErr::BadMaxClients)
         && parse(b"ssid=x\npsk=12345678\nmax_clients=65\n") == Err(CfgErr::BadMaxClients)
         && parse(b"ssid=x\npsk=12345678\nmax_clients=many\n") == Err(CfgErr::BadMaxClients);
+    // what the device says about it: only what was chosen, in the words of the file, and never the password
+    #[cfg(feature = "netsvc")]
+    let maxc = maxc && {
+        let says = |text: &[u8], want: &str| {
+            let mut b = [0u8; 256];
+            let mut w = crate::mcstate::JsonBuf::new(&mut b);
+            render_chosen(parse(text).ok(), &mut w);
+            w.bytes() == want.as_bytes()
+        };
+        says(b"ssid=x\npsk=12345678\n", "{\"psk_set\":true}")
+            && says(b"ssid=x\npsk=12345678\nchannel=auto\n", "{\"psk_set\":true}")
+            && says(b"ssid=x\npsk=12345678\nchannel=40\nsecurity=wpa3-transition\nmax_clients=16\ncountry=DE\nutc_offset=-03:30\n",
+                "{\"psk_set\":true,\"channel\":\"40\",\"security\":\"wpa3-transition\",\"max_clients\":\"16\",\"country\":\"DE\",\"utc_offset\":\"-03:30\"}")
+            && says(b"no file", "null")
+    };
     let pass = good_ok && auto && hex && refused && sig_ok && sig_t && sig_x && sec && maxc;
     arch_aarch64::_print(format_args!(
         " [P-wificfg] {} — WIFI.TXT (parity G20: SSID/PSK/channel without a rebuild): valid file={} auto channel={} raw 64-hex PMK={} | refused whole: short/long/non-hex PSK, empty/33-byte/control-char SSID, DFS ch 52 + ch 14, duplicates, unknown keys, missing keys, country= (ISO alpha-2, no world code) + utc_offset= (±HH:MM, 15-min steps, -12..+14) ={} | WIFI.SIG ok={} tampered refused={} other-file signature refused={} | security= wpa2/wpa3/wpa3-transition, unknown refused, a 64-hex PMK refused for SAE ={} | max_clients 1..64 (0 / 65 / text refused)={}\n",

@@ -243,8 +243,8 @@ pub enum JErr {
 /// A valid epoch header: (epoch, base seq, its MAC).
 type Hdr = (u32, u64, [u8; 32]);
 
-/// The most records a compaction writes: header, rules, audits, owner key (2), webhook, note, labels, unknown kinds.
-const CKPT_N: usize = 5 + MAX_RULES + ART_N + LABELS_N + KEEP_N;
+/// The most records a compaction writes: header, rules, audits, owner key (2), webhook, note, labels, unknown kinds, "always" exceptions.
+const CKPT_N: usize = 5 + MAX_RULES + ART_N + LABELS_N + KEEP_N + hal::lanaccess::EXC_MAX;
 
 /// The journal over one region `[lo, hi)` of a block device (two halves, see the module note).
 pub struct Journal {
@@ -802,8 +802,9 @@ impl Journal {
         let rot = unsafe { *core::ptr::addr_of!(OWNER_ROT) };
         let nrot = rot.iter().flatten().count();
         let (hook, note) = unsafe { (*core::ptr::addr_of!(HOOK_REC), *core::ptr::addr_of!(ANCHOR_NOTE)) };
-        let nl = unsafe { NLABELS }; #[cfg(feature = "htprt")] if 2 + nr + na + nk + nrot + usize::from(hook.is_some()) + usize::from(note.is_some()) + nl + crate::htppaired::journal_count() + crate::htpkeys::journal_count() + Self::kr3_count() > CKPT_N.min(self.half_cap() as usize) { return Err(JErr::Full); } #[cfg(feature = "kr3")] if 2 + nr + na + nk + nrot + usize::from(hook.is_some()) + usize::from(note.is_some()) + nl + crate::condsign::journal_count() > CKPT_N.min(self.half_cap() as usize) { return Err(JErr::Full); }
-        if 1 + nr as u64 + na as u64 + nk as u64 + nrot as u64 + hook.is_some() as u64 + note.is_some() as u64 + nl as u64 + 1 > self.half_cap() || nr + na > 600 {
+        let nx = crate::lanaccess::table().always().count();
+        let nl = unsafe { NLABELS }; #[cfg(feature = "htprt")] if 2 + nr + nx + na + nk + nrot + usize::from(hook.is_some()) + usize::from(note.is_some()) + nl + crate::htppaired::journal_count() + crate::htpkeys::journal_count() + Self::kr3_count() > CKPT_N.min(self.half_cap() as usize) { return Err(JErr::Full); } #[cfg(feature = "kr3")] if 2 + nr + nx + na + nk + nrot + usize::from(hook.is_some()) + usize::from(note.is_some()) + nl + crate::condsign::journal_count() > CKPT_N.min(self.half_cap() as usize) { return Err(JErr::Full); }
+        if 1 + nr as u64 + nx as u64 + na as u64 + nk as u64 + nrot as u64 + hook.is_some() as u64 + note.is_some() as u64 + nl as u64 + 1 > self.half_cap() || nr + na > 600 {
             return Err(JErr::Full);
         }
         let e2 = self.epoch + 1;
@@ -830,6 +831,18 @@ impl Journal {
             // (a rule of an unknown kind does not exist: `apply` keeps those records apart)
             let Some(kind) = Kind::from_u8(x.kind) else { continue };
             let mut r = rec(kind, OP_SET, &x.target[..x.tlen as usize], x.value, b"checkpoint");
+            r.seq = seq;
+            let (b, m) = self.seal(&prev, &r, e2);
+            recs[n] = b;
+            prev = m;
+            seq += 1;
+            n += 1;
+        }
+        // (a temporary one is not carried: a reboot ends it)
+        for x in crate::lanaccess::table().always() {
+            let mut t = [0u8; hal::lanaccess::SCOPE_LEN];
+            hal::lanaccess::encode(x, 0, &mut t);
+            let mut r = rec(Kind::LanAccess, OP_SET, &t, 1, b"checkpoint");
             r.seq = seq;
             let (b, m) = self.seal(&prev, &r, e2);
             recs[n] = b;
@@ -1028,7 +1041,7 @@ impl Journal {
         if unsafe { KEEP_OVER } && self.next_idx + extra as u64 >= self.half_cap() {
             return false; // no compaction makes room
         }
-        let fixed = unsafe { (*core::ptr::addr_of!(OWNER_ROT)).iter().flatten().count() } + unsafe { (*core::ptr::addr_of!(HOOK_REC)).is_some() } as usize + anchor_note().is_some() as usize;
+        let fixed = crate::lanaccess::table().always().count() + unsafe { (*core::ptr::addr_of!(OWNER_ROT)).iter().flatten().count() } + unsafe { (*core::ptr::addr_of!(HOOK_REC)).is_some() } as usize + anchor_note().is_some() as usize;
         !self.rolled_back && nr <= MAX_RULES && (2 + nr + na + fixed + nl) as u64 <= self.half_cap() && nr + na <= 600 + KEEP_N
     }
 
@@ -1125,6 +1138,7 @@ pub fn for_each(f: &mut dyn FnMut(&Rule)) {
 /// Test hook: forget every rule (the selftests share the global table).
 pub fn clear() {
     keep_reset();
+    crate::lanaccess::table().clear();
     unsafe {
         NRULES = 0;
         ART_LEN = 0;
@@ -1324,6 +1338,29 @@ pub fn selftest() -> bool {
         churn &= jc.append(&mut dc, rec(Kind::ShieldAllow, op, b"churn.example", 1, b"toggle")).is_ok();
     }
     let epochs = jc.epoch();
+    // the owner's exceptions for upstream private networks: "always" is carried, a removed and a temporary one are not
+    let exc = |host: u8| hal::lanaccess::Exception { device: Some(kid), dst: hal::policy::Prefix { addr: hal::policy::Addr::v4([192, 168, 7, host]), len: 32 }, ports: (631, 631), expires_ms: 0 };
+    let exc_rec = |op: u8, host: u8, dur: u32| {
+        let mut t = [0u8; hal::lanaccess::SCOPE_LEN];
+        hal::lanaccess::encode(&exc(host), dur, &mut t);
+        rec(Kind::LanAccess, op, &t, if dur > 0 { 2 } else { 1 }, b"printer")
+    };
+    let holds = |host: u8| crate::lanaccess::table().allows(&kid, &exc(host).dst.addr, 631, 0);
+    let always = {
+        clear();
+        let (mut d, mut j) = (MemDisk::new(), Journal::new(0, 8, &srk));
+        let mut ok = [(OP_SET, 1, 0), (OP_SET, 2, 0), (OP_REMOVE, 2, 0), (OP_SET, 3, 600)].iter().all(|&(op, host, dur)| j.append(&mut d, exc_rec(op, host, dur)).is_ok());
+        let _ = crate::lanaccess::table().add(hal::lanaccess::Exception { expires_ms: u64::MAX, ..exc(3) }); // as the API does
+        for i in 0..20u8 {
+            ok &= j.append(&mut d, rec(Kind::ShieldAllow, if i % 2 == 0 { OP_SET } else { OP_REMOVE }, b"churn.example", 1, b"toggle")).is_ok();
+        }
+        ok &= j.epoch() >= 3 && holds(1) && !holds(2) && holds(3);
+        clear();
+        ok &= !holds(1);
+        ok && !Journal::new(0, 8, &srk).replay(&d).damaged && holds(1) && !holds(2) && !holds(3)
+    };
+    clear();
+    let _ = Journal::new(0, 8, &srk).replay(&dc);
     let live = rule_count() == 2 && shield_blocked(b"keep.example") && !shield_allowed(b"churn.example") && device_policy(&kid) == Some(Pol::LanOnly as u8);
     clear();
     let mut jr = Journal::new(0, 8, &srk);
@@ -1428,10 +1465,10 @@ pub fn selftest() -> bool {
         clear();
         refused && latest && replayed && removed && label_ok(b"a") && !label_ok(b"x\"y") && !label_ok(&[b'a'; 32])
     };
-    let pass = labels && factory && revoke_all && appended && replayed && rm && after_rm && keyed && tamper_ok && torn_ok && pinned_holds && unpinned_loosened && tightened && compacted && power_cut && full_ok;
+    let pass = labels && factory && revoke_all && appended && replayed && rm && after_rm && keyed && tamper_ok && torn_ok && pinned_holds && unpinned_loosened && tightened && compacted && always && power_cut && full_ok;
     arch_aarch64::_print(format_args!(
-        " [P-ownerjournal] {} — ADR 0055 owner policy journal (stage A + B compaction): append + apply={} replay reproduces the rules (deterministic reconcile)={} removal is a record={} another device key reads nothing={} tampering stops replay at the bad record={} torn tail -> verified prefix={} | precedence: a pinned signed line holds={} an unpinned one is loosened={} an owner rule tightens={} | compaction: 40 changes through a 7-record half, {} epochs, live rules kept, replay identical={} power cut mid-compaction -> the old epoch boots intact={} full only when the live state no longer fits ({} rules)={} | revoke-all record survives a replay (no owner rule after reboot, new rules accepted again)={} | factory reset: request replays, wipe zeroes the region, the wiped journal is empty and starts a fresh epoch={} | G47 device labels: grammar enforced, latest rename wins, replayed, removable, never a rule={}\n",
-        if pass { "PASS" } else { "FAIL" }, appended, replayed, rm && after_rm, keyed, tamper_ok, torn_ok, pinned_holds, unpinned_loosened, tightened, epochs, compacted, power_cut, ok_n, full_ok, revoke_all, factory, labels
+        " [P-ownerjournal] {} — ADR 0055 owner policy journal (stage A + B compaction): append + apply={} replay reproduces the rules (deterministic reconcile)={} removal is a record={} another device key reads nothing={} tampering stops replay at the bad record={} torn tail -> verified prefix={} | precedence: a pinned signed line holds={} an unpinned one is loosened={} an owner rule tightens={} | compaction: 40 changes through a 7-record half, {} epochs, live rules kept, replay identical={} an exception for \"always\" is kept, a removed and a temporary one are not={} power cut mid-compaction -> the old epoch boots intact={} full only when the live state no longer fits ({} rules)={} | revoke-all record survives a replay (no owner rule after reboot, new rules accepted again)={} | factory reset: request replays, wipe zeroes the region, the wiped journal is empty and starts a fresh epoch={} | G47 device labels: grammar enforced, latest rename wins, replayed, removable, never a rule={}\n",
+        if pass { "PASS" } else { "FAIL" }, appended, replayed, rm && after_rm, keyed, tamper_ok, torn_ok, pinned_holds, unpinned_loosened, tightened, epochs, compacted, always, power_cut, ok_n, full_ok, revoke_all, factory, labels
     ));
     pass
 }
