@@ -1102,7 +1102,7 @@ In force when the operator merges the change that carries this line. It was the 
 [ADR 0099](0099-receive-only-rf-sensing.md) D5 names, and it carries out the operator's decision DEC-02 of 2026-12-24
 ([record](../architecture/adr-proposals/RATIFICATION_2026-12-24.md)). Detail:
 [the schema](../architecture/RF_EVIDENCE_AND_ALERT_SCHEMA.md). **It adds names and rules. No RF kind is in the graph's tables
-or in any image, and A9.3 has to be settled before one is.**
+or in any image.**
 
 ### A9.1 · Rules
 
@@ -1138,28 +1138,34 @@ Names are provisional, to be reconciled with the graph tables.
 | Edge kind | What it says | Class |
 |---|---|---|
 | observed by | which sensor a record came from | Observed |
-| fired on | the observations a detection fired on | Observed |
+| fired on | the observations a detection fired on (a join in the kernel, A9.3 point 2) | Observed |
+| about | the sensor, and for OP-12 the observation, that an operational alert is about | Observed |
 | supported by / contradicted by | what speaks for and against | the writer's (D2 rule 1) |
 | assessed by | the assessment of a detection or hypothesis | the writer's (D2 rule 1) |
 | correlated with | two records that may belong together | Inferred, always |
 
-### A9.3 · Open before any of these kinds is built
+### A9.3 · How the kinds fit the graph's tables (accepted by the operator 2027-01-02)
 
-Found by the host model of backlog G-2 ([`rf-graph-cost`](../../os/rf/rf-graph-cost/README.md)) and by reading A2 and A4. Each is
-a proposal and **none is decided by accepting A9**:
+The host model of backlog G-2 ([`rf-graph-cost`](../../os/rf/rf-graph-cost/README.md)) and a reading of A2 and A4 found six gaps
+in the draft. They are settled like this:
 
-1. **An operational alert has no edge, and a node lives only while an edge holds it** (A2.3). Proposed: one more kind, *about*,
-   from the alert to its sensor, and for OP-12 to the observation.
-2. **A4 keeps detections in the kernel and out of the graph server.** *Fired on* starts at a detection. Proposed: RF detections
-   follow A4, and the kernel joins them to the observations the graph holds.
-3. **No edge says which band an observation is of.** Proposed: the band is part of the observation's id.
-4. **A 16-byte entry has no room for a privacy class.** Proposed: fixed per kind and added where the record is served, as
-   confidence is since 2026-12-22 (D2).
-5. **One node for each window does not fit.** Four bands at one minute are 40,320 nodes a week, and the table has 16,384. Proposed:
-   an aggregate becomes a node only when something refers to it.
-6. **The quota.** In the model one device's share (4,096 edges and 4,096 nodes) for each sensor holds a quiet scene at one-minute
-   windows and a busy one at five. Proposed: that share, with Remote ID senders charged apart, so that made-up senders
-   cannot push out measurements. The scenes are stated, not observed, and nothing was measured on a device.
+1. **An operational alert gets an edge, *about*.** A node lives only while an edge holds it (A2.3). *About* goes from the alert to
+   its sensor, and for OP-12 also to the observation.
+2. **RF detections follow A4.** They stay in the kernel and are not copied into the graph server. *Fired on* is therefore answered
+   by the kernel, which joins a detection to the observations the graph holds.
+3. **The band is part of the observation's id.** No edge names it.
+4. **The privacy class is fixed for each kind** and added where the record is served, as confidence is since 2026-12-22 (D2). A
+   16-byte entry has no room for it.
+5. **An aggregate becomes a node only when something refers to it.** Otherwise it refreshes one standing *observed by* edge from its
+   band to its sensor. One node for each window does not fit: four bands at one minute are 40,320 nodes a week, and the table
+   has 16,384. The measured value of a window that nothing referred to is then not in the graph.
+6. **The quota is one device's share (4,096 edges and 4,096 nodes) for each sensor, with Remote ID senders charged apart,** so that
+   made-up senders cannot push out measurements. In the model the undivided share held a quiet scene at one-minute
+   windows and a busy one at five. Against made-up senders it was split: 3,072 of each for the sensor and 1,024 of each for the senders.
+
+**The quota is a starting figure.** The model's scenes are stated, not observed, and nothing was measured on a device. Rule 5 of A9.1
+stands: it is measured before the kinds ship. The model also counted detections as nodes, which point 2 takes out of the graph
+server, so its figures have to be taken again without them.
 
 ## State of the work against D10's gates (2026-12-20)
 
