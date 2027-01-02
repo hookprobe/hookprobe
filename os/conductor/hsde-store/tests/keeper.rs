@@ -137,6 +137,8 @@ struct Home {
     /// The true time, when the machine started, and whether it knows the time.
     now: u64,
     started: u64,
+    /// A second source says what time it is as soon as the keeper doubts the first.
+    second: bool,
     clock: bool,
     /// The clock says so much more, or less.
     wrong: i64,
@@ -165,7 +167,7 @@ impl Home {
         let mut log = Log::open(&mut d, RING).unwrap();
         let c = Box::new(Cat::open(&mut d, room, known).unwrap());
         let keeper = Keeper::new(&TENANTS_HERE, &SOURCES_HERE, &mut log, &c, 0).unwrap();
-        Home { d, log, c, i: Box::new(Intake::new()), folk: Folk { power, ..Folk::default() }, keeper, m: Memories::new(events), r: Rng(seed), room, seq: 0, now: EPOCH, started: EPOCH, clock: true, wrong: 0, kept: BTreeMap::new(), waits: vec![], went: 0, longest: 0, starts: 0, blind: None, failed: false, wrote: None, stats: [0; 6] }
+        Home { d, log, c, i: Box::new(Intake::new()), folk: Folk { power, ..Folk::default() }, keeper, m: Memories::new(events), r: Rng(seed), room, seq: 0, now: EPOCH, started: EPOCH, second: false, clock: true, wrong: 0, kept: BTreeMap::new(), waits: vec![], went: 0, longest: 0, starts: 0, blind: None, failed: false, wrote: None, stats: [0; 6] }
     }
     fn power(&self) -> Power {
         self.folk.power.clone()
@@ -266,6 +268,9 @@ impl Home {
     }
     fn step(&mut self) -> Result<Did, Failure> {
         let (up, wall) = (self.up(), self.clock.then(|| self.now.checked_add_signed(self.wrong).unwrap()));
+        if self.second && self.keeper.doubts() {
+            self.keeper.confirm(up, self.now);
+        }
         let due = self.i.due(up);
         let sealed = self.c.sealed();
         let (things, forgets) = (self.c.rows().iter().map(|r| r.thing).collect::<Vec<_>>(), self.folk.forgets);
@@ -493,7 +498,7 @@ fn more_than_a_year() {
 /// Some weeks, and then most of a year later: old chapters that will go by age, new ones, and two devices that were asked for.
 fn before() -> Home {
     let mut h = Home::new(5, 90_000, 9_000);
-    h.d.under.short = false;
+    (h.d.under.short, h.second) = (false, true);
     for part in 0..2 {
         for _ in 0..90 {
             h.now += 5 * 3_600_000;
@@ -523,7 +528,7 @@ fn copy(h: &Home) -> Home {
     n.d.under = Disk { now: h.d.under.now.clone(), lasts: h.d.under.lasts.clone(), ever: h.d.under.ever.clone(), short: false, power: power.clone() };
     n.d.keys = Ring { has: h.d.keys.has.clone(), next: h.d.keys.next, nonce: h.d.keys.nonce, power: power.clone() };
     n.folk = Folk { power, ..h.folk.clone() };
-    (n.kept, n.seq, n.now) = (h.kept.clone(), h.seq, h.now);
+    (n.kept, n.seq, n.now, n.second) = (h.kept.clone(), h.seq, h.now, h.second);
     n.start(1_000, true);
     n
 }
@@ -721,13 +726,14 @@ fn without_a_clock() {
     // as it was when the catalogue was new
     assert_eq!(h.c.at(), Some(EPOCH));
     h.clock = true;
-    // more than a year after the last time that anybody knew: it has to hold first
-    for _ in 0..21 {
+    // more than a year after the last time that anybody knew: somebody has to say that it is right
+    for _ in 0..40 {
         assert_eq!(h.c.at(), Some(EPOCH));
         h.now += 3_600_000;
         h.work().unwrap();
     }
-    assert!(!h.keeper.doubts());
+    assert!(h.keeper.doubts() && h.stats[1] == 0);
+    h.keeper.confirm(h.up(), h.now);
     for _ in 0..12 {
         h.now += 61_000;
         h.event(false);
@@ -802,11 +808,36 @@ fn a_clock_that_jumps() {
             h.wrong = 0;
             hours(&mut h, 1);
             assert_eq!(h.keeper.doubts(), believed, "{wrong} {start}");
+            if believed {
+                // the right time is the one that jumps now
+                h.keeper.confirm(h.up(), h.now);
+            }
             hours(&mut h, 60);
             assert!(!h.keeper.doubts() && chapters(&h).starts_with(&before));
             h.check();
         }
-        // it stays, now and then without a word or right for a moment: that begins anew
+        // it stays, also from the start on, and goes evenly for weeks: that proves nothing
+        for start in [false, true] {
+            let mut h = copy(&old);
+            hours(&mut h, 1);
+            let (before, at, n) = (chapters(&h), h.c.at(), h.stats[1]);
+            h.wrong = wrong;
+            if start {
+                h.start(1_000, true);
+            }
+            if start && wrong.unsigned_abs() == 2 * HOUR {
+                continue;
+            }
+            let sealed = h.c.sealed();
+            for hour in 0..500 {
+                hours(&mut h, 1);
+                assert!(h.keeper.doubts() && h.stats[1] == n && chapters(&h).starts_with(&before));
+                // what was there before the start waits for a while, and not for ever
+                assert!(!start || (h.c.sealed() > sealed) == (hour >= 19), "{hour}");
+            }
+            assert!(h.c.sealed() > sealed && if start { h.c.at() == at } else { h.c.at().unwrap() + 8 * DAY > h.now }, "it counts on from the time it knew");
+        }
+        // now and then without a word, or right for a moment
         let mut h = copy(&old);
         hours(&mut h, 1);
         let n = h.stats[1];
@@ -818,13 +849,15 @@ fn a_clock_that_jumps() {
             h.clock = true;
         }
         h.wrong = wrong;
-        hours(&mut h, 20);
+        hours(&mut h, 30);
         assert!(h.keeper.doubts() && h.stats[1] == n);
+        // somebody says so
+        h.keeper.confirm(h.up(), h.now.checked_add_signed(wrong).unwrap());
         hours(&mut h, 1);
-        assert!(!h.keeper.doubts(), "it has held");
+        assert!(!h.keeper.doubts());
         assert_eq!(h.stats[1] > n, wrong >= 40 * DAY as i64, "{wrong}");
     }
-    // switched off: a week is nothing special, and after longer it is believed a day later
+    // switched off: a week is nothing special, and after longer somebody has to say so
     let off = FAR - (old.now - old.c.at().unwrap());
     for (off, doubt) in [(off - 2_000, false), (off, true)] {
         let mut h = copy(&old);
@@ -848,13 +881,6 @@ fn a_clock_that_jumps() {
         h.step().unwrap();
         assert_eq!(h.keeper.doubts(), doubt);
     }
-    // another jump begins anew
-    let mut h = copy(&old);
-    for wrong in [2 * year, year] {
-        h.wrong = wrong;
-        hours(&mut h, 15);
-        assert!(h.keeper.doubts());
-    }
     // much comes while nobody knows the time: it is sealed before the ring is full
     let mut h = copy(&old);
     h.start(30 * DAY, true);
@@ -872,9 +898,21 @@ fn a_clock_that_jumps() {
     h.wrong = HOUR as i64;
     hours(&mut h, 1);
     assert!(!h.keeper.doubts());
-    h.wrong += 1;
+    h.wrong += 10_000;
     hours(&mut h, 1);
     assert!(h.keeper.doubts());
+    // a board whose own clock is a little slow, for a year without a restart
+    let mut h = copy(&old);
+    for (drift, doubt) in [(3_600, false), (30_000, true)] {
+        h.start(1_000, true);
+        h.wrong = 0;
+        for _ in 0..365 {
+            // milliseconds in 24 hours: 8,640 is one in 10,000. Behind, because the plain list beside it counts in true time
+            h.wrong -= drift * 86_400 / 30_000;
+            hours(&mut h, 24);
+        }
+        assert_eq!(h.keeper.doubts(), doubt, "{drift}");
+    }
 }
 
 /// The machine starts with a full ring, or in the middle of a round with a full ring: what waits can only be saved after something was sealed.

@@ -567,3 +567,43 @@ fn a_setup_that_cannot_be() {
         assert_eq!(open(setup), Some(Closed::Setup));
     }
 }
+
+/// A program and the service, with nothing between them but bytes. Somebody is erased between two pieces of an answer.
+#[test]
+fn a_program_asks_in_bytes() {
+    use hsde_serve::message::{ask, more, read, response, Kept, OneRow, Request, Response, Why, LEAST};
+    let mut h = Home::new(9);
+    h.days(60, 12);
+    let (mut m, mut b, mut rows) = (Mem::new(200), [0; 2_000], [(0, 0); 20]);
+    // somebody was erased before, so the mark is not the first one
+    let at = EPOCH + h.up;
+    h.s().people.erase(2, 3, at);
+    // from a table: odd devices only
+    let odd: Vec<(u32, u32)> = (1..10).step_by(2).map(|d| (d, 1)).collect();
+    let tables = [Table { field: Field::Device, rows: &odd }];
+    let tests = [Test { field: Field::Joined(0), low: 1, high: 1, not: false }];
+    let q = Question { which: Which { tests: &tests, ..ALWAYS }, tables: &tables, ..COUNT };
+    let n = ask(5, &q, &mut b).unwrap();
+    let Some(Request::Ask { id, question }) = read(&b[..n], &mut rows) else { panic!() };
+    let want = plainly(&h.seen(1).into_iter().filter(|p| p.device % 2 == 1).collect::<Vec<_>>());
+    let reply = h.ask(&ANNA, &question.question(), &mut m, no).0.unwrap();
+    let kept = Kept::new(reply, ANNA, id, h.up);
+    let (mut got, mut first, mut out) = (BTreeMap::new(), 0, [0; LEAST + 200]);
+    loop {
+        let (mark, up) = (h.s().people.mark, h.up);
+        let n = kept.piece(&ANNA, 5, first, mark, up, &mut out).unwrap();
+        let Some(Response::Piece(p)) = response(&out[..n]) else { panic!() };
+        got.extend(p.rows().map(|r| match r {
+            OneRow::Group(g) => ((g.key[0] as u32, g.key[1] as u32), g.count),
+            r => panic!("{r:?}"),
+        }));
+        let Some(next) = p.next() else { break };
+        let Some(Request::More { id: 5, first: f }) = read(&more(5, next), &mut rows) else { panic!() };
+        first = f;
+    }
+    assert!(got == want && want.len() > 20);
+    let at = EPOCH + h.up;
+    h.s().people.erase(1, 3, at);
+    let (mark, up) = (h.s().people.mark, h.up);
+    assert_eq!(kept.piece(&ANNA, 5, 4, mark, up, &mut out), Err(Why::Gone));
+}

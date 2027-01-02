@@ -16,6 +16,5 @@ hsde-store = { path = "../hsde-store" }
 hsde-trust = { path = "../hsde-trust" }
 
 [dev-dependencies]
-
 # Stands in for whoever holds the keys (tests/seal.rs).
 chacha20poly1305 = { version = "0.10.1", default-features = false }

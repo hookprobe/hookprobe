@@ -12,10 +12,12 @@
 //!   answer until then.
 //! - **Nobody asks past the door:** there is no other way to a question here.
 //!
-//! **Not covered:** one question at a time; a second has to wait or to be refused by the program around it. The form of the messages between programs is not fixed.
+//! **Not covered:** one question at a time; a second has to wait or to be refused by the program around it. The form of the messages between programs ([`message`]) is a proposal.
 #![no_std]
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+pub mod message;
 
 use hsde_query::{Answer, Count, Group, Pair, Right, Run, Side, Source, Split, Stop, Table, Value, Which};
 use hsde_store::catalogue::{Catalogue, CatalogueError, Shelf};
@@ -129,6 +131,8 @@ pub struct Reply<'m> {
     /// How many passes it took, and how often it began again.
     pub passes: u32,
     pub again: u32,
+    /// [`Erased::mark`] when it was made. With another one, somebody in it may be erased by now.
+    pub mark: u64,
 }
 
 /// Why there is no answer.
@@ -170,7 +174,7 @@ pub enum Closed<E> {
 /// What the owner should be able to see.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Health {
-    /// The clock jumped: show its time and ask ([`Service::confirm`]).
+    /// The clock does not fit what was known: ask a second source, or show the owner its time ([`Service::confirm`]).
     pub doubts: bool,
     /// Events that wait in memory.
     pub waiting: usize,
@@ -256,7 +260,7 @@ where
     pub fn close(self) -> (Sealed<P, K>, G) {
         (self.place, self.people)
     }
-    /// The owner says that the clock is right.
+    /// The owner says that the clock is right, or a second source that does not come the same way as the first ([`Keeper::confirm`]).
     pub fn confirm(&mut self, up: u64, wall: u64) {
         self.keeper.confirm(up, wall);
     }
@@ -316,13 +320,13 @@ where
         let right = self.door.ask(self.intake, who, &q.asked(&mut kinds), sources.get(..n).unwrap_or(&[]), &[], when).map_err(Refused::No)?;
         let (mut passes, mut again) = (1, 0);
         let Memory { bytes, block, table, best, values, events, pairs, gone } = m;
-        let answer = loop {
+        let (answer, mark) = loop {
             let mark = self.people.mark();
             let n = self.people.erased(who.tenant, gone).ok_or(Refused::Erased)?;
             let right = right.without(gone.get(..n).ok_or(Refused::Erased)?);
             let m = Memory { bytes, block, table, best, values, events, pairs, gone: &mut [] };
             match self.attempt(right, q, key, passes, mark, m, around) {
-                Ok(answer) => break answer,
+                Ok(answer) => break (answer, mark),
                 Err(End::Again) if again < AGAIN => again += 1,
                 Err(End::Again) => return Err(Refused::Busy),
                 Err(End::More) => passes *= 2,
@@ -334,7 +338,7 @@ where
             What::List => Rows::Events(events.get(..answer.rows).unwrap_or(&[])),
             What::Pairs { .. } => Rows::Pairs(pairs.get(..answer.rows).unwrap_or(&[])),
         };
-        Ok(Reply { answer, rows, passes, again })
+        Ok(Reply { answer, rows, passes, again, mark })
     }
 
     #[allow(clippy::too_many_arguments)]
