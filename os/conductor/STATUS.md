@@ -300,3 +300,19 @@ Design accepted by the operator 2026-12-29: `docs/design/hsde-architecture-2026-
 | Reader and writer of the rights | `app-rights`, built and tested on the build host, fuzzed. The kernel's `hal::apps` reads it. **A sixth right, `Memory` (64 KiB to 2 MiB beside the program), accepted by the operator 2026-12-30:** built on `agent/app-rights-memory`; it lands with the kernel's half |
 | Enforcing the rights, installing without a restart | Not started. The kernel session creates `feat/apps` with the operator's yes (2026-12-29): the rights check and giving memory back first, installing at run time after both (KR-14) |
 | A kit to write programs, with an example | Not started. Waits for the exchange memory's layout |
+
+## 10. Capacity: from the figures of a machine to an answer (added 2027-01-02)
+
+For the growth plan (ADR 0100, **proposed**, in hookprobe#3575). The plan has three steps: count, recommend, and a person
+acts. This is the arithmetic of the second step. Nothing reads it, and it is in no image.
+
+| Part | State |
+|---|---|
+| The answer: hold, look, or more room is needed | `capacity`, built and tested on the build host (2027-01-02). The caller brings the readings and the limits. Every answer names its rule and the figures it read. No model, no floating point, no memory taken |
+| A figure that is not known | Missing, too old, read with a clock that is not set, or without a measured limit: "hold: not known", never 0 |
+| "More room is needed" | Only from what was measured, and only when it lasted: enough readings over at least half of the time. One high reading gives "look" |
+| A line through the last readings | Least squares in whole numbers. It gives "look" when it reaches the limit before the horizon, never "more room" |
+| A counter, such as visitors turned away | Judged by how fast it rises. After a start of the machine the rise is a lower bound, and the answer says so |
+| Tests | 12, with 40,000 random series. 66 deliberate faults, one at a time: all noticed |
+| The limits | **None is in the code.** Nobody has measured what a cloud machine holds, so nothing can be judged yet |
+| Where the readings come from, and where they are kept | Open. The list of figures is hookprobe#3575; the place for their history is the operator's to decide |

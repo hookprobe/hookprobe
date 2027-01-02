@@ -1,0 +1,11 @@
+# capacity: from the figures of a machine to "hold", "look" or "more room is needed" (ADR 0100 D5, proposed).
+# Arithmetic only. no_std, no alloc, no unsafe, no floating point, no dependency.
+[package]
+name = "capacity"
+version = "0.0.26"
+edition = "2021"
+publish = false
+license = "LicenseRef-HookProbe-HRL-1.0"
+
+[lib]
+path = "src/lib.rs"
