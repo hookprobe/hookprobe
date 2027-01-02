@@ -251,9 +251,14 @@ impl rootsecret::Disk for Writing<'_> {
 pub fn random(out: &mut [u8; rootsecret::SECRET]) -> bool {
     out.chunks_exact_mut(8).all(|c| arch_aarch64::vm_word_strict().map(|w| c.copy_from_slice(&w.to_le_bytes())).is_some())
 }
-/// The gates' builds only: QEMU's model has no such source. The time of the start is enough to tell two draws apart.
+/// The gates' builds only: QEMU's model has no such source. The time of the start is enough to tell two draws apart. The first question of
+/// each start gets no answer: the gate sees that the machine waits then.
 #[cfg(feature = "vmgate")]
 pub fn random(out: &mut [u8; rootsecret::SECRET]) -> bool {
+    static ASKED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+    if !ASKED.swap(true, core::sync::atomic::Ordering::Relaxed) {
+        return false;
+    }
     let t: u64;
     // SAFETY: reads the counter
     unsafe { core::arch::asm!("mrs {}, cntpct_el0", out(reg) t, options(nomem, nostack)) };
@@ -261,26 +266,32 @@ pub fn random(out: &mut [u8; rootsecret::SECRET]) -> bool {
     true
 }
 
-/// The seed of this start for the network stack. `None`: no random numbers here, and then there is no HTTPS either.
-pub fn start_seed() -> Option<u64> {
-    let mut r = [0u8; rootsecret::SECRET];
-    let ok = random(&mut r);
-    let s = r.first_chunk().map(|w| u64::from_le_bytes(*w)).filter(|s| ok && *s != 0);
+/// The random numbers of this start, before anything listens. They become the key of the numbers that stand for an address (`srckey`): with
+/// the one in the source, somebody could look for an address that gets another one's number. And the seed of the network stack (returned): the
+/// first numbers of its connections, its ports, the question for the time. Without them this machine does not start to serve: it asks again
+/// every second and says so. A clock instead would be a number that everybody can guess.
+pub fn start_numbers() -> u64 {
+    let (known, mut r, mut tries) = (crate::srckey::fnv(b"a"), [0u8; rootsecret::SECRET], 0u32);
+    let seed = loop {
+        if let (true, [a, b, c, ..]) = (random(&mut r), r.as_chunks::<8>().0) {
+            crate::srckey::set_key(u64::from_le_bytes(*a), u64::from_le_bytes(*b));
+            let seed = u64::from_le_bytes(*c);
+            if crate::srckey::fnv(b"a") != known && seed != 0 {
+                break seed;
+            }
+        }
+        if tries % 60 == 0 {
+            kprint!(" [P-start-numbers] waiting — this machine has no random numbers yet: nothing is served until it has; asking again every second\n");
+        }
+        tries += 1;
+        let t = crate::clock::ticks();
+        while crate::clock::ticks().wrapping_sub(t) < crate::clock::freq() {
+            core::hint::spin_loop();
+        }
+    };
     hal::wpaauth::wipe(&mut r);
-    kprint!(" [P-start-seed] {} — the first numbers of this machine's connections do not come from its clock={}\n", if s.is_some() { "PASS" } else { "FAIL" }, s.is_some());
-    s
-}
-
-/// A key of this start for the numbers that stand for an address (`srckey`), as at home: with the one in the source, somebody could look for
-/// an address that gets another one's number. Before the first frame.
-pub fn number_key() {
-    let (known, mut r) = (crate::srckey::fnv(b"a"), [0u8; rootsecret::SECRET]);
-    if let (true, [a, b, ..]) = (random(&mut r), r.as_chunks::<8>().0) {
-        crate::srckey::set_key(u64::from_le_bytes(*a), u64::from_le_bytes(*b));
-    }
-    hal::wpaauth::wipe(&mut r);
-    let new = crate::srckey::fnv(b"a") != known;
-    kprint!(" [P-number-key] {} — an address has another number on every machine and after every start={}\n", if new { "PASS" } else { "FAIL" }, new);
+    kprint!(" [P-start-numbers] PASS — the first numbers of this machine's connections and the numbers of addresses come from its random source (asked {} times), not from the clock or the source code\n", tries + 1);
+    seed
 }
 
 /// The root secret of this machine, a software key (ADR 0097 D3); `None`: no HTTPS, and the console says why. Drawn at the

@@ -821,8 +821,8 @@ m.send(text.replace("\n", "\r"))
 assert m.until(r"\[CERT\] taken and kept.*?SHA-256 ([0-9A-F:]{95})").group(1) == shown(one), "another SHA-256"
 assert served("a.example.org", "authority.crt") == one, "another certificate is served"
 step("PASS a certificate for another key is refused; the right one is taken, and HTTPS runs without a restart")
-assert "[P-number-key] PASS" in m.text, "the numbers of addresses are under the key that everybody knows"
-assert "[P-start-seed] PASS" in m.text, "the numbers of the connections can be guessed from the clock"
+early = m.text[:m.text.index("Mission Control up")]
+assert early.index("[P-start-numbers] waiting") < early.index("[P-start-numbers] PASS"), "the machine serves without random numbers of its own"
 if not SITE:
     assert "[SITE] no website on the data disk yet" in m.text, "no key for pages in this image, or a website from nowhere"
     o = Owner("a.example.org")
