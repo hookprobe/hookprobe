@@ -16,10 +16,10 @@
 //!   A2.3) for other kinds, so that a cost can be put in front of the operator before any
 //!   kind is added. It is not a port of that file and its placement is not bit-exact with
 //!   it.
-//! - **Not a vocabulary.** The node and edge kinds here are a reading of the draft
-//!   amendment `docs/architecture/adr-proposals/draft-rf-vocabulary.md`, which is
-//!   not accepted and calls its own names provisional. ADR 0089's vocabulary is closed;
-//!   adding a kind is the operator's amendment. Nothing here adds one.
+//! - **Not a vocabulary.** The node and edge kinds here are a reading of ADR
+//!   0089 Amendment A9 (the draft `rf-vocabulary` until 2027-01-02), which calls its own
+//!   names provisional. That vocabulary is closed; adding a kind is the operator's
+//!   amendment. Nothing here adds one.
 //! - **Not a measurement of a site.** The scenarios in `tests/scenario.rs` are stated, not
 //!   observed. No site survey exists.
 //!
@@ -119,8 +119,8 @@ pub enum EdgeKind {
     /// Hypothesis → what it rests on. ADR 0089 D1 (`rests on`), always `Inferred`.
     RestsOn = 3,
     /// Operational alert → the sensor, and the observation where there is one.
-    /// **Not in the draft's list.** The draft gives an operational alert no edge, and a
-    /// node lives only while an edge points at it, so the model has to count one.
+    /// The draft gave an operational alert no edge, and a node lives only while an edge
+    /// points at it, so the model counted one. Amendment A9 has it since (A9.2, A9.3).
     About = 4,
     /// Stands for what other writers hold.
     Other = 5,

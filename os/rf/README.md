@@ -156,7 +156,7 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
   bounds, and `rf-correlate` takes a time with its bound from the caller; in the kernel only
   the self-test of the bench feature `evtime` runs it.
 - `rf-graph-cost`: a model of the graph table's rules, not the table; its node and edge
-  kinds are a reading of a vocabulary draft that is not accepted; its scenes are stated, not
+  kinds are a reading of ADR 0089 Amendment A9, and none is built; its scenes are stated, not
   observed, so its figures say what the rules do with a load, not what load a site has; not
   run under QEMU or on a CM5.
 - `sensor-ingest`: the reader and the table only, with no service, channel or supervisor row

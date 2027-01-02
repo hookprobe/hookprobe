@@ -143,6 +143,10 @@ touching the wire, or no honest wire-level mechanism exists:
   `L2Verdict::Observe`, and `render_l2_response_json`'s `mechanism`/`status` never claim an
   enforcement action that does not exist (`l2_responder.rs:56`). Honesty over a fabricated verdict.
 
+- **Every RF finding class** *(added 2027-01-02, operator; with [ADR 0089](0089-evidence-graph-and-service-contracts.md)
+  Amendment A9)* — `decide()` maps each to `Observe`, and no responder consumes them: what a radio reports changes
+  nothing on the wire. No RF finding class exists in the code yet; the first one brings its row in the separation matrix.
+
 "No enforcement consumer" is the *correct* design for these, not a gap — it is the observe-by-default
 rule applied at the detector granularity.
 
