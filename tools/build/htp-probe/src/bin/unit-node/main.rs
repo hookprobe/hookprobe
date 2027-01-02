@@ -5,6 +5,7 @@
 //! ```text
 //! unit-node key FILE                     writes the TEST node's public keys, which the emulated firmware carries
 //! unit-node run FIRMWARE CONSOLE [QEMU]  runs the firmware in QEMU, plays the scenes, prints what it measured
+//! unit-node update FIRMWARE CONSOLE      runs the firmware with slots, and offers it a good image and a changed one
 //! unit-node sign FILE                    signs made-up images with new TEST keys, for the program `sign-zynq`
 //! unit-node measure PROGRAM CONSOLE      runs `sign-zynq` or `boot-zynq` in QEMU and prints what it says
 //! ```
@@ -89,7 +90,11 @@ struct Node {
     wrong_times: u32,
     /// The image on offer: its version counter, its bytes and what the offer says of them.
     image: (u32, Vec<u8>, [u8; 32]),
-    /// What the unit said of it.
+    /// It is offered with the next record, and not in its turn.
+    offer_now: bool,
+    /// The one after it.
+    next: Option<(u32, Vec<u8>, [u8; 32])>,
+    /// What the unit said of them.
     updates: Vec<(UpdateState, u32)>,
 }
 
@@ -115,6 +120,8 @@ impl Node {
             boots: Vec::new(),
             wrong_times: 0,
             image: (0, Vec::new(), [0; 32]),
+            offer_now: false,
+            next: None,
             updates: Vec::new(),
         }
     }
@@ -203,16 +210,23 @@ impl Node {
             }
             Body::Update(u) => {
                 self.updates.push((u.state, u.version_counter));
-                if self.scene == Scene::Updating && u.state == UpdateState::Verifying {
-                    order = Some(Order::Restart);
+                match (self.scene, u.state) {
+                    (Scene::Updating, UpdateState::Verifying) => order = Some(Order::Restart),
+                    (Scene::Updating, UpdateState::Kept | UpdateState::RefusedSignature) => match self.next.take() {
+                        Some(next) => self.image = next,
+                        None => self.scene = Scene::Done,
+                    },
+                    _ => {}
                 }
             }
             Body::Observation(o) if matches!(o.detail, Detail::Bursts { .. }) => self.lists += 1,
             _ => {}
         }
         match self.scene {
-            // again and again, as a node does that cannot know whether the first offer arrived
-            Scene::Updating if order.is_none() && taken % 20 == 1 && self.image.0 > 0 => {
+            // again and again, as a node does that cannot know whether the first offer arrived, and not before the unit has said
+            // which image it runs and what became of the last one
+            Scene::Updating if order.is_none() && (taken % 20 == 5 || self.offer_now) && self.image.0 > 0 => {
+                self.offer_now = false;
                 let (version_counter, image, measurement) = &self.image;
                 order = Some(Order::OfferUpdate { version_counter: *version_counter, length: image.len() as u32, measurement: *measurement });
             }
@@ -242,6 +256,21 @@ impl Node {
         }
     }
 
+    /// What a run of `update` has to have done. That a trial began may be overtaken by how it ended.
+    fn check_update(&self) -> Result<(), String> {
+        use UpdateState::*;
+        let mut told = self.updates.clone();
+        told.retain(|t| t.0 != Trial);
+        told.dedup();
+        let boots = [(1, Reason::PowerOn), (2, Reason::Commanded), (3, Reason::Commanded)];
+        let expected = [(Offered, 2), (Verifying, 2), (Kept, 2), (Offered, 3), (Verifying, 3), (RefusedSignature, 3)];
+        if self.scene == Scene::Done && self.boots == boots && told == expected && self.not_opened == 0 {
+            Ok(())
+        } else {
+            Err(format!("not the update that was expected: {told:?} {}", self.line()))
+        }
+    }
+
     /// What every run has to have done, whatever the speed of its parts.
     fn check(&self) -> Result<(), String> {
         let s = self.table.stats(0);
@@ -268,7 +297,7 @@ impl Node {
     }
 }
 
-fn run(firmware: &str, console: &str, qemu: &str) -> Result<(), String> {
+fn run(firmware: &str, console: &str, qemu: &str, mut node: Node, check: fn(&Node) -> Result<(), String>) -> Result<(), String> {
     let serial = format!("file:{console}");
     let mut vm = Command::new(qemu)
         .args(["-M", "xilinx-zynq-a9", "-m", "64M", "-display", "none", "-monitor", "none", "-icount", "shift=0"])
@@ -287,7 +316,7 @@ fn run(firmware: &str, console: &str, qemu: &str) -> Result<(), String> {
             }
         }
     });
-    let (mut node, mut line, began) = (Node::new(), frame::Receiver::<DATAGRAM_MAX>::new(), Instant::now());
+    let (mut line, began) = (frame::Receiver::<DATAGRAM_MAX>::new(), Instant::now());
     let limit = Duration::from_secs(60);
     while node.scene != Scene::Done && began.elapsed() < limit {
         let Ok(bytes) = arrived.recv_timeout(Duration::from_secs(20)) else { break };
@@ -304,7 +333,7 @@ fn run(firmware: &str, console: &str, qemu: &str) -> Result<(), String> {
     let _ = vm.wait();
     print!("{}", std::fs::read_to_string(console).unwrap_or_default());
     println!("NODE {}", node.line());
-    node.check()
+    check(&node)
 }
 
 #[path = "../../../unit-firmware/src/zynq/signed.rs"]
@@ -314,6 +343,21 @@ mod signed;
 #[cfg_attr(not(test), allow(dead_code))]
 mod carried;
 use carried::IMAGE_STREAM;
+
+#[path = "../../../unit-firmware/src/zynq/scenes.rs"]
+#[cfg_attr(not(test), allow(dead_code))]
+mod scenes;
+
+/// Offers image 2, and after it image 3 with one bit changed.
+fn updating() -> Node {
+    let image = |i: usize, change: u8| {
+        let mut slot = [0; scenes::SLOT];
+        scenes::put(&mut slot, i);
+        slot[scenes::SLOT - 1] ^= change;
+        (i as u32, slot.to_vec(), boot_abi::sha256::digest(&slot))
+    };
+    Node { scene: Scene::Updating, image: image(2, 0), next: Some(image(3, 1)), ..Node::new() }
+}
 
 fn sign(file: &str) -> Result<(), String> {
     use fips205::traits::{SerDes, Signer};
@@ -359,11 +403,12 @@ fn main() -> ExitCode {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let done = match args[..] {
         ["key", file] => std::fs::write(file, public()).map_err(|e| format!("{file}: {e}")),
-        ["run", firmware, console] => run(firmware, console, "qemu-system-arm"),
-        ["run", firmware, console, qemu] => run(firmware, console, qemu),
+        ["run", firmware, console] => run(firmware, console, "qemu-system-arm", Node::new(), Node::check),
+        ["update", firmware, console] => run(firmware, console, "qemu-system-arm", updating(), Node::check_update),
+        ["run", firmware, console, qemu] => run(firmware, console, qemu, Node::new(), Node::check),
         ["sign", file] => sign(file),
         ["measure", program, console] => measure(program, console),
-        _ => Err("unit-node key FILE | run FIRMWARE CONSOLE [QEMU] | sign FILE | measure PROGRAM CONSOLE".into()),
+        _ => Err("unit-node key FILE | run FIRMWARE CONSOLE [QEMU] | update FIRMWARE CONSOLE | sign FILE | measure PROGRAM CONSOLE".into()),
     };
     match done {
         Ok(()) => {

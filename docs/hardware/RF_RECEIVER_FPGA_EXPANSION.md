@@ -160,6 +160,10 @@ and the context of `boot_abi::verify`, on four made-up images signed with TEST k
   did at first, was 44.7 M. Images here are 100 bytes, so this is without the hashing, of which the same share is saved. A
   start after a refused image still checks both. 28 KiB of stack; 129 KiB of code and constants, 31 KiB of that the
   signed test values.
+- **With updates built in the firmware is half as large again.** Small build of `unit-firmware`: 173 KiB of code and constants
+  without, 263 KiB with the fetch, the first stage and both verifiers, 31 KiB of that the signed test values. The stack does
+  not grow (74 KiB running, 107 KiB at start-up): the handshake stays the deepest path. In one program, as here; a first
+  stage in its own immutable memory would carry the verifiers and not the channel.
 - Not measured: any real core, reading the image from flash, a RISC-V core, and a hash unit in hardware.
 
 ### 5.2 Logic fit: a representative receive channel

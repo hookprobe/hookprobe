@@ -11,9 +11,9 @@ kernel calls some of the crates, and only with bench features that the shipping 
 refuses: `ridtap` runs `rid-ingest`, `radio-environment`, the ship, aircraft and
 light-aircraft decoders and `navigation-health`; `evtime` runs `evidence-time`; `sensorsvc`
 runs `sensor-ingest`. Outside the kernel, the skeleton of a sensor unit's firmware
-(`tools/build/htp-probe/unit-firmware`) runs `sensor-unit`, `unit-link` and `evidence-time`
-on an emulated Cortex-A9. All of that has run in QEMU on made-up input and on no device (backlog
-R0-1, R0-3, T-1, I-1 and B-2).
+(`tools/build/htp-probe/unit-firmware`) runs `sensor-unit`, `unit-link`, `evidence-time`,
+`image-fetch` and `sensor-update` on an emulated Cortex-A9. All of that has run in QEMU on made-up input and on no device (backlog
+R0-1, R0-3, T-1, I-1, B-2 and B-3).
 
 | Crate | Layer | What it does | Protocol knowledge |
 |---|---|---|---|
@@ -188,7 +188,7 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
   and no more; every time is the caller's to state and none is measured; run on an emulated
   Cortex-A9 in `tools/build/htp-probe/unit-firmware`, where no watchdog restarts the board.
 - `image-fetch`: the layout is a proposal; checks no byte it carries; one block in flight; no fuzz
-  target; run on the host only, by the tests of the firmware skeleton.
+  target; run on the host and on an emulated Cortex-A9 by the firmware skeleton only.
 - `sensor-command`: the layout is a proposal (the contract names the commands and fixes no
   bytes); no service sends a command, and only the firmware skeleton reads one, in
   emulation; an update offer names an
