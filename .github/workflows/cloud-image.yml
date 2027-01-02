@@ -86,38 +86,24 @@ jobs:
             os/kernel/tools/oci-a1/boot-heqk.sh "$PWD/target/cloud"
           cp target/cloud/disk.qcow2 out/cloud/heqk-cloud-arm64.qcow2
           qemu-img info out/cloud/heqk-cloud-arm64.qcow2
-      - name: Start that image on the model of the machine, and ask it for pages
+      # QEMU's machine has no random numbers for its guest, and without them this image serves nobody (#3582). So what can be seen here is that it starts,
+      # finds its disk and keeps its doors shut; what it says to visitors is asked in the two gates below, whose builds have numbers.
+      - name: Start that image on the model of the machine, where it has no random numbers and must not serve
         if: matrix.part == 'image'
         run: |
           set -euo pipefail
           L=out/cloud/boot.log
           qemu-img convert -O raw out/cloud/heqk-cloud-arm64.qcow2 target/cloud/started.img   # what is handed over is what starts
-          OCI_TIMEOUT=1500 os/kernel/tools/oci-a1/run-oci-a1.sh target/cloud/started.img \
-            -qmp unix:"$RUNNER_TEMP/qmp",server=on,wait=off < /dev/null > "$L" 2>&1 & Q=$!
-          for _ in $(seq 1200); do
-            if grep -qa 'serving on http.*(DHCP lease)' "$L"; then break; fi   # before the lease it has only 169.254.1.2
+          OCI_NET=hostfwd=tcp:127.0.0.1:18080-:80 OCI_TIMEOUT=600 os/kernel/tools/oci-a1/run-oci-a1.sh target/cloud/started.img < /dev/null > "$L" 2>&1 & Q=$!
+          for _ in $(seq 400); do
+            if grep -qaF '[P-start-numbers] waiting' "$L"; then break; fi
             if grep -qaE 'heqk-exit|panicked|PANIC' "$L" || ! kill -0 "$Q" 2>/dev/null; then break; fi
             sleep 1
           done
+          sleep 20   # a machine that gave up waiting would be on its way to its web server now
           tail -n 40 "$L"
-          grep -qa 'serving on http.*(DHCP lease)' "$L" || { echo "::error::heqk did not reach its web server on the model"; exit 1; }
-          python3 -I - "$RUNNER_TEMP/qmp" <<'PY'
-          import json, socket, sys
-          s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); f = s.makefile("rw")
-          f.readline()
-          for c in ({"execute": "qmp_capabilities"},
-                    {"execute": "human-monitor-command", "arguments": {"command-line": "hostfwd_add n0 tcp:127.0.0.1:18080-:80"}}):
-              f.write(json.dumps(c) + "\n"); f.flush(); print(f.readline().strip())
-          PY
-          # The image has no certificate yet, and Mission Control opens over HTTPS only: port 80 says what is missing, and serves nothing.
-          ask() {   # address, expected status, text that the answer holds
-            local code; code=$(curl -s -o "$RUNNER_TEMP/body" -m 60 --retry 3 --retry-all-errors -w '%{http_code}' "http://127.0.0.1:18080$1") || true
-            echo "$1 $code $(head -c 100 "$RUNNER_TEMP/body" | tr '\n' ' ')"
-            [ "$code" = "$2" ] && grep -qF "$3" "$RUNNER_TEMP/body" || { echo "::error::$1 answered '$code', expected $2 with: $3"; exit 1; }
-          }
-          ask /api/health 503 'no HTTPS certificate yet'
-          ask / 503 'no data disk'
-          ask /api/detections 503 'no HTTPS certificate yet'
+          grep -qaF '[P-start-numbers] waiting' "$L" || { echo "::error::heqk did not come as far as its random numbers"; exit 1; }
+          if grep -qaE 'P-start-numbers\] PASS|serving on|heqk-exit|panicked|PANIC' "$L" || curl -s -o /dev/null -m 10 http://127.0.0.1:18080/; then echo "::error::it goes on without random numbers"; exit 1; fi
           pkill -P "$Q" qemu-system || true
           grep -a '\[P-scsi\]' "$L" && grep -qaF '[P-scsi] PASS' "$L" || { echo "::error::heqk did not find its disk"; exit 1; }
       - name: The two disks of that machine, its key after a restart and with a new system disk (a test build, not the image above)

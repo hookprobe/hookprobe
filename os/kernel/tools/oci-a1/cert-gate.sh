@@ -118,12 +118,12 @@ def served(name, authority):
     sys.exit("[cert-gate] FAIL: :443 does not answer")
 
 
-def plain():
+def plain(path="/"):
     """What port 80 says."""
     for _ in range(60):
         try:
             with socket.create_connection(("127.0.0.1", port + 1), 20) as s:
-                s.sendall(b"GET / HTTP/1.1\r\nHost: machine\r\nConnection: close\r\n\r\n")
+                s.sendall(f"GET {path} HTTP/1.1\r\nHost: machine\r\nConnection: close\r\n\r\n".encode())
                 got = b"".join(iter(lambda: s.recv(4096), b""))
                 if got:
                     return got.decode()
@@ -893,6 +893,9 @@ m.until(r"\[ROOT\] a new secret was drawn")
 key = m.until(r"TLS key \(P-256[^)]*\) pub=([0-9a-f]{130})").group(1)
 m.until(r"\[CERT\] this machine has no certificate yet")
 m.until(r"Mission Control serving on")
+for path in "/api/health", "/api/detections":
+    said = plain(path)
+    assert said.startswith("HTTP/1.1 503") and "no HTTPS certificate yet" in said, (path, said)
 m.send("certificate localhost\n")
 m.until(r"\[CERT\] no request")
 m.send("certificate www.example.org *.example.org\r")
