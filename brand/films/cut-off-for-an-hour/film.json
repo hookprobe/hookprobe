@@ -29,7 +29,7 @@
   {"at": 0, "see": 1.6, "text": "Open My Network and choose the device.", "alt": "My Network on a phone. The group Full access holds a laptop, a phone, the kitchen camera and a television."},
   {"at": 2.4, "see": 3.8, "text": "Choose Isolate 1 h.", "alt": "The details of the television. At the bottom is the button Isolate 1 h."},
   {"at": 4.3, "see": 7.4, "text": "Read what it stops. Give a reason and the device password.", "alt": "A window says what the isolation stops. A reason and the device password are filled in, and Isolate the device can be pressed."},
-  {"at": 8.2, "see": 10.6, "text": "Done. It ends by itself after an hour.", "alt": "My Network again. A line says: Done, it ends by itself in 60 min."},
+  {"at": 8.2, "see": 10.6, "text": "Done. It ends by itself after an hour.", "alt": "The details of the television. A line says: Done, it ends by itself in 60 min."},
   {"at": 11.2, "see": 14.9, "text": "To end it sooner, open Shield and choose End now.", "alt": "The page Shield. Under Temporary actions stands the isolation, with 60 minutes left and the button End now."}
  ],
  "scenes": [
@@ -46,8 +46,8 @@
   {"at": 6.4, "click": {"css": ".approve-sheet input[type=password]"}, "settle": 200},
   {"at": 6.8, "type": "sample-password", "whole": true, "settle": 300},
   {"at": 7.7, "click": {"css": ".approve-sheet button[type=submit]"}, "until": "!document.querySelector('.approve-sheet') && document.body.innerText.includes('ends by itself')", "settle": 700},
-  {"at": 8.9, "click": {"css": ".drawer-close"}, "until": "!document.querySelector('.drawer')", "settle": 400},
-  {"at": 9.4, "show": {"css": "[role=status]", "text": "ends by itself"}},
+  {"at": 8.9, "show": {"css": ".drawer [role=status]", "text": "ends by itself"}},
+  {"at": 11.0, "click": {"css": ".drawer-close"}, "until": "!document.querySelector('.drawer')", "settle": 400},
   {"at": 11.6, "click": {"css": ".shell-tabs a", "text": "Shield"}, "until": "document.body.innerText.includes('End now')", "settle": 900},
   {"at": 12.5, "show": {"css": "button", "text": "End now"}}
  ],

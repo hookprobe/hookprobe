@@ -31,6 +31,7 @@ import { holderAt, named, targetText } from '../store/deviceNames';
 import AppShell from './AppShell';
 import { dnsAudit, blockSource, domainText, staysBlocked, type DnsLiveX } from '../store/explain';
 import PageHeader from './PageHeader';
+import Answer from './Answer';
 import {
   type BlockCategory, type ProtectionLevel, type ListEntry, type ShieldChange,
   CATEGORY_LABELS, SOURCE_LABELS, LEVEL_INFO,
@@ -357,7 +358,7 @@ const ShieldLive: Component<{ d: DnsLive }> = (props) => {
         </Show>
       </Panel>
 
-      <Show when={msg()}><div class="shield-scope-note" role="status">{msg()}</div></Show>
+      <Answer text={msg()} class="shield-scope-note" style={{ margin: 0 }} />
       <Panel title="Temporary actions">
         <Show when={protectiveActions().length > 0} fallback={<div class="shield-empty">No temporary actions in force. Every action expires on its own; a reboot clears them all.</div>}>
           <ul class="shield-list">

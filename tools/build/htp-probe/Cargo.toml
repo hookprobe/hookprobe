@@ -34,7 +34,10 @@ sensor-unit = { path = "../../../os/rf/sensor-unit" }
 # unit-node (src/bin/unit-node): a node for the unit's firmware
 sensor-command = { path = "../../../os/rf/sensor-command" }
 unit-firmware = { path = "unit-firmware" }
+sensor-update = { path = "../../../os/rf/sensor-update" }
 unit-link = { path = "../../../os/rf/unit-link" }
+# `unit-node sign` writes what the emulated signature check reads
+fips205 = { version = "0.4", default-features = false, features = ["slh_dsa_sha2_128s", "default-rng"] }
 evidence-time = { path = "../../../os/rf/evidence-time" }
 
 [profile.release]

@@ -36,6 +36,7 @@ import { configView, refreshConfig, restNote } from '../store/configState';
 import { anchorState, anchorView, refreshAnchor } from '../store/anchor';
 import Icon from './Icon';
 import PlanStep from './PlanStep';
+import Answer from './Answer';
 
 type Sec = 'internet' | 'wifi' | 'firewall';
 const SECS: [Sec, string, string][] = [['internet', 'Internet', '/network/wan/advanced'], ['wifi', 'Wi-Fi', '/network/wifi'], ['firewall', 'Firewall and routes', '/protect/policies']];
@@ -585,7 +586,7 @@ const AdvancedConfigApp: Component<{ path?: string }> = (props) => {
             <p class="pcard-note">{restNote()}</p>
           </Show>
         </Show>
-        <Show when={msg()}><p class="pro-sub" role="status" style={{ margin: 0 }}>{msg()}</p></Show>
+        <Answer text={msg()} style={{ margin: 0 }} />
       </Drawer>
 
       <Drawer open={bOpen()} title="Apply all three together" crumb={`configuration bundle · generation ${bundleGen()}`} onClose={() => setBOpen(false)}>
@@ -661,7 +662,7 @@ const AdvancedConfigApp: Component<{ path?: string }> = (props) => {
             <button class="hp-btn" onClick={() => download('HQCFG1.SIG', bFiles()!.sig)}>Download HQCFG1.SIG</button>
           </div>
         </Show>
-        <Show when={bMsg()}><p class="pro-sub" role="status" style={{ margin: 0 }}>{bMsg()}</p></Show>
+        <Answer text={bMsg()} style={{ margin: 0 }} />
       </Drawer>
     </AppShell>
   );

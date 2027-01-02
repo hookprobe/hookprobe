@@ -13,7 +13,7 @@ processor, with code and stack size recorded; the handshake has a first emulated
 sends, in which order, and what it does when it cannot send. The program that seals and
 sends these records on an emulated processor is
 [`unit-firmware`](../../../tools/build/htp-probe/unit-firmware/README.md). The operator
-approved ADR draft `rf-sensing` on 2027-01-02.
+approved ADR 0099 on 2027-01-02.
 
 Of the eight functions the operator's decision DEC-04 permits a unit, this covers bounded
 buffering and the numbering and cadence of authenticated telemetry, and nothing else.

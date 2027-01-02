@@ -13,6 +13,7 @@ import { type Component, For, Show, onMount } from 'solid-js';
 import AppShell from './AppShell';
 import AdminTabs from './AdminTabs';
 import RestartButton from './RestartButton';
+import Answer from './Answer';
 import { substrate } from '../store/mock';
 import { healthChecked } from '../store/health';
 import { configView, refreshConfig, restNote, type ConfigView } from '../store/configState';
@@ -87,7 +88,7 @@ const ConfigurationApp: Component = () => {
         </div>
         <AdminTabs current="/admin/config" />
         <p class="pro-sub" style={{ margin: 0 }}><a href="/admin/health">Device health: why the device last started and what it repaired</a></p>
-        <Show when={msg()}><p class="pro-sub" role="status" style={{ margin: 0 }}>{msg()}</p></Show>
+        <Answer text={msg()} style={{ margin: 0 }} />
 
         <div class="cfg-grid">
             <div class="pcard" aria-label="Configuration in force">

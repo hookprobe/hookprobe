@@ -9,6 +9,7 @@
 import { type Component, Show, createEffect, createSignal, on } from 'solid-js';
 import { NoAnswer, post, whyFailed } from '../store/actions';
 import { cap } from '../store/capabilities';
+import Answer from './Answer';
 
 export const FORGET_CAP = 'graph_forget';
 /** The device's word when the evidence graph has never seen this hardware address, or let go of it (`graphfeed.rs`, `forget`). */
@@ -47,7 +48,7 @@ const ForgetDevice: Component<{ mac: string; name: string }> = (p) => {
             <button class="hp-btn" disabled={state() === 'busy'} onClick={() => setState('closed')}>Cancel</button>
           </div>
         </Show>
-        <Show when={said()}><p class="pcard-note" role="status">{said()}</p></Show>
+        <Answer text={said()} class="pcard-note" />
       </div>
     </Show>
   );

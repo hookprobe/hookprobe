@@ -36,7 +36,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: cloud-image-${{ github.ref }}
+  group: cloud-image-${{ github.ref }}-${{ github.event_name }}   # the nightly run does not stop one that somebody started by hand
   cancel-in-progress: true
 
 env:

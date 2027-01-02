@@ -24,7 +24,7 @@ These are the existing boundaries, restated because each row below is screened a
 | Rule | Source in this repository |
 |---|---|
 | Receive-only. No transmission, no jamming, no reply to anything heard | `RF_RECEIVER_FPGA_EXPANSION.md`, boundary paragraph |
-| A **broadcast of position or presence** meant for anyone (Remote ID, AIS, ADS-B) may be decoded. The **content of a link between two parties** (a key fob and its car, a phone and its network, a camera and its recorder) is never decoded; only that energy was there, where, and for how long | ADR draft `rf-sensing`; `os/rf/README.md` |
+| A **broadcast of position or presence** meant for anyone (Remote ID, AIS, ADS-B) may be decoded. The **content of a link between two parties** (a key fob and its car, a phone and its network, a camera and its recorder) is never decoded; only that energy was there, where, and for how long | ADR 0099; `os/rf/README.md` |
 | No cellular subscriber or equipment identity is collected, and no parser for one exists in the tree | `DISTRIBUTED_RF_NETWORK_INTELLIGENCE.md` section 6 |
 | A hardware address or any fixed identifier of somebody else's device is counted, never stored | same; `os/rf/radio-environment` |
 | An observation never raises a threat alert alone. A firing of one rule is a detection at Low or Medium and opens nothing by itself | `RF_EVIDENCE_AND_ALERT_SCHEMA.md` |
@@ -37,7 +37,7 @@ These are the existing boundaries, restated because each row below is screened a
 |---|---|---|
 | **C0** | The radios the CM5 already has: Wi-Fi scan results and Bluetooth legacy advertising reports | Scan runs on hardware. Advertising payload is discarded today (backlog R0-1). No raw frame capture (ADR 0042) |
 | **C1** | A small fixed-purpose radio chip on a spare bus: 2.4 GHz 802.15.4 and Bluetooth, or sub-GHz 150 to 960 MHz | None fitted. No driver. The board's own 802.15.4 radio is step R1 |
-| **C2** | The Ethernet-attached wideband receiver unit of ADR draft `rf-sensing` D3, 70 MHz to 6 GHz | None exists. `os/rf` is written for it and is unvalidated |
+| **C2** | The Ethernet-attached wideband receiver unit of ADR 0099 D3, 70 MHz to 6 GHz | None exists. `os/rf` is written for it and is unvalidated |
 | **C3** | A receiver made for one service that reports its own measurements: a satellite-navigation module, an AIS receiver | None fitted. No driver |
 | **out** | Out of reach of every class above | See section 5 |
 
@@ -156,7 +156,7 @@ Two consequences for the receiver:
 | A long-range variant of one home-automation radio at 864.4 MHz in Europe | Not supported by anything opened. Every figure for that radio stays unverified |
 | Car-key relay and jamming "awareness" as one feature | Two different things: reception degraded in the band can be reported (V-1); a relay cannot (V-2) |
 | A low-cost board's 70 MHz to 6 GHz, 56 MHz receiver | Correct for the two wider parts of that chip family; the third covers 325 MHz to 3.8 GHz at 20 MHz and loses 5.8 GHz [H1] |
-| A raw sample stream over gigabit Ethernet | Not possible: two channels at 61.44 million complex 16-bit samples a second are 3.93 Gbit/s (arithmetic). This is why the unit sends records, not samples (ADR draft `rf-sensing`) |
+| A raw sample stream over gigabit Ethernet | Not possible: two channels at 61.44 million complex 16-bit samples a second are 3.93 Gbit/s (arithmetic). This is why the unit sends records, not samples (ADR 0099) |
 
 Not verified at a primary source, and so not used above: exact carriers of three home-automation and metering
 radios in the 868 MHz band; the Bluetooth band edges; the regional split of tyre-sensor frequencies; the centre
@@ -169,7 +169,7 @@ Flagged for the owner. The first row was decided by the owner on 2026-12-27; the
 
 | Idea in the notes | Decision it meets | What follows |
 |---|---|---|
-| Port heqk to the processor of a low-cost receiver board (two 32-bit Arm cores beside the logic [H2]) | **Not a conflict: decided by the owner on 2026-12-27, to be tried** (ADR draft `rf-sensing` D4a). D4 permits bare-metal firmware on the unit and does not require it. heqk is a 64-bit Arm and x86-64 kernel; 32-bit Arm cores are a third architecture in `os/kernel`, which is the kernel owner's work; the same maker's larger family has 64-bit cores | A trial, backlog B-4. The `os/rf` crates a unit carries build for that core whichever software runs them: `sensor-unit`, `sensor-command`, `sensor-update`, `sensor-ingest`, `iq-spectrum`, `burst-extract`, `steady-detector`, `evidence-time` and the rest of the workspace's libraries were checked for `armv7a-none-eabi` on 2026-12-27 (a build check; no hardware, and no part of the kernel). The family with 64-bit cores [H3] matches the architecture heqk already has. Bare-metal firmware under D4 stays the other path until the trial reports |
+| Port heqk to the processor of a low-cost receiver board (two 32-bit Arm cores beside the logic [H2]) | **Not a conflict: decided by the owner on 2026-12-27, to be tried** (ADR 0099 D4a). D4 permits bare-metal firmware on the unit and does not require it. heqk is a 64-bit Arm and x86-64 kernel; 32-bit Arm cores are a third architecture in `os/kernel`, which is the kernel owner's work; the same maker's larger family has 64-bit cores | A trial, backlog B-4. The `os/rf` crates a unit carries build for that core whichever software runs them: `sensor-unit`, `sensor-command`, `sensor-update`, `sensor-ingest`, `iq-spectrum`, `burst-extract`, `steady-detector`, `evidence-time` and the rest of the workspace's libraries were checked for `armv7a-none-eabi` on 2026-12-27 (a build check; no hardware, and no part of the kernel). The family with 64-bit cores [H3] matches the architecture heqk already has. Bare-metal firmware under D4 stays the other path until the trial reports |
 | Run the board under its maker's Linux image with the usual sample-streaming libraries | ADR 0047: no Linux in the product | Acceptable only as a bench instrument that writes recordings to a file, like a signal generator. `os/rf/capture-replay` reads such a file. Never part of a product image |
 | A board built round a transceiver chip | The open counsel question in the receiver document, section 7: whether a transceiver with its transmit side unconnected is receive-only by design | For the bench, the existing rule holds: conducted work, transmit ports terminated, no antenna on a transmit-capable board. For a product, counsel decides |
 | New crates for geolocation, direction and tracking, and a "mesh" set | Backlog M-1 (two-node exchange) depends on E-1, sealed export, which waits on ratification and kernel hooks. `rf-correlate` already holds several receivers and times with bounds | Position estimation is arithmetic that can be written and tested on a host (row U-9): `os/rf/emitter-position` does it for arrival times, with a bound that holds or no answer. Exchange between nodes is not `os/rf` work |

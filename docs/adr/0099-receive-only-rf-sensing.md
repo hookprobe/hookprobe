@@ -1,10 +1,10 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
-# ADR draft `rf-sensing` — Receive-only RF sensing, network-attached first
+# ADR 0099 — Receive-only RF sensing, network-attached first
 
-**Status:** 🟢 **Approved by the operator on 2027-01-02; not yet an ADR.** (Revised 2026-12-24 after the operator's
-decisions DEC-03 and DEC-04; D4a added 2026-12-27 on the operator's decision of that day.)
-In force only when the operator merges an ADR carrying it. The approval starts the work that waited for this draft
-(backlog B-2); it settles none of the open items at the end, and counsel's view on D1 and D6 is still to come.
+**Status:** ✅ **Accepted by the operator 2027-01-02**, in force from the merge of this file. Until then it was the draft
+`rf-sensing` (revised 2026-12-24 after the operator's decisions DEC-03 and DEC-04; D4a added 2026-12-27 on the operator's
+decision of that day). The decision text is the draft's, unchanged. Acceptance settles none of the open items at the end,
+and counsel's view on D1 and D6 is still to come.
 **Deciders:** operator; os-architect; security; counsel for D1 and D6.
 **Relates to:** ADR 0042 (retired: the CM5 radio cannot monitor), ADR 0064 (hardware program), ADR 0073 (ARI),
 ADR 0084 D5, ADR 0089.
@@ -40,7 +40,7 @@ attribution engine, and it is not a compute worker in the sense of ADR 0071. heq
 HookProbe services keep detection, correlation, policy and alert authority. The exception holds only with a
 documented threat model, memory and DMA constraints, update-signature requirements, a telemetry contract,
 recovery behaviour and physical hardware validation:
-[`../../hardware/RF_SENSOR_FIRMWARE_TRUST_BOUNDARY.md`](../../hardware/RF_SENSOR_FIRMWARE_TRUST_BOUNDARY.md).
+[`../hardware/RF_SENSOR_FIRMWARE_TRUST_BOUNDARY.md`](../hardware/RF_SENSOR_FIRMWARE_TRUST_BOUNDARY.md).
 The last of these does not exist yet.
 
 ### D4a · heqk itself is to be tried on the unit's processor **[operator's decision 2026-12-27]**
@@ -66,7 +66,7 @@ What the trial has to settle, stated as facts and not decided here:
   that device needs a driver and a capability, and it is the part of the unit that touches sender-controlled
   input first.
 - **The limits of D4.** Whether the eight functions and "not a policy authority, not an application runtime"
-  bind a unit that runs heqk as they bind bare-metal firmware. This draft assumes they do until the operator
+  bind a unit that runs heqk as they bind bare-metal firmware. This ADR assumes they do until the operator
   says otherwise: a unit is still a sensor, whatever it runs.
 - **Boot trust.** The board's boot ROM and first-stage loader, the loading of the bitstream, and how heqk's
   signed boot chain meets them. No fuse is programmed and no key is chosen in a trial.
@@ -96,7 +96,10 @@ measured on hardware (extends ADR 0064 D7).
 - The HookProbe board's slot J2 stays free for an AI accelerator. No software uses one today.
 
 ## Open items (for the operator)
-1. A dated note under ADR 0047 D1 pointing to D4, and one sentence in ADR 0064 for D3.
+1. A dated note under ADR 0047 D1 pointing to D4, and one sentence in ADR 0064 for D3. Neither is made with this ADR.
+   Proposed for 0047: "The sensor unit of ADR 0099 is an exception: it may run small, signed, fixed-function bare-metal
+   firmware (0099 D4), and heqk is to be tried on it (0099 D4a)." Proposed for 0064: "RF acquisition does not use slot J2;
+   its first wideband receiver is an Ethernet-attached unit (ADR 0099 D3)."
 2. Does a transceiver chip with its transmit side unconnected satisfy D1? (Counsel.)
 3. Which key signs unit firmware and bitstreams?
 4. Which processor runs the firmware, and whether it can verify SLH-DSA signatures in acceptable time.

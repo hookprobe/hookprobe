@@ -34,6 +34,7 @@ import OwnerChangePlan from './OwnerChangePlan';
 import RefusedFrames from './RefusedFrames';
 import RevokeAllPlan from './RevokeAllPlan';
 import PlanDiff from './PlanDiff';
+import Answer from './Answer';
 
 type Tab = 'rules' | 'enforcement' | 'policies';
 /** 50 and 100 ports (`ratelimit.rs`): the device drops the attempts of a source in either state, so both say the same. */
@@ -111,7 +112,7 @@ const ProtectApp: Component = () => {
             <button class="tab" role="tab" aria-selected={tab() === t} onClick={() => setTab(t)}>{label}</button>
           )}</For>
         </div>
-        <Show when={msg()}><p class="pro-sub" role="status">{msg()}</p></Show>
+        <Answer text={msg()} />
 
         <Show when={tab() === 'rules'}>
           <div class="l0-table-wrap">
