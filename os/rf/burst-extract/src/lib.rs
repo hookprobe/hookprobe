@@ -24,6 +24,11 @@
 //!   Bins that are above the threshold do not feed the average, so a burst does not raise
 //!   its own floor; they raise it by a small fixed step instead, so that a transmitter
 //!   which never stops is eventually treated as background.
+//! - **A rise of the whole band**, if asked for ([`Config::band_rise_db10`]). A spark, a switching supply or a motor is heard at every
+//!   frequency at once. A frame in which three quarters of the bins stand well above where
+//!   they usually do says nothing about any one of them, so it is passed over: no burst
+//!   begins, ends or is measured in it. Where the bins usually stand is followed slowly, so
+//!   a rise that stays is taken for usual before long.
 //! - **Detection.** A bin is active when it is more than the threshold above its floor.
 //! - **Grouping.** Active bins next to each other in one frame form a segment. A segment
 //!   continues an open burst when it lies within that burst's frequency span (widened by
@@ -47,7 +52,8 @@
 //!   with rectangular signals added. Real receivers have spurs, gain steps, sloping
 //!   filters and impulsive noise. Twelve published recordings, each of one drone alone on
 //!   air, were read by hand (the README of `capture-replay`); links several megahertz
-//!   wide came out in pieces there at the default margin.
+//!   wide came out in pieces there at the default margin. One of a band in use was read the
+//!   same way: noise that lifts the whole band came out as bursts.
 //! - **Time resolution is one frame.** A burst's start is the time of the first frame it
 //!   was seen in, so it can be up to one frame early or late. A noise spike in the frame
 //!   directly before a burst is absorbed into it and makes the start one frame earlier
@@ -55,6 +61,10 @@
 //!   period has to be well under that.
 //! - **The thresholds are starting points, not measured operating points.** No
 //!   false-alarm rate or detection rate is claimed.
+//! - **A transmission as wide as the spectra is a rise of the whole band.** It is passed
+//!   over until it has lasted long enough to be usual, and so is whatever else is on air
+//!   while it is. A rise that reaches fewer than three quarters of the bins is not seen as
+//!   one. Under [`BAND_RISE_BINS`] bins none is.
 //! - Two transmissions that overlap in time within the merge margin are one burst. So a
 //!   burst within the margin of a continuous carrier is taken for part of it and not
 //!   seen, and one that falls under the carrier cannot be seen by energy at all.
@@ -76,6 +86,15 @@ pub use elrs_detector::Burst;
 pub const MAX_OPEN: usize = 16;
 /// Frames used to learn the noise floor before anything is detected.
 pub const WARMUP_FRAMES: u32 = 32;
+/// The fewest bins for which [`Config::band_rise_db10`] is applied. With fewer, where a
+/// quarter of them stand wanders by more than that from noise alone.
+pub const BAND_RISE_BINS: usize = 256;
+/// A value of [`Config::band_rise_db10`] that was tried on a published recording of a band
+/// in use (the README of `capture-replay`). [`Config::new`] does not set it.
+pub const BAND_RISE_DB10: i16 = 15;
+/// While the floors are being learned, where the bins usually stand is followed this much
+/// faster, in the units of `usual_q`.
+const LEARNING_STEP: i32 = 32;
 /// The floor average moves one sixteenth of the way to each new value.
 const FLOOR_SHIFT: u32 = 4;
 
@@ -109,6 +128,10 @@ pub struct Config {
     pub max_duration_us: u32,
     /// An active bin's floor rises by 0.1 dB once every this many frames (0 = never).
     pub floor_rise_frames: u16,
+    /// A frame in which at least three quarters of the bins stand this far above where
+    /// three quarters of them usually do, tenths of a dB, is passed over: nothing begins,
+    /// ends or is measured in it. 0, as [`Config::new`] sets it: no frame is. Applied from [`BAND_RISE_BINS`] bins on.
+    pub band_rise_db10: i16,
 }
 
 impl Config {
@@ -126,6 +149,7 @@ impl Config {
             settle_us: 1_000,
             max_duration_us: 60_000,
             floor_rise_frames: 32,
+            band_rise_db10: 0,
         }
     }
 }
@@ -168,6 +192,9 @@ pub struct Stats {
     pub carriers: u32,
     /// Lost: more than [`MAX_OPEN`] at once.
     pub dropped: u32,
+    /// Frames passed over because the whole band rose, see [`Config::band_rise_db10`].
+    /// They are among [`Stats::frames`].
+    pub passed_over: u64,
 }
 
 /// Why a frame was refused.
@@ -193,11 +220,60 @@ struct Open {
     weighted_bin: u64,
 }
 
+/// Tells the frames in which the whole band rose at once.
+///
+/// It is given each frame's levels, every one against a reference of the caller's that
+/// does not follow single frames (its own floor, or one floor for the band), and follows
+/// the level that three quarters of them usually reach. Only counts are taken: no level is
+/// sorted or kept.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BandRise {
+    /// The level three quarters of the bins usually reach, in sixteenths of a tenth of a dB.
+    usual_q: i32,
+    /// Frames learned from, up to [`WARMUP_FRAMES`].
+    learned: u32,
+}
+
+impl BandRise {
+    /// Read one frame: whether at least three quarters of its bins stand `rise_db10` or
+    /// more above where three quarters of them usually do. Never for a `rise_db10` of 0 or
+    /// less, for fewer than [`BAND_RISE_BINS`] bins, or in the first [`WARMUP_FRAMES`]
+    /// frames.
+    pub fn rose(&mut self, rise_db10: i16, levels: impl ExactSizeIterator<Item = i32>) -> bool {
+        let bins = levels.len();
+        if rise_db10 <= 0 || bins < BAND_RISE_BINS {
+            return false;
+        }
+        let usual = self.usual_q >> FLOOR_SHIFT;
+        let (mut reach, mut pass, mut risen) = (0usize, 0usize, 0usize);
+        for level in levels {
+            let above = level - usual;
+            reach += (above >= 0) as usize;
+            pass += (above > 0) as usize;
+            risen += (above >= rise_db10 as i32) as usize;
+        }
+        // one small step a frame, whatever the distance: a frame far off counts for no
+        // more than one a little off, and a rise that stays is usual before long
+        let most = bins - bins / 4;
+        let learning = self.learned < WARMUP_FRAMES;
+        self.learned += learning as u32;
+        let step = if learning { LEARNING_STEP } else { 1 };
+        if pass >= most {
+            self.usual_q += step;
+        } else if reach < most {
+            self.usual_q -= step;
+        }
+        !learning && risen >= most
+    }
+}
+
 /// A burst extractor over spectra of `N` bins.
 pub struct Extractor<const N: usize> {
     cfg: Config,
     /// Per-bin floor, in sixteenths of a tenth of a dB.
     floor_q: [i32; N],
+    /// Where the bins usually stand together, each against its own floor.
+    band: BandRise,
     open: [Option<Open>; MAX_OPEN],
     stats: Stats,
 }
@@ -209,7 +285,7 @@ impl<const N: usize> Extractor<N> {
         if N == 0 || N > u16::MAX as usize || cfg.bin_hz == 0 || cfg.frame_us == 0 {
             return None;
         }
-        Some(Extractor { cfg, floor_q: [0; N], open: [None; MAX_OPEN], stats: Stats::default() })
+        Some(Extractor { cfg, floor_q: [0; N], band: BandRise::default(), open: [None; MAX_OPEN], stats: Stats::default() })
     }
 
     /// Running counts since the extractor was made.
@@ -246,6 +322,11 @@ impl<const N: usize> Extractor<N> {
         }
         let warming = self.stats.frames < WARMUP_FRAMES as u64;
         self.stats.frames += 1;
+        let floors = &self.floor_q;
+        if self.band.rose(self.cfg.band_rise_db10, bins.iter().zip(floors).map(|(&x, q)| x as i32 - (q >> FLOOR_SHIFT))) {
+            self.stats.passed_over += 1;
+            return Ok(());
+        }
         let rise = self.cfg.floor_rise_frames != 0 && self.stats.frames.is_multiple_of(self.cfg.floor_rise_frames as u64);
         let threshold = self.cfg.threshold_db10 as i32;
         let merge_bins = (self.cfg.merge_hz / self.cfg.bin_hz) as usize;
@@ -533,7 +614,7 @@ mod tests {
             [Extracted { t_us: 5_000, freq_hz: 2_402_350_000, duration_us: 1_500, bandwidth_hz: 800_000, peak_db10: 200, frames: 30 }]
         );
         assert_eq!(got[0].burst(), Burst { t_us: 5_000, freq_hz: 2_402_350_000 });
-        assert_eq!(ex.stats(), Stats { frames: 200, bursts: 1, too_short: 0, carriers: 0, dropped: 0 });
+        assert_eq!(ex.stats(), Stats { frames: 200, bursts: 1, ..Stats::default() });
     }
 
     #[test]
@@ -568,7 +649,7 @@ mod tests {
             // so no time is counted between them and it is one frame long
             assert_eq!(got.len(), 1, "from {from}");
             assert_eq!((got[0].t_us, got[0].duration_us, got[0].frames, got[0].bandwidth_hz), (from.saturating_add(5_000), 50, 30, 800_000));
-            assert_eq!(ex.stats(), Stats { frames: 200, bursts: 1, too_short: 0, carriers: 0, dropped: 0 });
+            assert_eq!(ex.stats(), Stats { frames: 200, bursts: 1, ..Stats::default() });
         }
         // every frame at the very end of the counter: the times no longer tell frames apart
         let mut ex = Extractor::<BINS>::new(cfg()).unwrap();
@@ -866,6 +947,104 @@ mod tests {
         for dropped in 1..3 {
             none.push(Burst { t_us: 10, freq_hz: 0 });
             assert_eq!((none.dropped(), none.len()), (dropped, 0));
+        }
+    }
+
+    const WIDE: usize = BAND_RISE_BINS;
+    fn passing_over() -> Config {
+        Config { band_rise_db10: BAND_RISE_DB10, ..cfg() }
+    }
+    /// `frames` frames of `WIDE` bins: what came out, and the extractor.
+    fn run_wide(c: Config, frames: u64, level: impl Fn(u64, usize) -> i16) -> (Vec<Extracted>, Extractor<WIDE>) {
+        let mut ex = Extractor::<WIDE>::new(c).unwrap();
+        let mut out = Vec::new();
+        for f in 0..frames {
+            let bins: [i16; WIDE] = core::array::from_fn(|i| level(f, i));
+            ex.push(f * 50, &bins, |e| out.push(e)).unwrap();
+        }
+        ex.flush(|e| out.push(e));
+        (out, ex)
+    }
+
+    #[test]
+    fn what_stands_out_while_the_whole_band_rises_is_no_burst() {
+        // four frames in every hundred the band rises by 6 dB, and somewhere else each
+        // time by 20: what made the hop rule fire on a real band
+        let level = |f: u64, i: usize| match f % 100 < 4 && f >= 100 {
+            true if i as u64 / 8 == f / 100 * 7 % 32 => FLOOR + 200,
+            true => FLOOR + 60,
+            false => FLOOR,
+        };
+        let (got, ex) = run_wide(passing_over(), 1_000, level);
+        assert_eq!((got.len(), ex.stats().passed_over, ex.stats().frames, ex.stats().too_short), (0, 36, 1_000, 0));
+        let (got, ex) = run_wide(cfg(), 1_000, level);
+        assert_eq!((got.len(), ex.stats().passed_over), (9, 0));
+    }
+
+    #[test]
+    fn a_burst_lasts_through_a_rise_of_the_whole_band() {
+        // the rise is longer than a burst may be missing for
+        let burst = |f: u64, i: usize| (100..130).contains(&f) && (20..=27).contains(&i);
+        let (got, ex) = run_wide(passing_over(), 200, |f, i| FLOOR + 200 * burst(f, i) as i16 + 60 * (110..115).contains(&f) as i16);
+        assert_eq!(got, [Extracted { t_us: 5_000, freq_hz: 2_402_350_000, duration_us: 1_500, bandwidth_hz: 800_000, peak_db10: 200, frames: 25 }]);
+        // and the rise is in no bin's floor
+        assert_eq!((ex.stats().passed_over, ex.floor_db10(0), ex.floor_db10(23)), (5, Some(FLOOR), Some(FLOOR)));
+    }
+
+    #[test]
+    fn three_quarters_of_the_bins_have_to_rise_and_by_as_much_as_was_set() {
+        let passed = |bins: usize, by: i16| run_wide(passing_over(), 200, |f, i| if f == 100 && i < bins { FLOOR + by } else { FLOOR }).1.stats().passed_over;
+        assert_eq!((passed(192, 15), passed(191, 15), passed(256, 14)), (1, 0, 0));
+        // not while the floors are being learned, and from the first frame after
+        let at = |rise: u64| run_wide(passing_over(), 200, |f, _| if f == rise { FLOOR + 60 } else { FLOOR }).1.stats().passed_over;
+        assert_eq!((at(WARMUP_FRAMES as u64 - 1), at(WARMUP_FRAMES as u64)), (0, 1));
+    }
+
+    #[test]
+    fn the_rise_is_from_where_the_bins_usually_stand() {
+        // noise is not even: here a quarter of the bins, others in every frame, are 6 dB
+        // under the rest, so three quarters stand 1.5 dB over floors that are averages
+        let noise = |f: u64, i: usize| if (f as usize + i).is_multiple_of(4) { FLOOR - 60 } else { FLOOR };
+        let passed = |by: i16| run_wide(passing_over(), 400, |f, i| noise(f, i) + if f == 300 { by } else { 0 }).1.stats().passed_over;
+        assert_eq!((passed(0), passed(10), passed(20)), (0, 0, 1));
+        // the same upside down: three quarters stand under their floors
+        let noise = |f: u64, i: usize| if (f as usize + i).is_multiple_of(2) { FLOOR - 60 } else { FLOOR };
+        let passed = |by: i16| run_wide(passing_over(), 400, |f, i| noise(f, i) + if f == 300 { by } else { 0 }).1.stats().passed_over;
+        assert_eq!((passed(0), passed(10), passed(20)), (0, 0, 1));
+    }
+
+    #[test]
+    fn a_rise_that_stays_is_usual_before_long() {
+        // a sixteenth of a tenth of a dB a frame: 26 tenths until 40 is less than 15 over
+        let (_, ex) = run_wide(passing_over(), 2_000, |f, _| if f >= 100 { FLOOR + 40 } else { FLOOR });
+        assert_eq!(ex.stats().passed_over, 26 * 16);
+        // and what begins after that is seen
+        let (got, _) = run_wide(passing_over(), 2_000, |f, i| FLOOR + if f >= 100 { 40 } else { 0 } + if (1_500..1_530).contains(&f) && (20..=27).contains(&i) { 200 } else { 0 });
+        assert_eq!(got.iter().map(|e| (e.t_us, e.frames)).collect::<Vec<_>>(), [(75_000, 30)]);
+    }
+
+    #[test]
+    fn under_the_fewest_bins_no_frame_is_passed_over() {
+        let mut ex = Extractor::<BINS>::new(passing_over()).unwrap();
+        run(&mut ex, 200, |f, _| if f == 100 { FLOOR + 60 } else { FLOOR });
+        assert_eq!(ex.stats().passed_over, 0);
+    }
+
+    #[test]
+    fn where_the_bins_usually_stand_is_held_to_a_tenth_of_a_decibel() {
+        // exactly three quarters of the bins at `at`, the rest far under it
+        for at in [30, -30] {
+            let frame = |by: i32| (0..WIDE).map(move |i| by + if i < WIDE * 3 / 4 { at } else { at - 120 });
+            let mut band = BandRise::default();
+            for _ in 0..1_000 {
+                assert!(!band.rose(BAND_RISE_DB10, frame(0)));
+            }
+            // in each of two frames that follow one another, so it does not swing about it
+            for _ in 0..2 {
+                let now = |by: i32| { let mut b = band; b.rose(BAND_RISE_DB10, frame(by)) };
+                assert_eq!((now(14), now(15)), (false, true), "{at}");
+                band.rose(BAND_RISE_DB10, frame(0));
+            }
         }
     }
 }

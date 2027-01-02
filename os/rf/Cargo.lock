@@ -272,6 +272,7 @@ name = "slice-airtime"
 version = "0.0.26"
 dependencies = [
  "band-plan",
+ "burst-extract",
  "steady-detector",
 ]
 

@@ -21,8 +21,12 @@
 //! do not line up with is watched in part, and a slice narrower than a bin not at all;
 //! [`Meter::metered`] says which part. A strong transmitter beside a slice that spills
 //! into its bins is counted as on air in it: the meter cannot tell.
+//!
+//! A spark or a switching supply is heard in every slice at once and is counted as on air
+//! in each, unless [`Meter::passing_over`] is asked for.
 
 use crate::{Reading, Slice};
+use burst_extract::BandRise;
 use steady_detector::{Config, WindowReport};
 
 #[derive(Debug, Clone, Copy)]
@@ -56,6 +60,10 @@ pub struct Meter<const S: usize> {
     /// The floor of the window before, once there has been one.
     floor: Option<i16>,
     frames: u32,
+    /// How far the whole band has to rise for a frame not to count; 0: no frame is left out.
+    band_rise_db10: i16,
+    band: BandRise,
+    passed_over: u64,
 }
 
 impl<const S: usize> Meter<S> {
@@ -83,7 +91,25 @@ impl<const S: usize> Meter<S> {
             *slot = Some(Metered { slice: *s, first, last, on_frames: 0 });
             any = true;
         }
-        any.then_some(Meter { low2_hz, bin_hz: cfg.bin_hz, threshold_db10: cfg.peak_threshold_db10, bins, slots, floor: None, frames: 0 })
+        any.then_some(Meter { low2_hz, bin_hz: cfg.bin_hz, threshold_db10: cfg.peak_threshold_db10, bins, slots, floor: None, frames: 0, band_rise_db10: 0, band: BandRise::default(), passed_over: 0 })
+    }
+
+    /// The same meter, for which nothing is on air in a frame in which the whole band
+    /// rose by `rise_db10` (see [`BandRise::rose`]; it needs
+    /// [`burst_extract::BAND_RISE_BINS`] bins). 0 leaves no frame out.
+    ///
+    /// Such a frame still belongs to its window, so a share is then of the whole window
+    /// and no more than without this. What was truly on air in those frames is missed,
+    /// and a transmitter strong enough to be heard over the whole band is one of the
+    /// things that raise it.
+    pub fn passing_over(mut self, rise_db10: i16) -> Self {
+        self.band_rise_db10 = rise_db10;
+        self
+    }
+
+    /// The frames left out since the meter was made.
+    pub fn passed_over(&self) -> u64 {
+        self.passed_over
     }
 
     /// The slices that hold at least one whole bin, and the part of each the bins cover,
@@ -102,8 +128,10 @@ impl<const S: usize> Meter<S> {
         }
         if let Some(floor) = self.floor {
             let limit = floor as i32 + self.threshold_db10 as i32;
+            let rose = self.band.rose(self.band_rise_db10, bins.iter().map(|&b| b as i32 - floor as i32));
+            self.passed_over += rose as u64;
             for m in self.slots.iter_mut().flatten() {
-                if bins[m.first..=m.last].iter().any(|&b| b as i32 >= limit) {
+                if !rose && bins[m.first..=m.last].iter().any(|&b| b as i32 >= limit) {
                     m.on_frames += 1;
                 }
             }

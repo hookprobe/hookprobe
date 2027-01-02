@@ -321,6 +321,9 @@ pub struct Report {
     /// Bursts not shown to the rules for their width.
     pub set_aside: u64,
     pub too_short: u64,
+    /// Frames in which the whole band rose, and in which no burst was looked for; set when
+    /// the recording ends.
+    pub passed_over: u64,
     pub carriers: u64,
     pub lost: u64,
     /// The lowest and highest mean noise floor any window reported, tenths of a decibel
@@ -573,6 +576,7 @@ impl<const N: usize, const M: usize> Replay<N, M> {
             report.event(&e, capture.centre_hz, *window_us);
             sink(e)
         });
+        self.report.passed_over = self.ingest.passed_over();
         self.report.trailing_bytes = self.cut.carried as u8;
         self.cut.carried = 0;
         self.report

@@ -5,7 +5,8 @@
 //! cargo run --release -p capture-replay --example replay -- <file> \
 //!     --format u8|i8|i16le|f32le --rate <samples per second> --centre <Hz> \
 //!     [--bins 256|512|1024|2048] [--start-us <time of the first sample>] \
-//!     [--threshold <tenths of a dB above the floor>] [--merge <Hz>] [--windows] [--correct] \
+//!     [--threshold <tenths of a dB above the floor>] [--merge <Hz>] [--band-rise <tenths of a dB>] \
+//!     [--windows] [--correct] \
 //!     [--expect <rule>:<from ms>:<until ms>[:<low Hz>:<high Hz>]]...
 //! ```
 //!
@@ -21,6 +22,9 @@
 //! `--merge` is how far apart two pieces of a spectrum may lie and still be one burst
 //! (`burst_extract::Config::merge_hz`).
 //!
+//! `--band-rise` passes over the frames in which the whole band rises by so much
+//! (`burst_extract::Config::band_rise_db10`); none is without it.
+//!
 //! A host tool for the bench. It writes nothing and sends nothing.
 
 use capture_replay::score::{Expected, Score};
@@ -35,6 +39,7 @@ struct Args {
     bins: usize,
     threshold_db10: Option<i16>,
     merge_hz: Option<u32>,
+    band_rise_db10: Option<i16>,
     windows: bool,
     correct: bool,
     expected: Vec<Expected>,
@@ -43,7 +48,7 @@ struct Args {
 fn usage(why: &str) -> ! {
     eprintln!("{why}");
     eprintln!("usage: replay <file> --format u8|i8|i16le|f32le --rate <Hz> --centre <Hz> [--bins 256|512|1024|2048]");
-    eprintln!("              [--start-us <µs>] [--threshold <tenths of a dB>] [--merge <Hz>] [--windows] [--correct]");
+    eprintln!("              [--start-us <µs>] [--threshold <tenths of a dB>] [--merge <Hz>] [--band-rise <tenths of a dB>] [--windows] [--correct]");
     eprintln!("              [--expect elrs|hopper|steady|periodic:<from ms>:<until ms>[:<low Hz>:<high Hz>]]...");
     std::process::exit(2);
 }
@@ -69,6 +74,7 @@ fn expected(text: &str, start_us: u64) -> Option<Expected> {
 fn args() -> Args {
     let mut it = std::env::args().skip(1);
     let (mut path, mut format, mut rate, mut centre, mut bins, mut start_us) = (None, None, None, None, 256usize, 0u64);
+    let mut band_rise_db10 = None;
     let (mut threshold_db10, mut merge_hz, mut windows, mut correct, mut expect) = (None, None, false, false, Vec::new());
     while let Some(arg) = it.next() {
         let mut value = |name: &str| it.next().unwrap_or_else(|| usage(&format!("{name} needs a value")));
@@ -80,6 +86,7 @@ fn args() -> Args {
             "--start-us" => start_us = value("--start-us").parse().unwrap_or_else(|_| usage("the start is a whole number of microseconds")),
             "--threshold" => threshold_db10 = Some(value("--threshold").parse().unwrap_or_else(|_| usage("the threshold is in tenths of a decibel"))),
             "--merge" => merge_hz = Some(value("--merge").parse().unwrap_or_else(|_| usage("the merging distance is a whole number of hertz"))),
+            "--band-rise" => band_rise_db10 = Some(value("--band-rise").parse().unwrap_or_else(|_| usage("the rise is in tenths of a decibel"))),
             "--windows" => windows = true,
             "--correct" => correct = true,
             "--expect" => expect.push(value("--expect")),
@@ -90,7 +97,7 @@ fn args() -> Args {
     }
     let (Some(path), Some(format), Some(sample_rate_hz), Some(centre_hz)) = (path, format, rate, centre) else { usage("a file, --format, --rate and --centre are needed") };
     let expected = expect.iter().map(|text| expected(text, start_us).unwrap_or_else(|| usage(&format!("--expect {text} is not <rule>:<from ms>:<until ms>[:<low Hz>:<high Hz>]")))).collect();
-    Args { path, capture: Capture { format, centre_hz, sample_rate_hz, start_us }, bins, threshold_db10, merge_hz, windows, correct, expected }
+    Args { path, capture: Capture { format, centre_hz, sample_rate_hz, start_us }, bins, threshold_db10, merge_hz, band_rise_db10, windows, correct, expected }
 }
 
 fn name(source: Source) -> &'static str {
@@ -129,6 +136,9 @@ fn run<const N: usize>(args: &Args) {
     }
     if let Some(merge) = args.merge_hz {
         settings.pipeline.spectrum.merge_hz = merge;
+    }
+    if let Some(rise) = args.band_rise_db10 {
+        settings.pipeline.spectrum.band_rise_db10 = rise;
     }
     if args.correct {
         let mut first = Box::new(Replay::<N, 256>::new(settings).unwrap_or_else(|e| usage(&format!("this recording cannot be set up: {e:?}"))));
@@ -203,7 +213,7 @@ fn run<const N: usize>(args: &Args) {
         println!("  (these are of the samples as read; the correction moved {} of them out of range)", report.corrected_held);
     }
     println!("pipeline: {} frames, {} windows ({} short), noise floor {}", report.frames, report.windows, report.short_windows, report.floor_db10.map_or("-".to_string(), |(low, high)| format!("{} to {}", tenths(low as i32), tenths(high as i32))));
-    println!("  bursts {}: {} in no group, {} set aside, {} lost; too short {}, carriers {}", report.bursts, report.unassigned, report.set_aside, report.lost, report.too_short, report.carriers);
+    println!("  bursts {}: {} in no group, {} set aside, {} lost; too short {}, carriers {}; no burst looked for in {} frames, the whole band having risen", report.bursts, report.unassigned, report.set_aside, report.lost, report.too_short, report.carriers, report.passed_over);
     println!(
         "  firings: elrs {}, hopper {}, steady {}, periodic {}; occupied spans {} ({} over the tuned frequency)",
         report.fired(Source::ElrsSignature),

@@ -247,7 +247,7 @@ of its own.
 No code exists yet for: a separated tracker tag. The
 watch for our network name on an address outside our own set exists (`radio-environment`, host tests only). The aircraft broadcast on 978 MHz used in the United States is another format; it is not read and is not a backlog item. For the 433 MHz and 863 to 870 MHz bands the narrow set-up of
 `steady-detector` exists and is tested on made-up spectra; its thresholds wait for recordings. The time on
-air in an alarm slice over one hour is set beside one device's limit by `slice-airtime`, on made-up spectra only; a meter beside the detector counts each slice's own bins, so short transmissions are counted too. They are backlog items U-2, U-6 and U-7 of [`SPECTRUM_AWARE_BACKLOG.md`](../roadmap/SPECTRUM_AWARE_BACKLOG.md).
+air in an alarm slice over one hour is set beside one device's limit by `slice-airtime`, on made-up spectra and one published recording of 51 s, which set no threshold; a meter beside the detector counts each slice's own bins, so short transmissions are counted too. They are backlog items U-2, U-6 and U-7 of [`SPECTRUM_AWARE_BACKLOG.md`](../roadmap/SPECTRUM_AWARE_BACKLOG.md).
 
 ## 6. Which receiver reaches what
 

@@ -15,3 +15,5 @@ path = "src/lib.rs"
 band-plan = { path = "../band-plan" }
 # the span a detector measured over one window, and its share of that window on air
 steady-detector = { path = "../steady-detector" }
+# the test for a frame in which the whole band rose
+burst-extract = { path = "../burst-extract" }
