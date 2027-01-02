@@ -402,7 +402,7 @@ fn nothing_is_done_by_itself() {
     d.ok(11, CMD_APPROVE, |w| { w.u8(PROOF_TOUCH); put(w, &a); });
     d.run();
     assert_eq!(d.ok(11, CMD_OWNER_ASKED, |w| { w.raw(&token); }).len(), 64);
-    for cmd in (0..=100).filter(|c| !reads(*c)) {
+    for cmd in (0..=100).filter(|c| !by_itself_too(*c)) {
         assert_eq!(d.call(11, cmd | BY_ITSELF, |w| { w.raw(&token); }), (ST_BAD_CMD, vec![]), "{cmd}");
     }
     assert_eq!(d.ok(11, CMD_WHO, |w| { w.raw(&token); }), person(1, 4));
