@@ -69,6 +69,10 @@ and treats an older epoch's leftovers as a clean end. Rule `seq` numbers are ren
 Full = the live state alone does not fit a half. `[P-ownerjournal]` proves churn through many epochs, a power
 cut mid-compaction (the old epoch boots intact), tamper, torn tail and foreign key.
 
+*Amendment, 2027-01-02:* a compaction also carries the owner's exceptions for upstream private networks that are
+granted for always (`kind=lan_access`, A-01). Before, such an exception was gone after a compaction followed by a
+restart: the device then refused what the owner had allowed. A temporary exception is not carried, a restart ends it.
+
 **D5 — Write path.** Owner session + `Origin` = `Host` + CSRF + strictly increasing per-session `seq`
 (ADR 0053 S3). **Every permanent rule requires owner re-authentication** (S5) **and** an explicit
 `permanent: true` confirmation; the API offers a TTL alternative for every kind. Removing a rule is a record

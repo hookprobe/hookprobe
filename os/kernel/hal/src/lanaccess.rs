@@ -79,6 +79,10 @@ impl Table {
     pub fn has_room(&self, x: &Exception) -> bool {
         self.n < EXC_MAX || self.e[..self.n].iter().any(|e| e.device == x.device && e.dst == x.dst && e.ports == x.ports)
     }
+    /// The exceptions without an expiry: what the owner journal keeps.
+    pub fn always(&self) -> impl Iterator<Item = &Exception> {
+        self.e[..self.n].iter().filter(|e| e.expires_ms == 0)
+    }
     pub fn clear(&mut self) {
         self.n = 0;
     }
