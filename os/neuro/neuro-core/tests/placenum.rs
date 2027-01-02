@@ -388,3 +388,47 @@ fn a_restart_while_a_device_is_erased() {
     t.erase(goes, |n| gone.push(n));
     assert!(gone.contains(&2) && !gone.contains(&1));
 }
+
+const DAY: u64 = 86_400;
+const T: u64 = 20_000 * DAY;
+
+/// A table of four rows, all used on the four days up to 20,003.
+fn week(t: &mut Places) {
+    t.reserved(100);
+    (0..4).for_each(|i| assert_eq!(num(t.number(A, &key(i), 1, 20_000 + i as u32)), i as u32 + 1));
+}
+
+/// What a forged day does to the table. It is why [`Days`] is there; if this test fails, the table defends itself and the rule can go.
+#[test]
+fn a_day_from_a_forged_clock_does_harm() {
+    let mut m = Mem::new(4, 8, 4);
+    let mut t = m.table(WIDE, 1);
+    week(&mut t);
+    let Given::Number { instead, .. } = t.number(A, &key(9), 1, 23_650) else { panic!() };
+    assert_eq!(instead, 1, "a place of this week has lost its row");
+    // the right time is back, ten years of days go by, and that row is still not old
+    (1..4).for_each(|n| assert!(t.used(n + 1, 1, 23_650)));
+    assert_eq!(t.number(A, &key(10), 1, 23_600), Given::Unknown(Why::Full));
+}
+
+#[test]
+fn the_day_goes_on_by_itself_and_only_a_confirmed_time_sets_it() {
+    let mut d = Days::new(T + 3 * DAY, 50);
+    let mut m = Mem::new(4, 8, 4);
+    let mut t = m.table(WIDE, 1);
+    week(&mut t);
+    // whatever the network's clock says, it is not asked: the table is full with places of this week
+    assert_eq!((d.today(50), d.today(50 + DAY - 1), d.today(50 + DAY)), (20_003, 20_003, 20_004));
+    assert_eq!(t.number(A, &key(9), 1, d.today(60)), Given::Unknown(Why::Full));
+    // an event that was stored under a forged clock does not make its place young for ever
+    assert!(t.used(1, 1, d.of(T + 3650 * DAY, 60)) && t.place(1).unwrap().last == 20_003);
+    assert_eq!((d.of(T + DAY, 60), d.of(u64::MAX, 60), d.of(0, 60)), (20_001, 20_003, 0));
+    // without anybody who confirms it, the oldest still goes after its eight days
+    assert_eq!(t.number(A, &key(9), 1, d.today(50 + 6 * DAY)), Given::Unknown(Why::Full));
+    assert!(matches!(t.number(A, &key(9), 1, d.today(50 + 7 * DAY)), Given::Number { instead: 2, .. }));
+    // the device had been switched off for a month, and a second source says so
+    d.confirm(T + 40 * DAY, 100);
+    assert_eq!((d.today(99), d.today(100), d.today(100 + DAY)), (20_040, 20_040, 20_041));
+    // the ends of the range
+    assert_eq!((Days::new(u64::MAX, 0).today(u64::MAX), Days::new(0, 0).today(0)), (u32::MAX, 0));
+}
