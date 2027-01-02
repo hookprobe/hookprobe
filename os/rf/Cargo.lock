@@ -298,3 +298,11 @@ dependencies = [
 [[package]]
 name = "track-check"
 version = "0.0.26"
+
+[[package]]
+name = "unit-link"
+version = "0.0.26"
+dependencies = [
+ "sensor-ingest",
+ "sensor-unit",
+]
