@@ -1177,11 +1177,17 @@ fn gen_signed_pages(kdir: &str, out_dir: &str) {
     for page in ["index.html", "404.html", "picture.png"] {
         std::fs::copy(www.join(page), form.join(page)).expect("copy a page");
     }
+    // and beside each of them, in the same package, another website with a name of its own
+    let guide = out.join("pages/guide");
+    std::fs::create_dir_all(guide.join("start")).expect("create OUT_DIR/pages/guide");
+    for (page, text) in [("index.html", "<!doctype html><title>the guide</title>"), ("404.html", "<!doctype html>no such chapter"), ("start/index.html", "<!doctype html>start here")] {
+        std::fs::write(guide.join(page), text).expect("write a page");
+    }
     let ten: Vec<(String, String)> = (4..14).map(|n| (format!("g{n}"), n.to_string())).collect(); // the website ten times more, for what a change leaves behind
     let named = [("one", "1", "key", &www), ("two", "2", "key", &www), ("other", "3", "otherkey", &www), ("large", "3", "key", &large), ("form14", "14", "key", &form), ("form15", "15", "key", &form)];
     for (name, generation, key, from) in named.into_iter().chain(ten.iter().map(|(name, n)| (name.as_str(), n.as_str(), "key", &www))) {
         let package = dir.join(format!("{name}.pkg"));
-        let packed = tool("../../../tools/build/sitepack", "sitepack-target").arg("pack").arg(from).arg(&package).args(["--generation", generation, "--names", "site.example.org,www.example"]).status();
+        let packed = tool("../../../tools/build/sitepack", "sitepack-target").arg("pack").arg(from).arg(&package).args(["--generation", generation, "--names", "site.example.org,www.example", "--other-names", "docs.example", "--other"]).arg(&guide).status();
         assert!(packed.is_ok_and(|s| s.success()), "sitepack FAILED");
         assert!(signer().arg("pages").arg(dir.join(key)).arg(&package).arg(dir.join(name)).status().is_ok_and(|s| s.success()), "heqk-sign pages FAILED");
     }

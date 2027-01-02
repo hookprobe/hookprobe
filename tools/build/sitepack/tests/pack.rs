@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! A folder in, the same pages out through the page server of heqk.
 use heqk_site::{answer, Kind, OUT};
-use sitepack::{open, open_both, pack, pack_for, pack_open, read_folder, read_redirects, unzip};
+use sitepack::{open, open_both, pack, pack_for, pack_open, pack_two, read_folder, read_redirects, unzip, Other};
 use std::path::PathBuf;
 
 fn folder(name: &str, files: &[(&str, &[u8])]) -> PathBuf {
@@ -117,4 +117,32 @@ fn a_second_package_beside_the_signed_one() {
     assert!(open_both(&signed, &bad).is_err());
     assert!(pack_open(&items, "", "text/html /*\n", 1).is_err());
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_second_website_in_the_same_package() {
+    let roots = [folder("one-site", &[("index.html", b"<p>one</p>"), ("404.html", b"none"), ("zoo/index.html", b"z")]), folder("other-site", &[("index.html", b"<p>guide</p>"), ("404.html", b"no chapter"), ("_astro/b.css", b"b{}")])];
+    let [first, mut items] = [0, 1].map(|i| read_folder(&roots[i]).unwrap());
+    read_redirects(&mut items, "/old /start/ 301\n").unwrap();
+    let pack = |names, lines, items| pack_two("example.org\n", &first, "X-Frame-Options: DENY\r\n", "", Some(Other { names, items, lines }), 1);
+    let p = pack("docs.example.org\n", "X-Frame-Options: SAMEORIGIN\r\n", &items).unwrap();
+    let (site, mut out) = (open(&p).unwrap(), [0; OUT]);
+    assert_eq!((site.len(), site.names().collect::<Vec<_>>()), (7, vec!["example.org", "docs.example.org"]));
+    for (host, path, status, body, line) in [
+        ("example.org", "/", 200, "<p>one</p>", "X-Frame-Options: DENY"), ("docs.example.org", "/", 200, "<p>guide</p>", "X-Frame-Options: SAMEORIGIN"), ("docs.example.org", "/zoo/", 404, "no chapter", "X-Frame-Options: SAMEORIGIN"),
+        ("docs.example.org", "/_astro/b.css", 200, "b{}", "Cache-Control: public, max-age=31536000, immutable"), ("docs.example.org", "/old", 301, "", "Location: /start/"), ("example.org", "/old", 404, "none", "X-Frame-Options: DENY"),
+    ] {
+        let a = answer(&site, format!("GET {path} HTTP/1.1\r\nHost: {host}\r\n\r\n").as_bytes(), &mut out).unwrap();
+        let head = String::from_utf8(out[..a.head].to_vec()).unwrap();
+        let got = &p[a.from..a.from + a.bytes];
+        let got = if head.contains("Content-Encoding: gzip") { unzip(got).unwrap() } else { got.to_vec() };
+        assert_eq!((a.status, got.as_slice()), (status, body.as_bytes()), "{host}{path}");
+        assert!(head.contains(&format!("\r\n{line}\r\n")), "{host}{path}: {head}");
+    }
+    assert!(pack("", "", &items).is_err() && pack("example.org\n", "", &items).is_err() && pack("docs.example.org\n", "Set-Cookie: a=b\r\n", &items).is_err());
+    let odd = folder("odd-site", &[("~other/index.html", b"x")]);
+    assert!(sitepack::pack(&read_folder(&odd).unwrap(), "", 1).is_err(), "an address that nobody could open");
+    for root in roots.into_iter().chain([odd]) {
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

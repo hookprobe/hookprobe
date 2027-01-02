@@ -3,10 +3,10 @@
 // A package front that was signed by mistake or came from a broken tool. It is refused, or every page of it can be
 // asked for: no panic, and every page is found under its own path. Random bytes are hardly ever a package, so most
 // inputs are changes to a good one: three bytes each, where and what.
-// Every second one is changed as a second package, which nobody has signed: it brings what the signed list allows, or nothing.
+// A third of them is changed as a second package, which nobody has signed: it brings what the signed list allows, or nothing.
 use heqk_site::{answer, front, Kind, Served, Site, OUT};
 use libfuzzer_sys::fuzz_target;
-use sitepack::{pack, pack_open, Item};
+use sitepack::{pack, pack_open, pack_two, Item, Other};
 use std::sync::LazyLock;
 
 static GOOD: LazyLock<Vec<u8>> = LazyLock::new(|| {
@@ -15,6 +15,15 @@ static GOOD: LazyLock<Vec<u8>> = LazyLock::new(|| {
         items.insert(path.to_string(), Item { kind, content_type: u8::from(kind == Kind::Page), body: body.into() });
     }
     let mut package = pack_open(&items, "X-Frame-Options: DENY\r\n", "text/html /a/*\napplication/xml /rss.xml\n", 1).unwrap();
+    package.truncate(front(&package).unwrap());
+    package
+});
+
+/// One with two websites.
+static TWO: LazyLock<Vec<u8>> = LazyLock::new(|| {
+    let page = |path: &str| (path.to_string(), Item { kind: Kind::Page, content_type: 1, body: path.into() });
+    let other = Other { names: "d.example\n", items: &[page("/"), page("/b/")].into(), lines: "X-A: b\r\n" };
+    let mut package = pack_two("a.example\n", &[page("/"), page("/a/")].into(), "", "", Some(other), 1).unwrap();
     package.truncate(front(&package).unwrap());
     package
 });
@@ -31,7 +40,7 @@ fuzz_target!(|data: &[u8]| {
     let bytes = if pick == 0 {
         rest.to_vec()
     } else {
-        let mut bytes = if pick % 2 == 1 { GOOD.clone() } else { SECOND.clone() };
+        let mut bytes = match pick % 3 { 0 => TWO.clone(), 1 => GOOD.clone(), _ => SECOND.clone() };
         for change in rest.chunks_exact(3) {
             let at = usize::from(u16::from_le_bytes([change[0], change[1]])) % bytes.len();
             bytes[at] = change[2];
@@ -52,6 +61,8 @@ fuzz_target!(|data: &[u8]| {
     for n in 0..site.len() {
         let page = site.page(n).unwrap();
         assert!(site.find(page.path).is_some_and(|found| found.path == page.path));
-        let _ = answer(&site, format!("GET {} HTTP/1.1\r\nHost: x\r\n\r\n", page.path).as_bytes(), &mut out);
+        for host in site.names().chain(["x"]) {
+            let _ = answer(&site, format!("GET {} HTTP/1.1\r\nHost: {host}\r\n\r\n", page.path.strip_prefix("/~other").unwrap_or(page.path)).as_bytes(), &mut out);
+        }
     }
 });

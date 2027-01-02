@@ -151,6 +151,9 @@ behind them lie a table and two halves of 32 MiB.
   package is shown. The file is 8 KiB with both signatures, Ed25519 and SLH-DSA-SHA2-128s, then the package (`heqk_site::signed`, `heqk-sign pages`). The signatures are over its front, which holds the
   sum of every page, its length and its generation; the generation is the version in the table. No key is in the source yet.
 - **The package says which website it is:** its names are signed with its pages, at most eight. A package without a name is not shown. It is shown under the first one; the others lead there (301, asked again each time), so that nobody finds a page twice. So the order of the names has a meaning, and the website's certificate has to hold all of them: without that a browser never gets as far as being led on.
+- **One package can hold two websites,** for example a website and its documentation (2027-01-02). They are signed once and change together. The second has names and header lines of its own, and its
+  pages lie below `/~other` in the package. That is no address: a page of one website is never shown under a name of the other, and the kernel checks that itself for each answer. A form belongs to the
+  first website. Both together have at most eight names and 32 MiB. A kernel from before this refuses such a package and goes on showing the one it has.
 
 **Visitors and the owner** (software factory and kernel session, 2027-01-01; features `visitors`, `mcserve/doors.rs`). Both come to port 443 of the same address.
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! One request in, one answer out. Every byte of the request comes from a stranger.
-use crate::{form, is_name, Kind, Page, Served, Site, MISSING, PATH_MAX};
+use crate::{form, is_name, is_other, Kind, Page, Served, Site, MISSING, OTHER, PATH_MAX};
 use core::fmt::Write;
 
 /// The longest head of a request, up to and with its empty line.
@@ -113,7 +113,7 @@ pub fn say(site: &Served<'_>, input: &[u8]) -> Option<Said> {
         return (window.len() >= HEAD_MAX || !could_become_one(window)).then(|| Said::no(if window.len() >= HEAD_MAX { 431 } else { 400 }));
     };
     Some(match window.get(..end).ok_or(400).and_then(parse) {
-        Ok(Request { form: Some(len), .. }) if form::takes_forms(&site.site) => Said { used: end.saturating_add(4), question: (0, len), ..Said::no(100) },
+        Ok(Request { form: Some(len), host, .. }) if takes_form(site, host) => Said { used: end.saturating_add(4), question: (0, len), ..Said::no(100) },
         Ok(Request { form: Some(_), .. }) => Said::no(405),
         Ok(r) => find(site, &r, if r.keep { end.saturating_add(4) } else { 0 }),
         Err(status) => Said::no(status),
@@ -132,28 +132,42 @@ pub fn head(site: &Served<'_>, said: &Said, input: &[u8], out: &mut [u8; OUT]) -
     if said.used > input.len() {
         return None;
     }
+    let asked_for = whole(input).and_then(|(r, _)| r.host);
+    let other = site.site.asks_other(asked_for.map(without_port));
+    // its path as its visitors know it, and no page of the website that was not asked for
+    let path = match page {
+        Some(p) if other => p.path.strip_prefix(OTHER).filter(|_| is_other(p.path))?,
+        Some(p) if is_other(p.path) => return None,
+        Some(p) => p.path,
+        None => "",
+    };
+    let lines = site.lines(other);
     let written = match (said.status, page) {
         (100, None) => {
             let (used, len) = (said.used, said.question.1);
             let asked = input.strip_prefix(b"POST ").and_then(|r| r.strip_prefix(form::SEND.as_bytes())).is_some_and(|r| r.starts_with(b" "));
-            let good = asked && used > 0 && len <= form::FORM_MAX && !said.head_only && form::takes_forms(&site.site);
+            let good = asked && used > 0 && len <= form::FORM_MAX && !said.head_only && takes_form(site, asked_for);
             return good.then_some(Answer { status: 100, head: 0, from: 0, bytes: 0, added: false, keep: false, used, form: Some(len) });
         }
-        (200 | 304, Some(p)) if p.kind == Kind::Page => send(site, said, &p, out),
-        (404, Some(p)) if p.kind == Kind::Page && p.path == MISSING => send(site, said, &p, out),
-        (404, None) => nothing(site, said, out),
-        (301, Some(p)) if p.kind == Kind::Moved => lead(site, said, p.to, "", out),
-        (302, Some(p)) if p.kind == Kind::Found => lead(site, said, p.to, "", out),
-        (301, Some(p)) if p.kind == Kind::Page && p.path.len() > 1 && p.path.ends_with('/') => {
+        (200 | 304, Some(p)) if p.kind == Kind::Page => send(lines, said, &p, out),
+        (404, Some(p)) if p.kind == Kind::Page && path == MISSING => send(lines, said, &p, out),
+        (404, None) => nothing(lines, said, out),
+        (301, Some(p)) if p.kind == Kind::Moved => lead(lines, said, p.to, "", out),
+        (302, Some(p)) if p.kind == Kind::Found => lead(lines, said, p.to, "", out),
+        (301, Some(p)) if p.kind == Kind::Page && path.len() > 1 && path.ends_with('/') => {
             let (at, len) = said.question;
             let question = input.get(at..at.checked_add(len)?)?;
             let good = len <= PATH_MAX && question.iter().all(|b| b.is_ascii_graphic() && *b != b'#');
-            lead(site, said, Encoded(p.path), core::str::from_utf8(question).ok().filter(|_| good)?, out)
+            lead(lines, said, Encoded(path), core::str::from_utf8(question).ok().filter(|_| good)?, out)
         }
         (status, None) if said.used == 0 => return refuse(out, status),
         _ => return None,
     };
     written.ok().or_else(|| refuse(out, 500))
+}
+
+fn takes_form(site: &Served<'_>, host: Option<&str>) -> bool {
+    form::takes_forms(&site.site) && !site.site.asks_other(host.map(without_port))
 }
 
 /// For a connection that was made for one website and asks for another.
@@ -165,18 +179,20 @@ pub fn host(input: &[u8]) -> Option<&str> {
     whole(input)?.0.host.map(without_port)
 }
 
-/// A website is shown under one name, the first of those in its package. Who asks for it under another one is led to the same address under the
+/// A website is shown under one name, the first of its own in the package. Who asks for it under another one is led to the same address under the
 /// first, so that nobody finds every page twice. `None`: no other name was asked for, or it is no good request; [`answer`] it.
 pub fn first_name(site: &Served<'_>, input: &[u8], out: &mut [u8; OUT]) -> Option<Answer> {
-    let ((r, end), first) = (whole(input)?, site.site.names().next()?);
+    let (r, end) = whole(input)?;
     let host = without_port(r.host?);
+    let other = site.site.asks_other(Some(host));
+    let first = site.site.names_of(other).next()?;
     if r.form.is_some() || host.eq_ignore_ascii_case(first) || !site.site.is_for(host) {
         return None;
     }
     let (at, len) = r.question;
     let question = input.get(at..at.checked_add(len)?).and_then(|q| core::str::from_utf8(q).ok())?;
     let said = Said { used: if r.keep { end.checked_add(4)? } else { 0 }, head_only: r.head_only, ..Said::no(301) };
-    lead(site, &said, format_args!("https://{first}{}", r.path), question, out).ok().or_else(|| refuse(out, 414))
+    lead(site.lines(other), &said, format_args!("https://{first}{}", r.path), question, out).ok().or_else(|| refuse(out, 414))
 }
 
 /// The first request, if its head is complete and good, and how long that is without its empty line.
@@ -345,10 +361,11 @@ fn takes_gzip(value: &[u8]) -> bool {
     weight(b"gzip").or_else(|| weight(b"x-gzip")).or_else(|| weight(b"*")).unwrap_or(false)
 }
 
-/// `%41` becomes `A`. A path is compared decoded, so that one page has one path.
-fn decode<'b>(path: &str, room: &'b mut [u8; PATH_MAX]) -> Result<&'b str, u16> {
+/// `%41` becomes `A`. A path is compared decoded, so that one page has one path. `before` is put in front of it as it is.
+fn decode<'b>(before: &str, path: &str, room: &'b mut [u8; PATH_MAX]) -> Result<&'b str, u16> {
     let mut bytes = path.bytes();
-    let mut len = 0usize;
+    let mut len = before.len();
+    room.get_mut(..len).ok_or(414u16)?.copy_from_slice(before.as_bytes());
     while let Some(b) = bytes.next() {
         let b = if b == b'%' {
             let mut digit = || bytes.next().and_then(|d| char::from(d).to_digit(16)).and_then(|d| u8::try_from(d).ok());
@@ -369,11 +386,14 @@ fn decode<'b>(path: &str, room: &'b mut [u8; PATH_MAX]) -> Result<&'b str, u16> 
 fn find(site: &Served<'_>, r: &Request<'_>, used: usize) -> Said {
     let of = |status, (entry, page): (usize, Page<'_>)| Said { status, used, entry: Some(entry), added: page.added, head_only: r.head_only, question: (0, 0) };
     let mut room = [0u8; PATH_MAX];
-    let path = match decode(r.path, &mut room) {
+    let other = site.site.asks_other(r.host.map(without_port));
+    // the pages of the other website are for nobody who asks for this one, whatever the address is
+    let place = |path: &str| if other || !is_other(path) { site.place(path) } else { None };
+    let path = match decode(if other { OTHER } else { "" }, r.path, &mut room) {
         Ok(p) => p,
         Err(status) => return Said::no(status),
     };
-    if let Some(found) = site.place(path) {
+    if let Some(found) = place(path) {
         return match found.1.kind {
             Kind::Page => have(r, &found.1, of(200, found)),
             Kind::Moved => of(301, found),
@@ -385,14 +405,15 @@ fn find(site: &Served<'_>, r: &Request<'_>, used: usize) -> Said {
     if let Some(slash) = room.get_mut(len) {
         *slash = b'/';
         let longer = len.checked_add(1).and_then(|n| room.get(..n)).and_then(|p| core::str::from_utf8(p).ok());
-        match longer.and_then(|p| site.place(p)) {
+        match longer.and_then(place) {
             // a question can be as long as the whole head; one that does not fit is left out, the page is the same without it
             Some(found) if found.1.kind == Kind::Page => return Said { question: if r.question.1 <= PATH_MAX { r.question } else { (0, 0) }, ..of(301, found) },
             Some(found) => return of(if found.1.kind == Kind::Moved { 301 } else { 302 }, found),
             None => {}
         }
     }
-    match site.place(MISSING) {
+    let missing = if other { decode(OTHER, MISSING, &mut room).ok() } else { Some(MISSING) };
+    match missing.and_then(|p| site.place(p)) {
         Some(found) if found.1.kind == Kind::Page => have(r, &found.1, of(404, found)),
         _ => Said { used, head_only: r.head_only, ..Said::no(404) },
     }
@@ -416,9 +437,9 @@ fn finish(mut o: Out<'_>, said: &Said, page: Option<&Page<'_>>) -> Result<Answer
     Ok(Answer { status: said.status, head: o.len, from, bytes, added, keep, used: said.used, form: None })
 }
 
-fn nothing(site: &Served<'_>, said: &Said, out: &mut [u8; OUT]) -> Result<Answer, core::fmt::Error> {
+fn nothing(lines: &str, said: &Said, out: &mut [u8; OUT]) -> Result<Answer, core::fmt::Error> {
     let mut o = Out { to: out, len: 0 };
-    write!(o, "HTTP/1.1 404 Not Found\r\n{}Content-Length: 0\r\n", site.lines())?;
+    write!(o, "HTTP/1.1 404 Not Found\r\n{lines}Content-Length: 0\r\n")?;
     finish(o, said, None)
 }
 
@@ -439,9 +460,9 @@ impl core::fmt::Display for Encoded<'_> {
 }
 
 /// To another address. The question of a page that only lacks its slash goes along.
-fn lead(site: &Served<'_>, said: &Said, to: impl core::fmt::Display, question: &str, out: &mut [u8; OUT]) -> Result<Answer, core::fmt::Error> {
+fn lead(lines: &str, said: &Said, to: impl core::fmt::Display, question: &str, out: &mut [u8; OUT]) -> Result<Answer, core::fmt::Error> {
     let mut o = Out { to: out, len: 0 };
-    write!(o, "HTTP/1.1 {}\r\n{}Location: {to}", if said.status == 301 { "301 Moved Permanently" } else { "302 Found" }, site.lines())?;
+    write!(o, "HTTP/1.1 {}\r\n{lines}Location: {to}", if said.status == 301 { "301 Moved Permanently" } else { "302 Found" })?;
     if !question.is_empty() {
         write!(o, "?{question}")?;
     }
@@ -453,9 +474,9 @@ fn lead(site: &Served<'_>, said: &Said, to: impl core::fmt::Display, question: &
 const SHORT: &str = "public, max-age=0, s-maxage=60, stale-while-revalidate=300";
 const LASTING: &str = "public, max-age=31536000, immutable";
 
-fn send(site: &Served<'_>, said: &Said, page: &Page<'_>, out: &mut [u8; OUT]) -> Result<Answer, core::fmt::Error> {
+fn send(lines: &str, said: &Said, page: &Page<'_>, out: &mut [u8; OUT]) -> Result<Answer, core::fmt::Error> {
     let mut o = Out { to: out, len: 0 };
-    write!(o, "HTTP/1.1 {}\r\n{}", match said.status { 200 => "200 OK", 304 => "304 Not Modified", _ => "404 Not Found" }, site.lines())?;
+    write!(o, "HTTP/1.1 {}\r\n{lines}", match said.status { 200 => "200 OK", 304 => "304 Not Modified", _ => "404 Not Found" })?;
     write!(o, "ETag: {}\r\nCache-Control: {}\r\n", Tag(&page.sum), if page.lasting { LASTING } else { SHORT })?;
     if page.gzip {
         o.write_str("Vary: Accept-Encoding\r\n")?;

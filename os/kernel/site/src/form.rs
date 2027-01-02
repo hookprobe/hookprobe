@@ -5,7 +5,7 @@
 //! **Only from the website itself:** a request whose `Origin` is another one than `https://` and its `Host` is refused (403), also `null`. So the
 //! website must not ask its visitors' browsers to keep quiet about it (`Referrer-Policy: no-referrer` makes it `null`).
 //!
-//! A website takes forms if its signed package has all three pages. Then a request for [`SEND`] is answered with status 100: the head is good,
+//! A website takes forms if its signed package has all three pages; of two websites in one package only the first does. Then a request for [`SEND`] is answered with status 100: the head is good,
 //! and [`Answer::form`] says how many bytes of the form follow it. The caller reads them, and answers with [`lead`].
 
 use crate::http::{written, Answer, OUT};
@@ -54,5 +54,5 @@ pub fn lead(site: &Served<'_>, became: Became, out: &mut [u8; OUT]) -> Option<An
         Became::Later(part) => (LATER, part),
     };
     let hash = if part.is_empty() { "" } else { "#" };
-    written(out, 303, format_args!("HTTP/1.1 303 See Other\r\n{}Location: {page}{hash}{part}\r\nCache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", site.lines()))
+    written(out, 303, format_args!("HTTP/1.1 303 See Other\r\n{}Location: {page}{hash}{part}\r\nCache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", site.lines(false)))
 }
