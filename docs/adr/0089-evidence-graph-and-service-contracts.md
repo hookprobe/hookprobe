@@ -847,7 +847,12 @@ A note that cannot be read is never "nobody asked": the store then shows nothing
 
 `os/neuro/graph-refill-check/tests/leave.rs` runs the Conductor's keeper with the table of place numbers and this note, on the Conductor's disk for tests, with a real cipher. Two devices are erased, the second one a day after the first, so in a round of its own. The power goes at each
 of the 333 writes of three weeks, in two ways, and up to twice more soon after: 1,909 cuts. After each, no key that is left opens anything about the two in any page of the log or a chapter that was ever written, the note's two places have forgotten them, and no event of the others is missing or without its name.
-*Not in it:* the kernel's feed and a real disk; old blocks of the note itself, which the kernel has to seal under a key that the round changes; the table "number, hardware address", whose row has to go as well.
+*Not in it:* the kernel's feed and a real disk; the table "number, hardware address", whose row has to go as well.
+
+**Where the note lies: beside the keys, not on the store's volume** (2027-01-02, K-NIR's proposal to the Conductor and the kernel session). The store's lasting layout on HPSF (`hsde_store::place`) has numbers for the log and the chapters and for nobody else, and HPSF
+never writes over an old block, so a former note with the numbers of erased devices would stay there. Beside the keys a page is overwritten in place, and the two copies are enough against a power cut. Then the note needs no key that the round changes.
+It also fits how HPSF treats a full volume: it takes back what a step wrote *there*, and the step is done again, while the note and the keys stay as they are. Tried with that rule at each of the 351 writes of the three weeks (same test, a disk in memory): both devices go, and nobody else
+loses an event or a name, also after a restart. The mark up to which place numbers were given (`Places::reserve`) lies there, too.
 
 ### A6.3b · K-NIR's answer to "Follow the packet" (2026-12-29; A7 is withdrawn)
 
@@ -916,6 +921,9 @@ It is the graph as described here, observe only; no new kinds of edges, and not 
 | Filling the table, 59,856 events | 19 ms | 19.5 to 20 ms |
 
 The overflow checks cost about 5 % in the sweep and nothing that can be seen in `explain` (HomePods, 2027-01-02, #2664: `main` 802453509 with open kernel changes and `graphtab`; five readings within 3 µs but for the filling). A call may take 5,000 µs; the worst one takes 8 % of that. No fault and no timeout. *Not in it:* a real week. The clock was moved, the code is the one that a week would run. The image was `main` with open kernel changes and the bench feature `graphtab`, not the shipping image.
+
+**An hour beside traffic on a CM5, with the alerts and the erase** (kernel session, 2027-01-02, #1815; image `7ef6497f…`, the shipping features and five bench ones). One device erased before the hour: its edges gone, the others
+unchanged. Then 97,787 events, none dropped, the longest call 161 µs, no fault and no reset, while the line carried 103 to 112 Mbit/s each way. *Not in it:* an image with exactly the shipping features, which the release gate waits for; more than three devices.
 
 **An `Inferred` edge raises no alert** (D10; HomePods, 2027-01-01, on `main` with #3477). `[P-graph]` in QEMU walks, explains and looks up such an edge, and the ring that every detection passes through has neither gained nor lost an entry. That no verdict changes is covered by the check of the sources (below) and not by this row.
 
@@ -1181,7 +1189,7 @@ in the draft. They are settled like this:
 5. **An aggregate becomes a node only when something refers to it.** Otherwise it refreshes one standing *observed by* edge from its
    band to its sensor. One node for each window does not fit: four bands at one minute are 40,320 nodes a week, and the table
    has 16,384. The measured value of a window that nothing referred to is then not in the graph.
-6. **The quota is one device's share (4,096 edges and 4,096 nodes) for each sensor, with Remote ID senders charged apart,** so that
+6. **The quota is one device's share (4,096 edges and 4,096 nodes) for all radio sensors together** (changed the same day, below)**, with Remote ID senders charged apart,** so that
    made-up senders cannot push out measurements. In the model the undivided share held a quiet scene at one-minute
    windows and a busy one at five. Against made-up senders it was split: 3,072 of each for the sensor and 1,024 of each for the senders.
 7. **A hypothesis rests on the observations that its detections fired on** *(operator, 2027-01-02, added after the first six)*. Its detections are
@@ -1197,12 +1205,17 @@ stands: it is measured before the kinds ship. The figures in point 6 counted det
 14,032 edges with point 7. With the split it fits three-minute windows, and the quiet scene one-minute windows. In an undivided share an hour of made-up
 senders now keeps new measurements out for a week; with the split, none.
 
-**The figure of point 6 does not fit a second sensor** (K-NIR, 2027-01-02, by sum and not by a run). Normal traffic needs about 5,400 of the 16,384 nodes, and the
-table is meant to hold one misbehaving device with its 4,096 (A2.4). With one sensor at its share that is 13,592; with two it is 17,688, and the home loses part of its
-week. Proposed: one share for all radio sensors together. To be settled, with the measurement, before a second sensor writes to the graph.
-**Run in the model the same day:** one share of 4,096 nodes for everything radio holds the quiet scene at one-minute windows with one to four sensors. The
-busy scene needs 3, 7.5, 10 and 30 minutes with one, two, three and four. Its nodes fit; its edges, up to 5,244, go above one device's 4,096. Each sensor needs a part
-of its own inside the share: a faulty one left a healthy one 21 of 595 observations without it, and all of them with it. Still a proposal.
+**One share for all radio sensors together** *(operator, 2027-01-02; it takes the place of "for each sensor" in point 6)*. The split stays: 3,072 of each for what sensors measured and 1,024 of each
+for senders, for all sensors together. More sensors need longer windows; the home does not pay for them. Measured twice in the host model, by `os/rf`
+([`a9_scenes.rs`](../../os/rf/rf-graph-cost/src/a9_scenes.rs)) and by K-NIR beside a home ([`several_sensors.rs`](../../os/rf/rf-graph-cost/tests/several_sensors.rs)):
+
+- **The home.** In the table: its normal week (about 5,400 nodes), one misbehaving device with its 4,096 (A2.4), and busy sensors at three-minute windows. With a share for each sensor the home lost 44 writes in ten days with two
+  sensors and 501 with three. With one share for all: 1. The table begins to refuse nodes at about 13,000, not at 16,384.
+- **The sensors.** One share holds the quiet scene at one-minute windows with one to four sensors. The busy scene needs 3, 7.5, 10 and 30 minutes with one, two, three and four.
+- **A guess that makes its own sighting.** Without the condition in point 7, one busy sensor at one-minute windows left 2,213 observations in the graph that no sensor had observed. With it: none.
+
+**Each sensor has a fixed part inside the share** *(operator, 2027-01-02; point 8, by `os/rf`)*: without one, a faulty sensor left a healthy one 21 of 595 observations, and with it all. **Still to be settled, with the measurement on a device:**
+how large the parts are, and the edges, which go up to 5,244 in the busy scene, above one device's 4,096.
 
 ## State of the work against D10's gates (2026-12-20)
 
