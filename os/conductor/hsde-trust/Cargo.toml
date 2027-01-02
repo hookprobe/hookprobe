@@ -1,0 +1,15 @@
+# hsde-trust: who may ask HSDE what, and the record of it (docs/design/hsde-architecture-2026-12-29.md, sections 2 and 7).
+# no_std, no alloc, no unsafe, no floating point, no dependency outside this workspace.
+[package]
+name = "hsde-trust"
+version = "0.0.26"
+edition = "2021"
+publish = false
+license = "LicenseRef-HookProbe-HRL-1.0"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+hsde-query = { path = "../hsde-query" }
+hsde-store = { path = "../hsde-store" }

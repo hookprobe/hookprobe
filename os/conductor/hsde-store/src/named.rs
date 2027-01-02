@@ -127,7 +127,7 @@ pub fn places(s: &Saved) -> [u32; 2] {
     match s.event.kind {
         Kind::Flow => [a, 0],
         Kind::Name => [a, b],
-        Kind::Detection | Kind::Action | Kind::SignIn => [0; 2],
+        Kind::Detection | Kind::Action | Kind::SignIn | Kind::Question => [0; 2],
     }
 }
 
