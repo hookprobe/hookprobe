@@ -99,9 +99,14 @@ export async function loadOwnerKey(): Promise<void> {
   }
 }
 
+const NOT_A_BACKUP = 'This is not a key backup file.';
+/** The key in these bytes. The browser refuses damaged ones with an empty reason, and a page that shows the reason showed nothing. */
+const readable = (der: Uint8Array): Promise<CryptoKey> => crypto.subtle.importKey('pkcs8', new Uint8Array(der), { name: 'Ed25519' }, true, ['sign'])
+  .catch((e) => { throw e?.name === 'DataError' ? new Error(NOT_A_BACKUP) : e; });
+
 /** Store a PKCS#8 key NON-extractable; derive its public half first (through a short-lived JWK). */
 async function storePkcs8(der: Uint8Array, source: Stored['source']): Promise<void> {
-  const tmp = await crypto.subtle.importKey('pkcs8', new Uint8Array(der), { name: 'Ed25519' }, true, ['sign']);
+  const tmp = await readable(der);
   const jwk = await crypto.subtle.exportKey('jwk', tmp);
   if (!jwk.x) throw new Error('The key has no public part.');
   const pub = await crypto.subtle.importKey('jwk', { kty: 'OKP', crv: 'Ed25519', x: jwk.x }, { name: 'Ed25519' }, true, ['verify']);
@@ -131,12 +136,21 @@ function pemBody(pem: string): Uint8Array {
   return Uint8Array.from(bin, (c) => c.charCodeAt(0));
 }
 
+/** The bytes inside a backup. What the reader says in words goes on; a file that is cut off fails there with the words of the
+ *  browser, which help nobody. */
+async function openBackup(pem: string, passphrase: string): Promise<Uint8Array> {
+  try {
+    if (isEncryptedPem(pem)) return await unwrapPkcs8(pem, passphrase);
+    if (/BEGIN PRIVATE KEY/.test(pem)) return pemBody(pem);
+  } catch (e) {
+    if (e instanceof Error && e.constructor === Error) throw e;
+  }
+  throw new Error(NOT_A_BACKUP);
+}
+
 /** Import a backup: encrypted PKCS#8 (needs the passphrase) or a plain PKCS#8 PEM (`policy-sign.py keygen`). */
 export async function importOwnerKeyPem(pem: string, passphrase = ''): Promise<string> {
-  let der: Uint8Array;
-  if (isEncryptedPem(pem)) der = await unwrapPkcs8(pem, passphrase);
-  else if (/BEGIN PRIVATE KEY/.test(pem)) der = pemBody(pem);
-  else throw new Error('Not a private key backup (expected "BEGIN ENCRYPTED PRIVATE KEY" or "BEGIN PRIVATE KEY").');
+  const der = await openBackup(pem, passphrase);
   await storePkcs8(der, 'imported');
   der.fill(0);
   await loadOwnerKey();
@@ -146,11 +160,8 @@ export async function importOwnerKeyPem(pem: string, passphrase = ''): Promise<s
 
 /** The public key (hex) inside a backup file, without storing it. Throws on a wrong passphrase. */
 export async function backupPublicKey(pem: string, passphrase = ''): Promise<string> {
-  let der: Uint8Array;
-  if (isEncryptedPem(pem)) der = await unwrapPkcs8(pem, passphrase);
-  else if (/BEGIN PRIVATE KEY/.test(pem)) der = pemBody(pem);
-  else throw new Error('This is not a key backup file.');
-  const tmp = await crypto.subtle.importKey('pkcs8', new Uint8Array(der), { name: 'Ed25519' }, true, ['sign']);
+  const der = await openBackup(pem, passphrase);
+  const tmp = await readable(der);
   der.fill(0);
   const jwk = await crypto.subtle.exportKey('jwk', tmp);
   const b = atob((jwk.x ?? '').replace(/-/g, '+').replace(/_/g, '/'));

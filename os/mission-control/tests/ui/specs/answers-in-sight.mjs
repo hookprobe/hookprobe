@@ -67,9 +67,15 @@ export default async function (t) {
 
     await go('/admin/identity', 1000);
     await page.click('[aria-label="Settings"] >> text=Signing key'); await page.waitForTimeout(200);
-    await page.click('text=Import a backup'); await page.fill('textarea', `-----BEGIN PRIVATE KEY-----\n${btoa('not a key')}\n-----END PRIVATE KEY-----`);
-    await page.click('.pcard[aria-label="Signing key"] button:text-is("Import")');
-    await read(`${at}, a signing key that cannot be read`);
+    await page.click('text=Import a backup');
+    // a file that holds something else, one that is no text of a key, and a locked backup that is cut off
+    for (const [kind, body] of [['', btoa('not a key')], ['', '%%%'], ['ENCRYPTED ', btoa('0\x82')]]) {
+      await page.fill('textarea', `-----BEGIN ${kind}PRIVATE KEY-----\n${body}\n-----END ${kind}PRIVATE KEY-----`);
+      if (kind) await page.locator('.pcard[aria-label="Signing key"] label:has-text("Backup passphrase") input').last().fill('a passphrase');
+      await page.click('.pcard[aria-label="Signing key"] button:text-is("Import")');
+      await read(`${at}, a ${kind ? 'locked backup' : 'signing key'} that cannot be read (${body})`);
+      ok(await answer.innerText() === 'This is not a key backup file.', `${at}: and it says so`);
+    }
   }
 
   // settings need a key that can sign; it stays in the browser, so this comes after both sizes
