@@ -134,7 +134,8 @@ fn main() {
     let (cloud, gate) = (std::env::var("CARGO_FEATURE_CLOUD").is_ok(), std::env::var("CARGO_FEATURE_SITEGATE").is_ok());
     if std::env::var("CARGO_FEATURE_APPS").is_ok() && std::env::var("CARGO_FEATURE_CM5").is_err() && (!cloud || gate) {
         let out = std::env::var("OUT_DIR").unwrap();
-        build_el0_crate(&dir, &out, "el0-apptest", "el0apptest-target", None, "el0_apptest.elf");
+        let line = std::env::var("CARGO_FEATURE_ACCOUNTS").is_ok();
+        build_el0_crate(&dir, &out, "el0-apptest", "el0apptest-target", line.then_some("line"), "el0_apptest.elf");
         let at = std::path::Path::new(&out);
         let keys = if cloud {
             Some((at.join("heqksign-target/release/heqk-sign"), at.join("pages/key"), at.join("pages/otherkey")))
@@ -142,7 +143,7 @@ fn main() {
             gen_test_site(&dir, &out);
             test_signer(&dir, &out)
         };
-        gen_app_packages(&out, keys, if cloud { &["keep", "keep2", "key"] } else { &[] });
+        gen_app_packages(&out, keys, if line { &["keep", "keep2", "key", "line"] } else if cloud { &["keep", "keep2", "key"] } else { &["a", "b", "b2", "key", "web", "store", "keep", "keep2", "other", "none", "win", "wx", "large", "small", "site"] });
     }
     // ADR 0092 D1 (bench): el0-iam, everything that checks who somebody is, in a process of its own
     if std::env::var("CARGO_FEATURE_IAMSRV").is_ok() {
@@ -425,6 +426,7 @@ fn build_el0_tlshost(kernel_manifest_dir: &str, out_dir: &str) {
     feat.extend(if on("CARGO_FEATURE_CM5") { Some("cm5") } else { on("CARGO_FEATURE_CLOUD").then_some("vmcert") });
     feat.extend(on("CARGO_FEATURE_APPS").then_some("apps")); // over HTTPS this server reads the request, not the kernel
     feat.extend(on("CARGO_FEATURE_VISITORS").then_some("visitors"));
+    feat.extend(on("CARGO_FEATURE_ACCOUNTS").then_some("accounts"));
     let feat = feat.join(",");
     build_el0_crate(kernel_manifest_dir, out_dir, "el0-tlshost", "el0tls-target", (!feat.is_empty()).then_some(feat.as_str()), "el0_tlshost.elf");
     // its provider + shared ABI are sources of the image too
@@ -1232,6 +1234,7 @@ fn gen_app_packages(out_dir: &str, keys: Option<(std::path::PathBuf, std::path::
         ("small", &real, "io=1,memory=65", WINDOW, true),
         ("site", &site, "io=5,front=64", WINDOW, true),
         ("b2", &real, "io=1", WINDOW, true), // the next version of `b`
+        ("line", &real, "io=4,line=1", WINDOW, true), // a build without the feature `accounts` refuses it
     ];
     for (name, elf, rights, window, trusted) in jobs.into_iter().filter(|j| only.is_empty() || only.contains(&j.0)) {
         let out = dir.join(format!("{name}.hqw"));

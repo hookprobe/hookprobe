@@ -56,7 +56,7 @@ const OWN: (u32, u32) = (2_000_000, 0);
 /// The largest answer of a program: it has to fit into the 64 KiB of a connection.
 pub const WEB_KIB: u32 = 60;
 /// What this kernel gives one program at most.
-pub const MOST: Rights = Rights { io_pages: abi::IO_PAGES_MAX as u32, front_kib: (abi::FRONT_MAX / 1024) as u32, web_kib: WEB_KIB, store_kib: hal::appdata::BLOCKS * 4, timer_s: 10, memory_kib: (abi::MEMORY_MAX / 1024) as u32, line: 0 };
+pub const MOST: Rights = Rights { io_pages: abi::IO_PAGES_MAX as u32, front_kib: (abi::FRONT_MAX / 1024) as u32, web_kib: WEB_KIB, store_kib: hal::appdata::BLOCKS * 4, timer_s: 10, memory_kib: (abi::MEMORY_MAX / 1024) as u32, line: cfg!(feature = "accounts") as u32 };
 
 static POLICY: Entry = Entry { name: "app", critical: false, exhausted: Exhausted::Degrade, grace: 1, backoff_ms: 50, backoff_max_ms: 5_000, stable_ms: 10_000, cpu_ms_per_window: CPU_MS, state: StateClass::Volatile };
 

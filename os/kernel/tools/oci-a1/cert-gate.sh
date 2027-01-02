@@ -17,6 +17,9 @@
 #   a restart; with a new system disk that has another owner key the former one opens it once more, and from then on the new one does (A2)
 #   the owner installs a program (feature `apps`, ADR 0095; its packages are made for this build): one that somebody else signed is refused, and what it
 #   keeps is there after an update of it, after a restart and with a new system disk, closed on the disk; taken away, nothing of it is left
+#   the owner sets the database of accounts (feature `accounts`, ADR 0092): a program with the right `Line` gets name, user and password and signs in at
+#   the one address, here a server of this test; what is wrong is refused by name or said as the reason; the connection comes back by itself, also after a
+#   restart and with a new system disk; the password cannot be read on the disk or in an answer; taken away, nothing connects any more
 # With SRVGRAPH=1 too (feature `srvgraph`, ADR 0089 A8, a test build only): what the machine began by itself, as its owner reads it. Visitors and a scan
 #   leave nothing there, a wrong owner key many times over reaches the owner's alert hook, and one connection that nothing allows is there at once
 # Without SITE the features are those of the real image (and `vmgate`, because QEMU has no random numbers): all come in at the
@@ -27,7 +30,7 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 OUT=${1:?usage: cert-gate.sh <out-dir>}; mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
 if [ -z "${HEQK_EFI:-}" ]; then
-  HEQK_FEATURES=cloud,mcserve,wpa3,$([ "${SITE:-0}" = 1 ] && echo sitegate,apps || echo visitors,vmgate)$([ "${SRVGRAPH:-0}" = 1 ] && echo ,srvgraph || true) BOOT=0 "$HERE/boot-heqk.sh" "$OUT/build"
+  HEQK_FEATURES=cloud,mcserve,wpa3,$([ "${SITE:-0}" = 1 ] && echo sitegate,accounts || echo visitors,vmgate)$([ "${SRVGRAPH:-0}" = 1 ] && echo ,srvgraph || true) BOOT=0 "$HERE/boot-heqk.sh" "$OUT/build"
   HEQK_EFI=$OUT/build/efiboot/aarch64-unknown-uefi/release/efiboot.efi
 fi
 # an owner for this test
@@ -792,10 +795,10 @@ def says(o, path):
     return body
 
 
-def agrees(o):
-    a = o.get("/api/apps")["apps"][0]
-    assert a["asks"]["rights"] == {"io_pages": 2, "web_kib": 8, "store_kib": 64, "timer_s": 10}, a
-    return o.post("/api/apps", f"op=agree&name={PROGRAM}&package={a['asks']['package']}&owner_key={o.key}")
+def agrees(o, name=PROGRAM, rights={"io_pages": 2, "web_kib": 8, "store_kib": 64, "timer_s": 10}):
+    a = next(a for a in o.get("/api/apps")["apps"] if a["name"] == name)
+    assert a["asks"]["rights"] == rights, a
+    return o.post("/api/apps", f"op=agree&name={name}&package={a['asks']['package']}&owner_key={o.key}")
 
 
 def program(m):
@@ -826,7 +829,7 @@ def program(m):
 
 def program_stays(m, before, writes=None, key="owner.key"):
     """It runs from the start, and block `before[0]` holds `before[1]`."""
-    assert "[APPS] programs on the data disk: 1 installed, 1 running, " in m.text, "the program did not start by itself"
+    assert "[APPS] programs on the data disk: 2 installed, 2 running, " in m.text, "the programs did not start by themselves"
     o = Owner("a.example.org", key)
     a = o.get("/api/apps")["apps"][0]
     assert a["state"] == "runs" and a["now"]["version"] == 2, a
@@ -842,6 +845,109 @@ def program_stays(m, before, writes=None, key="owner.key"):
     step("PASS with a new system disk the program runs and has what it kept; taken away and installed again it has nothing")
 
 
+class Database:
+    """Stands for the database of accounts: one line with name, user and password comes in, and it says `ready`, or not."""
+
+    def __init__(self):
+        self.lines, self.open = [], None
+        self.s = socket.create_server(("127.0.0.1", 0))
+        self.address = f"10.0.2.2:{self.s.getsockname()[1]}"   # this computer, as the machine in the emulator sees it
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def serve(self):
+        while True:
+            c, _ = self.s.accept()
+            c.settimeout(60)
+            line = b""
+            try:
+                while not line.endswith(b"\n"):
+                    d = c.recv(4096)
+                    if not d:
+                        break
+                    line += d
+                self.lines.append(line.decode())
+                c.sendall(b"ready\n" if line.decode() == f"Accounts server|connector|{PASSWORD}\n" else b"no\n")
+            except OSError as e:
+                self.lines.append(f"({e})")
+            self.open = c
+
+
+PASSWORD = "a pass & word+100%"   # with letters that mean something in a form
+DATABASE, ACCOUNTS = Database(), "/api/accounts/database"
+
+
+def enters(o, **other):
+    """The form that Mission Control sends, with the headers a browser adds to it."""
+    f = dict(op="set", address=DATABASE.address, name="Accounts server", user="connector", password=PASSWORD, authority=open("large.crt").read(), owner_key=o.key) | other
+    more, o.more = o.more, o.more + "User-Agent: " + "x" * 120 + "\r\n" + "".join(f"Sec-Header-{i}: " + "x" * 60 + "\r\n" for i in range(6))
+    try:
+        return o.post(ACCOUNTS, urllib.parse.urlencode(f))
+    finally:
+        o.more = more
+
+
+def becomes(o, state, why=None, wait=120):
+    end = time.time() + wait
+    while (now := o.get(ACCOUNTS))["state"] != state or why and now["why"] != why:
+        assert time.time() < end, f"not {state} ({why}): {now}, and the server saw {DATABASE.lines}"
+        time.sleep(1)
+    assert PASSWORD not in json.dumps(now), now
+    return now
+
+
+def accounts(m):
+    assert "[ACCOUNTS] database of accounts: not set, " in m.text, "no place for what the owner enters"
+    o = Owner("a.example.org")
+    with reach(o.name) as t:
+        assert ask(t, ACCOUNTS, o.name)[0] == 401, "the setting, for somebody who is not signed in"
+    assert o.get(ACCOUNTS) == {"set": False, "address": None, "name": None, "user": None, "authority_sha256": None, "state": "none", "why": None, "program": False}
+    assert enters(o, owner_key="wrong")["refused"] == "re-authentication failed"
+    assert "not this machine" in enters(o, address="127.0.0.1:3306")["refused"] and "password" in enters(o, password="short")["refused"]
+    assert o.get(ACCOUNTS)["set"] is False, "something that was refused is set"
+    assert enters(o)["ok"]
+    now = becomes(o, "waiting")
+    assert now["program"] is False and "not installed" in now["why"] and not DATABASE.lines, now
+    der = ssl.PEM_cert_to_DER_cert(open("large.crt").read())
+    assert 1500 < len(der) <= 1600 and now["authority_sha256"] == hashlib.sha256(der).hexdigest(), (len(der), now)
+    assert put_in(o, package("line"))["state"] == "waits" and agrees(o, "app-line", {"io_pages": 4, "line": 1})["state"] == "runs"
+    now = becomes(o, "ready")
+    assert now == {"set": True, "address": DATABASE.address, "name": "Accounts server", "user": "connector", "authority_sha256": now["authority_sha256"], "state": "ready", "why": None, "program": True}
+    # the other side goes away: it comes back by itself, with a connection of its own
+    n = len(DATABASE.lines)
+    DATABASE.open.close()
+    end = time.time() + 60
+    while len(DATABASE.lines) == n:
+        assert time.time() < end, "it does not come back"
+        time.sleep(0.5)
+    becomes(o, "ready")
+    o = Owner(o.name)
+    assert enters(o, password="another password")["ok"]
+    now = becomes(o, "waiting", "the server does not know this user and password")
+    assert enters(o)["ok"] and becomes(o, "ready")["why"] is None
+    assert "[ACCOUNTS] owner: database set" in m.text and PASSWORD not in m.text
+    step("PASS the owner sets the database of accounts: the program signs in there with what was entered, a wrong password is said as the reason, and a connection that is lost comes back")
+
+
+def accounts_stay(m, key="owner.key", removes=False):
+    assert "[ACCOUNTS] database of accounts: set, " in m.text, "it did not read what was set"
+    o = Owner("a.example.org", key)
+    assert becomes(o, "ready")["address"] == DATABASE.address
+    if not removes:
+        step("PASS after a restart it connects to the database of accounts by itself")
+        return
+    c, n = DATABASE.open, len(DATABASE.lines)
+    assert o.post(ACCOUNTS, f"op=remove&owner_key={o.key}")["ok"] and becomes(o, "none")["set"] is False
+    c.settimeout(20)
+    try:
+        assert c.recv(1) == b"", "the connection goes on"
+    except ConnectionResetError:
+        pass
+    time.sleep(5)
+    assert len(DATABASE.lines) == n, "it connects without a setting"
+    assert o.post("/api/apps", f"op=remove&name=app-line&owner_key={o.key}")["ok"]
+    step("PASS with a new system disk it connects too; taken away, the connection ends and none follows")
+
+
 def step(what):
     print(f"[cert-gate] {what}", flush=True)
 
@@ -850,6 +956,9 @@ EC = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes"]
 openssl("req", "-x509", *EC, "-keyout", "authority.key", "-out", "authority.crt", "-days", "30", "-subj", "/CN=an authority for this test",
         "-addext", "keyUsage=critical,keyCertSign")
 openssl("req", "-x509", *EC, "-keyout", "other.key", "-out", "other.crt", "-days", "30", "-subj", "/CN=www.example.org")
+# the longest authority that the owner can enter is 1,600 bytes: near it, because the form has to fit into one request
+openssl("req", "-x509", "-newkey", "rsa:4096", "-nodes", "-keyout", "large.key", "-out", "large.crt", "-days", "30", "-subj", "/CN=an authority of a database",
+        "-addext", "subjectAltName=" + ",".join(f"DNS:{'x' * 40}{i}.example.org" for i in range(4)))
 REQUEST = r"(-----BEGIN CERTIFICATE REQUEST-----.*?-----END CERTIFICATE REQUEST-----\n)"
 
 was = ends_of("cert.img")
@@ -937,6 +1046,7 @@ if SITE:
     changes(m)
     kept = messages(m)
     program(m)
+    accounts(m)
 m.stop()
 if SITE:
     # what lies on the disk: behind 2 MiB, the place for programs and the two places for pages (`hal::pagestore::place`)
@@ -954,6 +1064,10 @@ if SITE:
         lies = f.read(128 * MIB)
     assert PROGRAM.encode() in packages and len(lies) - lies.count(0) > 2 * 4000, "the program and what it keeps do not lie there"
     assert b"x" * 32 not in lies, "what the program keeps can be read on the disk"
+    with open("data.img", "rb") as f:
+        f.seek((2 + 64 + 65 + 64) * MIB)
+        lies = f.read(64 * MIB)
+    assert b"heqk: line addr" in lies and PASSWORD.encode() not in lies and b"connector" not in lies, "the setting for the database does not lie there closed"
     step("PASS the program and what it keeps lie on the data disk, and what it keeps cannot be read there")
     turns = [int(us) for us in re.findall(r"\[SITE\] generation \d+: \d+ bytes came, at most (\d+) us at a time", m.text)]
     assert turns, "the console does not say how long the pieces of a website took"
@@ -972,6 +1086,7 @@ if SITE:
     each(own, one)
     messages_stay(kept)
     program_stays(m, "ax", "by")
+    accounts_stay(m)
 m.stop()
 
 m = Machine(3)
@@ -1000,6 +1115,7 @@ assert served("next.example.org", "authority.crt") == two, "another certificate 
 if SITE:
     each(own, two)
     messages_stay(kept, "next/owner.key", "owner.key")
+    accounts_stay(m, "next/owner.key", removes=True)
     program_stays(m, "by", key="next/owner.key")
 step("PASS a new system disk: the same key and the same certificate, and nobody has to do anything")
 m.stop()

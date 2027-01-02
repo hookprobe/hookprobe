@@ -750,11 +750,11 @@ pub fn handle(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: imp
             .with_status(if matches!(why, "origin" | "csrf" | "re-authentication failed") { 403 } else if why == "replay" { 409 } else { 400 }),
         };
     }
-    if !req.get { #[cfg(feature = "graphsrv")] if req.post && req.path == "/api/graph/label" { return graph_label(req, st, now_ms, scratch); } #[cfg(feature = "graphsrv")] if req.post && req.path == "/api/graph/forget" { return graph_forget(req, now_ms, scratch); } #[cfg(all(feature = "visitors", feature = "mcserve"))] if req.post && req.path.starts_with("/api/site/") { return site_change(req, auth, now_ms, scratch); } #[cfg(all(feature = "visitors", feature = "mcserve"))] if req.post && req.path.starts_with("/api/messages/") { return messages_change(req, st, now_ms, scratch); } #[cfg(feature = "apps")] if req.post && req.path.starts_with("/api/apps") { return apps_change(req, auth, now_ms, scratch, rand16); }
+    if !req.get { #[cfg(feature = "graphsrv")] if req.post && req.path == "/api/graph/label" { return graph_label(req, st, now_ms, scratch); } #[cfg(feature = "graphsrv")] if req.post && req.path == "/api/graph/forget" { return graph_forget(req, now_ms, scratch); } #[cfg(all(feature = "visitors", feature = "mcserve"))] if req.post && req.path.starts_with("/api/site/") { return site_change(req, auth, now_ms, scratch); } #[cfg(all(feature = "visitors", feature = "mcserve"))] if req.post && req.path.starts_with("/api/messages/") { return messages_change(req, st, now_ms, scratch); } #[cfg(all(feature = "accounts", feature = "mcserve"))] if req.post && req.path == "/api/accounts/database" { return database_change(req, auth, now_ms, scratch); } #[cfg(feature = "apps")] if req.post && req.path.starts_with("/api/apps") { return apps_change(req, auth, now_ms, scratch, rand16); }
         return json(scratch, |w| w.raw("{\"error\":\"method not allowed\"}")).with_status(405);
     }
     let limit = |dflt: u32, max: u32| query_u32(req.query, "limit").unwrap_or(dflt).clamp(1, max) as usize;
-    match req.path { #[cfg(feature = "graphsrv")] p if graph_shows_labels(p) => graph_labelled(req, st, scratch), #[cfg(feature = "graphsrv")] "/api/graph/answers" => json(scratch, |w| crate::graphlabel::render_answers(st, w)), #[cfg(feature = "apps")] "/api/apps" => json(scratch, crate::appsapi::render), #[cfg(all(feature = "visitors", feature = "mcserve"))] "/api/site" => json(scratch, crate::siteapi::render), #[cfg(all(feature = "visitors", feature = "mcserve"))] "/api/messages" | "/api/messages/one" => messages_read(req, auth, st, now_ms, scratch),
+    match req.path { #[cfg(feature = "graphsrv")] p if graph_shows_labels(p) => graph_labelled(req, st, scratch), #[cfg(feature = "graphsrv")] "/api/graph/answers" => json(scratch, |w| crate::graphlabel::render_answers(st, w)), #[cfg(feature = "apps")] "/api/apps" => json(scratch, crate::appsapi::render), #[cfg(all(feature = "accounts", feature = "mcserve"))] "/api/accounts/database" => json(scratch, crate::accounts::render), #[cfg(all(feature = "visitors", feature = "mcserve"))] "/api/site" => json(scratch, crate::siteapi::render), #[cfg(all(feature = "visitors", feature = "mcserve"))] "/api/messages" | "/api/messages/one" => messages_read(req, auth, st, now_ms, scratch),
         "/api/detections" => json(scratch, |w| st.render_detections(limit(200, 500), w)),
         "/api/incidents" => json(scratch, |w| st.render_incidents(limit(50, 500), w)),
         "/api/qsecbit" => json(scratch, |w| st.render_qsecbit(limit(20, 1000), w)),
@@ -2222,6 +2222,25 @@ fn apps_change(req: &Req, auth: &mut crate::mcauth::Auth, now_ms: u64, scratch: 
             _ => 400,
         })
     })
+}
+
+/// The database of accounts: see `accounts`.
+#[cfg(all(feature = "accounts", feature = "mcserve"))]
+fn database_change(req: &Req, auth: &mut crate::mcauth::Auth, now_ms: u64, scratch: &mut [u8]) -> Response {
+    let c = crate::actionapi::Ctx { session: req.session, origin: req.origin, host: req.host, csrf: req.csrf, now_ms };
+    match crate::accounts::submit(&c, req.body, auth) {
+        Ok(kept) => json(scratch, |w| w.raw(if kept { "{\"ok\":true,\"recorded\":true}" } else { "{\"ok\":true,\"recorded\":false}" })),
+        Err(why) => json(scratch, |w| {
+            w.raw("{\"ok\":false,\"refused\":");
+            w.string(why);
+            w.raw("}");
+        })
+        .with_status(match why {
+            "origin" | "csrf" | "re-authentication failed" => 403,
+            crate::accounts::NOT_HERE | crate::accounts::DISK => 503,
+            _ => 400,
+        }),
+    }
 }
 
 /// The upload of a website to a cloud machine: see `siteapi`.

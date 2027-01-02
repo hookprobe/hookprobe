@@ -616,6 +616,14 @@ pub fn messages(keys: u32) -> Option<(Place, Place)> {
     Some((Place { from: MESSAGES, blocks: keys }, Place { from: MESSAGES + keys as u64, blocks: rest }))
 }
 
+/// The place of the notes (`hal::idnotes`), and of what the owner entered for the database of accounts.
+#[cfg(all(feature = "accounts", feature = "mcserve"))]
+pub fn notes() -> Option<Place> {
+    use hal::pagestore::place::{NOTES, NOTES_END};
+    website_place().filter(|(_, part, _)| part.last() - part.first() + 1 >= NOTES_END)?;
+    Some(Place { from: NOTES, blocks: u32::try_from(hal::idnotes::SECTORS).ok()? })
+}
+
 /// The places of the installed programs: their packages, and what they keep.
 #[cfg(all(feature = "visitors", feature = "mcserve", feature = "apps"))]
 pub fn programs() -> Option<(Place, Place)> {

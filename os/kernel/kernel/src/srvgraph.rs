@@ -44,6 +44,10 @@ pub const fn time(ip: [u8; 4]) -> Allowed {
 pub const fn alert(ip: [u8; 4], port: u16) -> Allowed {
     Allowed { purpose: ot::P_ALERT, proto: ot::TCP, ip, port }
 }
+#[cfg(feature = "accounts")]
+pub const fn program(ip: [u8; 4], port: u16) -> Allowed {
+    Allowed { purpose: ot::P_PROGRAM, proto: ot::TCP, ip, port }
+}
 
 /// A declaration as the server was told. `ends` 0: in force.
 #[derive(Clone, Copy)]
