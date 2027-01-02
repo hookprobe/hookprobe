@@ -1,0 +1,27 @@
+# avx-proof: a BARE-METAL test program (no OS of any kind) that runs the AVX2 kernels on an emulated x86-64 and compares
+# them with the scalar reference, as `neon-proof` does for Arm. QEMU loads it by its PVH note; it enters long mode and
+# enables the vector registers itself, prints on the serial port and leaves through QEMU's exit port.
+# Build-host test tooling; never shipped.
+[package]
+name = "avx-proof"
+version = "0.0.26"
+edition = "2021"
+publish = false
+license = "LicenseRef-HookProbe-HRL-1.0"
+
+[workspace]
+
+[[bin]]
+name = "avx-proof"
+path = "src/main.rs"
+
+[dependencies]
+neuro-kernels = { path = "../neuro-kernels" }
+conductor-engine-entry = { path = "../engine-entry" }
+
+[profile.release]
+panic = "abort"
+opt-level = 2
+lto = true
+codegen-units = 1
+overflow-checks = true

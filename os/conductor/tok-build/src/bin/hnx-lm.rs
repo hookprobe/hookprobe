@@ -460,6 +460,11 @@ fn simd(scalar: bool) -> Simd {
         // `HNX_BATCH1=1` (bench): single-column passes on the several-column kernels (`path::BATCH1`).
         return if std::env::var_os("HNX_BATCH1").is_some() { s.batch_only() } else { s };
     }
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    if !scalar && std::arch::is_x86_feature_detected!("avx2") {
+        // SAFETY: the CPU has AVX2, and the host OS enables the registers (the macro checks both).
+        return unsafe { Simd::avx2() };
+    }
     let _ = scalar;
     Simd::SCALAR
 }

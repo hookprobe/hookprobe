@@ -58,6 +58,8 @@ enum Kind {
     Neon,
     #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
     NeonDot,
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    Avx2,
 }
 
 impl Simd {
@@ -84,6 +86,23 @@ impl Simd {
     #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
     pub const unsafe fn neon() -> Simd {
         Simd(Kind::Neon, 0, false)
+    }
+
+    /// AVX2, on x86-64. It covers the cheaper matrix product (`kqf`) and the long loops of attention (`hp`), where a
+    /// job's time goes; every other kernel runs its scalar form under this token. Exists only in builds that have the
+    /// vector registers at all: a soft-float build, as `x86_64-unknown-none` is, has the scalar set alone.
+    ///
+    /// # Safety
+    /// The caller promises that this CPU implements AVX2 (`CPUID.7.0:EBX[5]`) and that the 256-bit registers are
+    /// enabled (`CR4.OSXSAVE`, `XCR0[2:1]`) and kept for the current context for as long as the token is used.
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    pub const unsafe fn avx2() -> Simd {
+        Simd(Kind::Avx2, 0, false)
+    }
+
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    pub(crate) fn is_avx2(self) -> bool {
+        self.0 == Kind::Avx2
     }
 
     /// Whether the token stands for the set with DotProd.
@@ -122,7 +141,10 @@ impl Simd {
 
     /// True for either NEON path (always false in builds without NEON).
     pub fn is_neon(self) -> bool {
-        self.0 != Kind::Scalar
+        #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+        return self.0 != Kind::Scalar;
+        #[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
+        return false;
     }
 
     pub fn name(self) -> &'static str {
@@ -132,6 +154,8 @@ impl Simd {
             Kind::Neon => "neon",
             #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
             Kind::NeonDot => "neon+dotprod",
+            #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+            Kind::Avx2 => "avx2",
         }
     }
 }
@@ -169,6 +193,8 @@ pub fn gemv_q4_group_scalar(w: &[u8], x: &[u8], acc: &mut [i32; 4]) -> bool {
 pub fn gemv_q4_group(simd: Simd, w: &[u8], x: &[u8], acc: &mut [i32; 4]) -> bool {
     match simd.0 {
         Kind::Scalar => gemv_q4_group_scalar(w, x, acc),
+        #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+        Kind::Avx2 => gemv_q4_group_scalar(w, x, acc),
         #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
         Kind::Neon | Kind::NeonDot => {
             if x.len() % CHUNK_COLS != 0 || w.len() != group_bytes(x.len()) {

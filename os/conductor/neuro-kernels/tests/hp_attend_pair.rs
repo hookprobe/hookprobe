@@ -17,6 +17,11 @@ fn kernels() -> Vec<Simd> {
         // SAFETY: the host has NEON and DotProd, and FP/SIMD is on in a hosted process.
         sets.push(unsafe { Simd::neon_dot() });
     }
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    if std::arch::is_x86_feature_detected!("avx2") {
+        // SAFETY: the host has AVX2, and its OS enables the registers (the macro checks both).
+        sets.push(unsafe { Simd::avx2() });
+    }
     sets
 }
 

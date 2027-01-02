@@ -74,6 +74,9 @@ pub mod path {
     pub const NEON: u32 = 1;
     /// NEON with the dot-product extension. The caller has checked that the core has it.
     pub const SDOT: u32 = 2;
+    /// AVX2, on x86-64 (`neuro_kernels::Simd::avx2`). The caller has checked that the core has it and that the 256-bit
+    /// registers are enabled: [`for_x86`]. The same answers.
+    pub const AVX2: u32 = 3;
 
     /// The fastest kernel set a core can run, from its own `ID_AA64PFR0_EL1` and `ID_AA64ISAR0_EL1`. The choice follows
     /// what the core says it has, never which board it is on. The answers do not depend on it. [`SCALAR`] for a build
@@ -86,6 +89,17 @@ pub mod path {
             NEON
         } else {
             SDOT
+        }
+    }
+
+    /// [`for_core`] for an x86-64 core: from `CPUID.1:ECX`, `CPUID.7.0:EBX` and the core's `XCR0`. `XCR0` can be read only
+    /// where `CPUID.1:ECX[27]` is set; give 0 otherwise. AVX2 counts only with both register halves enabled there.
+    pub const fn for_x86(leaf1_ecx: u32, leaf7_ebx: u32, xcr0: u64) -> u32 {
+        let (osxsave, avx, avx2) = (leaf1_ecx >> 27 & 1, leaf1_ecx >> 28 & 1, leaf7_ebx >> 5 & 1);
+        if cfg!(all(target_arch = "x86_64", target_feature = "sse2")) && osxsave & avx & avx2 == 1 && xcr0 & 6 == 6 {
+            AVX2
+        } else {
+            SCALAR
         }
     }
 
@@ -686,7 +700,8 @@ pub unsafe extern "C" fn engine_helper_lost(mate: *const Mate) -> u32 {
 /// is what heqk's servers are, has the scalar ones only).
 ///
 /// # Safety
-/// The calling core has FP/SIMD enabled for every path but `SCALAR`, and the dot-product extension for `SDOT`.
+/// The calling core has FP/SIMD enabled for every path but `SCALAR`, the dot-product extension for `SDOT`, and AVX2 with its
+/// registers enabled for `AVX2`.
 unsafe fn kernel_set(path: u32) -> Option<Simd> {
     match path {
         path::SCALAR => Some(Simd::SCALAR),
@@ -696,6 +711,9 @@ unsafe fn kernel_set(path: u32) -> Option<Simd> {
         // SAFETY: the caller's promise.
         #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
         path::SDOT => Some(unsafe { Simd::neon_dot() }),
+        // SAFETY: the caller's promise.
+        #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+        path::AVX2 => Some(unsafe { Simd::avx2() }),
         _ => None,
     }
 }
@@ -752,10 +770,23 @@ mod tests {
         // SAFETY: the sets are named, not run.
         let name = |p: u32| unsafe { kernel_set(p) }.map(|s| s.name());
         let has = cfg!(all(target_arch = "aarch64", target_feature = "neon"));
-        assert_eq!([0, 1, 2, 3].map(name), [Some("scalar"), has.then_some("neon"), has.then_some("neon+dotprod"), None]);
+        let x86 = cfg!(all(target_arch = "x86_64", target_feature = "sse2"));
+        assert_eq!([0, 1, 2, 3].map(name), [Some("scalar"), has.then_some("neon"), has.then_some("neon+dotprod"), x86.then_some("avx2")]);
+        assert_eq!(name(4), None);
         assert_eq!(path::for_core(0x00FF_2222, 0x0000_1000_0001_1120), path::SCALAR, "a core without FP/SIMD");
         // Advanced SIMD and floating point are two fields, side by side: it is the first that counts.
         assert_eq!([path::for_core(0x00F0_2222, 0), path::for_core(0x000F_2222, 0)], [path::SCALAR, on(path::NEON)]);
+    }
+
+    /// An x86-64 core gets AVX2 only if it has it and the registers are switched on.
+    #[test]
+    fn an_x86_core_gets_avx2_only_with_its_registers_on() {
+        let on = if cfg!(all(target_arch = "x86_64", target_feature = "sse2")) { path::AVX2 } else { path::SCALAR };
+        let (leaf1, leaf7) = (1 << 27 | 1 << 28, 1 << 5);
+        assert_eq!([path::for_x86(leaf1, leaf7, 7), path::for_x86(u32::MAX, u32::MAX, u64::MAX)], [on; 2]);
+        for (a, b, c) in [(1 << 27, leaf7, 7), (1 << 28, leaf7, 7), (leaf1, !leaf7, 7), (leaf1, leaf7, 3), (leaf1, leaf7, 5), (leaf1, leaf7, 0), (0, 0, 0)] {
+            assert_eq!(path::for_x86(a, b, c), path::SCALAR, "{a:#x} {b:#x} {c}");
+        }
     }
 
     /// A cache kept under one product is not taken up under the other, and is under its own.

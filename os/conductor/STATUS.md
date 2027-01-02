@@ -235,7 +235,12 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
   and 22.1 s with SDOT. Proven on emulated A72 and A53 with no operating system. On a real A72 (Raspberry Pi 4,
   2027-01-02) a job takes 585.8 s on one core, 1,398.8 s with the scalar set; the cheaper product has loops of its own for these cores,
   because an A72 has one vector multiplier where the Mac has four (README). The kernel's side (KR-17) is built by HomePods (#3529).
-  Open: a time on an A53. An x86 set for the N100 does not exist: that processor runs the scalar one.
+  Open: a time on an A53.
+- **x86-64 has an AVX2 set since 2027-01-02** (`path::AVX2`, chosen by `path::for_x86`), for processors such as the N100 and for cloud
+  machines. It covers the cheaper matrix product and the long loops of attention; everything else, the exact product included, still runs
+  the scalar form there. Identical to the scalar reference on emulated processors with no operating system (`avx-proof`), and a processor
+  without AVX2 gets the scalar set. **No time has been measured on a real x86 processor**, and heqk's x86-64 side has no engine worker yet
+  (KR-18).
 
 ### 7.5 Decisions that wait for the operator, added since section 5
 

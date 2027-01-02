@@ -70,6 +70,7 @@ updates:
       - "/os/conductor/el0-harness"
       - "/os/conductor/el0-engine"
       - "/os/conductor/neon-proof"
+      - "/os/conductor/avx-proof"
       - "/tools/neuro-research/bench/promptparts"
       - "/os/rf"
     schedule: { interval: "weekly", day: "monday" }

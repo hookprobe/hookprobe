@@ -110,6 +110,40 @@ tokens, one core of the build Mac, which has SDOT and can run all three sets:
   did not make it larger.
 - **On heqk this waits for the kernel's side** (KR-17 in `KERNEL_REQUESTS.md`): its engine worker accepts scalar and SDOT only.
 
+## The AVX2 set for x86-64 (2027-01-02)
+
+Until now an x86-64 processor ran the scalar forms. `Simd::avx2` (`path::AVX2`, number 3) is a set for processors with AVX2: the
+Intel N100 and the usual cloud machines.
+
+- **What it covers:** the cheaper matrix product (`kqf`, the one that the model in use asks for), for one column and for several, and
+  the two long loops of attention. **What it does not:** the exact product, `Q8_0`, norms and everything else run their scalar form.
+- **The same numbers, for every input:** the 16-bit steps of `VPMADDUBSW` cannot saturate with any byte in the matrix or the input
+  (`kqf_avx2.rs` gives the bounds), and 32-bit sums wrap as the scalar form's do.
+- **The choice** is `path::for_x86(CPUID.1:ECX, CPUID.7.0:EBX, XCR0)`: AVX2 only where the processor has it *and* the 256-bit registers
+  are switched on, else scalar. No processor is named anywhere.
+- **Proof:** `avx-proof`, a program with no operating system, in QEMU. On an emulated Haswell and on QEMU's `max`, 480 matrix products (both
+  kinds, 1 and 16 columns, one in three with bytes that the packer never writes) and 1,200 attention heads are equal to the scalar
+  reference. On an emulated Nehalem and Sandy Bridge, which have no AVX2, it gets the scalar set. Each of 35 deliberate faults in the
+  kernels and in the choice was noticed. The crates' own tests run the set too wherever the build machine has AVX2.
+- **Instructions for one product of two bytes,** counted under `-icount shift=0`, on 8 rows of 768 columns. They are not times:
+
+  | | Scalar | AVX2 |
+  |---|---|---|
+  | 4-bit, one column (answer) | 9.383 | 1.293 |
+  | 4-bit, 16 columns (prompt) | 9.342 | 0.621 |
+  | 6-bit, one column | 24.020 | 1.380 |
+  | 6-bit, 16 columns | 23.979 | 0.596 |
+
+- **Not measured: any time on a real x86-64 processor.** The Arm results above show why an instruction count does not stand in for one.
+- AVX-VNNI, which an N100 has too, is not used: QEMU does not emulate it, so the proof could not run it.
+- **On heqk this waits for an engine worker on x86-64** (KR-18).
+
+```
+cd os/conductor/avx-proof && cargo build --release && qemu-system-x86_64 -M pc -cpu Haswell -m 64M -nographic -nic none -no-reboot -icount shift=0 -device isa-debug-exit,iobase=0xf4,iosize=4 -kernel target/x86_64-bare-hardfloat/release/avx-proof
+```
+
+The exit status is 33 for a pass.
+
 ## On the device (CM5, as of 2026-12-04)
 
 Measured by HomePods on a 4 GiB CM5 (A76 at 2.4 GHz), bench images; evidence in `docs/design/metal-evidence/`.

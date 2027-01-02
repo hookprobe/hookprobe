@@ -32,13 +32,14 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
 fn only_rust_sources() {
     let mut files = vec![];
     walk(&root(), &mut files);
+    // One JSON file: the description of the bare x86-64 target that `avx-proof` is compiled for.
     let allowed = ["rs", "toml", "lock", "md", "ld"];
     let bad: Vec<_> = files
         .iter()
         .filter(|p| {
             let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("");
             let name = p.file_name().unwrap().to_string_lossy();
-            !(allowed.contains(&ext) || name == ".gitignore")
+            !(allowed.contains(&ext) || name == ".gitignore" || name == "x86_64-bare-hardfloat.json")
         })
         .collect();
     assert!(bad.is_empty(), "non-Rust files in os/conductor (no Python, no shell, no notebooks): {bad:?}");
@@ -47,7 +48,7 @@ fn only_rust_sources() {
 #[test]
 fn device_crates_are_freestanding() {
     let banned = ["f32", "f64", "std::", "extern crate std", "extern crate alloc", "alloc::", "libc", "pthread", "mmap", "/proc", "/dev/", "python", "torch"];
-    for (krate, entry) in [("conductor-core", "src/lib.rs"), ("runtime-proof", "src/lib.rs"), ("el0-harness", "src/main.rs"), ("neuro-engine", "src/lib.rs"), ("el0-engine", "src/main.rs"), ("neuro-kernels", "src/lib.rs"), ("neon-proof", "src/main.rs"), ("neuro-hnx", "src/lib.rs"), ("neuro-lm", "src/lib.rs"), ("neuro-gguf", "src/lib.rs"), ("neuro-contract", "src/lib.rs"), ("conductor-p0", "src/lib.rs"), ("engine-entry", "src/lib.rs")] {
+    for (krate, entry) in [("conductor-core", "src/lib.rs"), ("runtime-proof", "src/lib.rs"), ("el0-harness", "src/main.rs"), ("neuro-engine", "src/lib.rs"), ("el0-engine", "src/main.rs"), ("neuro-kernels", "src/lib.rs"), ("neon-proof", "src/main.rs"), ("avx-proof", "src/main.rs"), ("neuro-hnx", "src/lib.rs"), ("neuro-lm", "src/lib.rs"), ("neuro-gguf", "src/lib.rs"), ("neuro-contract", "src/lib.rs"), ("conductor-p0", "src/lib.rs"), ("engine-entry", "src/lib.rs")] {
         let dir = root().join(krate);
         let head = std::fs::read_to_string(dir.join(entry)).unwrap();
         assert!(head.contains("#![no_std]"), "{krate} must be no_std");

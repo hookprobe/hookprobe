@@ -408,10 +408,15 @@ pub fn attend_with(simd: crate::Simd, q: &[i64], k: &[i16], ks: &[u8], v: &[i16]
         // (checked above) and `out` is `d` long.
         unsafe { neon::weighted_sum(w, v, d, out) }
     };
-    #[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    let done = simd.is_avx2() && {
+        // SAFETY: as above, with the token's promise of AVX2.
+        unsafe { avx2::weighted_sum(w, v, d, out) }
+    };
+    #[cfg(not(any(all(target_arch = "aarch64", target_feature = "neon"), all(target_arch = "x86_64", target_feature = "sse2"))))]
     let done = false;
     if !done {
-        // The NEON form declines when a weight does not fit an `i32` (it never does: a weight is at most
+        // The vector form declines when a weight does not fit an `i32` (it never does: a weight is at most
         // 2^30) and has then changed nothing but `out`, which is cleared again here.
         out.fill(0);
         for (&wj, vj) in w.iter().zip(v.chunks_exact(d)) {
@@ -554,6 +559,11 @@ fn dot_wide(simd: crate::Simd, a: &[i32], b: &[i16]) -> i64 {
     if simd.is_neon() && a.len() == b.len() {
         // SAFETY: `simd` is the caller's promise of NEON with FP/SIMD enabled; the lengths are equal.
         return unsafe { neon::dot(a, b) };
+    }
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    if simd.is_avx2() && a.len() == b.len() {
+        // SAFETY: the token's promise of AVX2; the lengths are equal.
+        return unsafe { avx2::dot(a, b) };
     }
     let _ = simd;
     a.iter().zip(b).map(|(&x, &y)| i64::from(x) * i64::from(i32::from(y))).sum()
@@ -814,6 +824,94 @@ mod neon {
                     acc = acc.wrapping_add(i64::from(k) * i64::from(*r.add(c)));
                 }
                 *op.add(c) = acc;
+                c += 1;
+            }
+        }
+    }
+}
+
+/// The two long loops of attention on x86-64.
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+mod avx2 {
+    use core::arch::x86_64::*;
+
+    /// `Σ a_i · b_i`, wrapping in `i64` (equal to the exact sum whenever that fits).
+    ///
+    /// # Safety
+    /// `a.len() == b.len()`, and the CPU has AVX2 with the 256-bit registers enabled.
+    #[target_feature(enable = "avx2")]
+    pub unsafe fn dot(a: &[i32], b: &[i16]) -> i64 {
+        let (mut even, mut odd) = (_mm256_setzero_si256(), _mm256_setzero_si256());
+        let (ac, bc) = (a.chunks_exact(8), b.chunks_exact(8));
+        let rest: i64 = ac.remainder().iter().zip(bc.remainder()).fold(0, |s, (&x, &y)| s.wrapping_add(i64::from(x) * i64::from(y)));
+        for (x, y) in ac.zip(bc) {
+            // SAFETY: both pieces are eight values long.
+            let (x, y) = unsafe { (_mm256_loadu_si256(x.as_ptr().cast()), _mm256_cvtepi16_epi32(_mm_loadu_si128(y.as_ptr().cast()))) };
+            // VPMULDQ takes the lower half of each 64-bit lane: first the even places, then the odd ones moved down.
+            even = _mm256_add_epi64(even, _mm256_mul_epi32(x, y));
+            odd = _mm256_add_epi64(odd, _mm256_mul_epi32(_mm256_srli_epi64::<32>(x), _mm256_srli_epi64::<32>(y)));
+        }
+        let s = _mm256_add_epi64(even, odd);
+        let s = _mm_add_epi64(_mm256_castsi256_si128(s), _mm256_extracti128_si256::<1>(s));
+        rest.wrapping_add(_mm_extract_epi64::<0>(s)).wrapping_add(_mm_extract_epi64::<1>(s))
+    }
+
+    /// `out_c += Σ_j w_j · v_jc` over the rows of `v` (each `d` long), skipping rows of weight 0. Returns false if a
+    /// weight does not fit an `i32`; `out` is then partly updated and the caller starts again.
+    ///
+    /// # Safety
+    /// `v.len() >= w.len() * d`, `out.len() == d`, and the CPU has AVX2 with the 256-bit registers enabled.
+    #[target_feature(enable = "avx2")]
+    pub unsafe fn weighted_sum(w: &[i64], v: &[i16], d: usize, out: &mut [i64]) -> bool {
+        // Up to four rows of non-zero weight are gathered, then added in one pass over `out`.
+        let (mut ws, mut rows, mut n) = ([0i32; 4], [v.as_ptr(); 4], 0usize);
+        for (j, &wj) in w.iter().enumerate() {
+            if wj == 0 {
+                continue;
+            }
+            let Ok(w32) = i32::try_from(wj) else { return false };
+            // SAFETY: `n < 4` here, and row `j` lies inside `v`.
+            unsafe {
+                *ws.get_unchecked_mut(n) = w32;
+                *rows.get_unchecked_mut(n) = v.as_ptr().add(j * d);
+            }
+            n += 1;
+            if n == 4 {
+                // SAFETY: four rows of `d` inside `v`; `out` is `d` long.
+                unsafe { add4(&ws, &rows, d, out) };
+                n = 0;
+            }
+        }
+        if n > 0 {
+            // Unused slots get weight 0; the row they name is still one of `v`, so they read what may be read.
+            ws.iter_mut().skip(n).for_each(|w| *w = 0);
+            // SAFETY: as above.
+            unsafe { add4(&ws, &rows, d, out) };
+        }
+        true
+    }
+
+    /// # Safety
+    /// Each of `rows` is readable for `d` values; `out.len() == d`; AVX2 is available.
+    #[target_feature(enable = "avx2")]
+    unsafe fn add4(ws: &[i32; 4], rows: &[*const i16; 4], d: usize, out: &mut [i64]) {
+        let ks = ws.map(|w| _mm256_set1_epi64x(i64::from(w)));
+        let op = out.as_mut_ptr();
+        let mut c = 0;
+        // SAFETY (for the block): every index is below `d`.
+        unsafe {
+            while c + 4 <= d {
+                let mut o = _mm256_loadu_si256(op.add(c).cast());
+                for (r, k) in rows.iter().zip(ks) {
+                    o = _mm256_add_epi64(o, _mm256_mul_epi32(_mm256_cvtepi16_epi64(_mm_loadl_epi64(r.add(c).cast())), k));
+                }
+                _mm256_storeu_si256(op.add(c).cast(), o);
+                c += 4;
+            }
+            while c < d {
+                for (r, &w) in rows.iter().zip(ws) {
+                    *op.add(c) = (*op.add(c)).wrapping_add(i64::from(w) * i64::from(*r.add(c)));
+                }
                 c += 1;
             }
         }
