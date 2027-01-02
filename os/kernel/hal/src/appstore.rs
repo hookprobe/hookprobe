@@ -35,6 +35,8 @@ pub const HEAD: u64 = 64;
 pub const SLOT: u64 = (wl::MAX_PACKAGE / 512) as u64;
 /// Sectors for everything.
 pub const SECTORS: u64 = HEAD + 2 * PLACES as u64 * SLOT;
+/// Read at once where the whole package has no room in memory: a disk behind a network takes as long for it as for one sector.
+const PIECE: usize = 4096;
 
 const MAGIC: &[u8; 8] = b"HQAPPS1\0";
 const ENTRY: usize = 116;
@@ -235,16 +237,13 @@ fn package<D: BlockDev + ?Sized>(dev: &D, start: u64, t: &Table, place: usize, h
     dev.read_block(at, &mut s)?;
     let (m, elf_len, area) = wl::parse_with_rights(&s).map_err(|_| Refusal::Damaged)?;
     let rights = app_rights::read(area).map_err(|_| Refusal::Damaged)?;
-    let mut left = wl::package_len(elf_len);
-    let mut h = sha256::Hasher::new();
-    for k in 1.. {
-        let n = left.min(512);
-        h.update(&s[..n]);
-        left -= n;
-        if left == 0 {
-            break;
-        }
-        dev.read_block(at + k, &mut s)?;
+    let (len, mut h) = (wl::package_len(elf_len), sha256::Hasher::new());
+    let mut piece = [0; PIECE];
+    for from in (0..len).step_by(PIECE) {
+        let n = (len - from).min(PIECE);
+        let piece = &mut piece[..n.next_multiple_of(512)];
+        dev.read_blocks(at + from as u64 / 512, piece)?;
+        h.update(&piece[..n]);
     }
     let e = &t.programs[place];
     if m.name == e.name && h.finish() == *e.hash(half) { Ok((m, rights)) } else { Err(Refusal::Damaged) }
@@ -313,9 +312,11 @@ pub fn put<D: BlockDev + ?Sized>(dev: &mut D, start: u64, package: &[u8], most: 
         s[..c.len()].copy_from_slice(c);
         dev.write_block(at + k as u64, &s)?;
     }
-    for (k, c) in package.chunks(512).enumerate() {
-        dev.read_block(at + k as u64, &mut s)?;
-        if s[..c.len()] != *c {
+    let mut piece = [0; PIECE];
+    for (k, c) in package.chunks(PIECE).enumerate() {
+        let piece = &mut piece[..c.len().next_multiple_of(512)];
+        dev.read_blocks(at + (k * PIECE / 512) as u64, piece)?;
+        if piece[..c.len()] != *c {
             return Err(Refusal::Readback);
         }
     }
@@ -424,9 +425,11 @@ pub fn load<'a, D: BlockDev + ?Sized>(dev: &D, start: u64, name: &[u8; 16], out:
     dev.read_block(at, &mut s)?;
     let (_, elf_len, _) = wl::parse_with_rights(&s).map_err(|_| Refusal::Damaged)?;
     let out = out.get_mut(..wl::package_len(elf_len)).ok_or(Refusal::Damaged)?;
-    for (k, c) in out.chunks_mut(512).enumerate() {
-        dev.read_block(at + k as u64, &mut s)?;
-        c.copy_from_slice(&s[..c.len()]);
+    let (whole, rest) = out.split_at_mut(out.len() / 512 * 512);
+    dev.read_blocks(at, whole)?;
+    if !rest.is_empty() {
+        dev.read_block(at + whole.len() as u64 / 512, &mut s)?;
+        rest.copy_from_slice(&s[..rest.len()]);
     }
     if sha256::digest(out) == *e.hash(e.runs) { Ok(out) } else { Err(Refusal::Damaged) }
 }
