@@ -15,7 +15,7 @@ by the kernel owner (ADR 0089 D4).
 | Observation | Detection | Yes | A deterministic, authorised rule (section 5) |
 | Detection | Provisional threat alert | Yes | An authorised alert rule that records evidence, confidence, provenance and uncertainty |
 | Detection | Hypothesis | Yes | A correlator or a model; the result is `Inferred` |
-| Hypothesis | Assessment | Yes | An authorised assessment rule, or the owner |
+| Hypothesis | Assessment | Yes, as the question and never as a support | An authorised assessment rule with two other supports, or the owner |
 | Assessment | Threat alert | Yes | The assessment's outcome |
 | Observation | Threat alert | **No** | No path exists |
 | Hypothesis | Any alert | **No** | ADR 0089 D2 rule 3 (an `Inferred` edge never alerts) |
@@ -30,7 +30,7 @@ ADR 0089 D2 sets a record's class from the writer's capability, never from the r
 | Observation | A measurement | "Power in 2,400 to 2,483 MHz rose 18 dB above the calibrated floor from T1 to T2, uncertainty ±40 ms" | `Observed` | The kernel, from an onboard radio tap or from a record received over an enrolled sensor's authenticated channel (ADR 0089 Amendment A9) |
 | Detection | An authorised rule fired on observations | "Rule RF-0003 v2 fired: sustained wideband power rise" | As existing detections: a rule firing recorded by the kernel (ADR 0023 D1) | The kernel's rule path |
 | Hypothesis | A candidate explanation, with alternatives | "Nearby transmitter, faulty equipment, or a moved antenna" | `Inferred`, an `explanation` node (ADR 0089 D8) | A correlator or model at EL0 |
-| Assessment | A weighed conclusion with its confidence and what contradicts it | "Two sensors agree and a network detection overlaps; confidence 70" | `Observed` when an authorised assessment rule produced it; `Declared` when the owner did | The kernel's rule path, or the owner |
+| Assessment | A weighed conclusion with its confidence and what contradicts it | "Two sensors agree and a network detection overlaps; confidence 70" | `Declared` when the owner made it. Made by a rule, it has no class: it is the kernel's record that a rule fired, like a detection, and never `Observed` (ADR 0089 A9.1 rule 3) | The kernel's rule path, or the owner |
 | Alert | A notice to a person | Section 3 | Same class as what produced it | The kernel |
 
 A Remote ID message whose authentication checked is `Verified`. A record relayed by another node is `Declared` by
@@ -88,7 +88,8 @@ A rule may produce a detection, a provisional alert or an assessment only if all
 6. It is named in the active deployment-profile manifest (draft `two-profiles`).
 
 An assessment rule has one more condition: it needs at least two independent supports, for example two sensors, or
-an RF detection and a network detection that overlap in time. One detection alone can reach a provisional alert
+an RF detection and a network detection that overlap in time. **A hypothesis never counts as a support** (ADR 0089 A9.1
+rule 3). One detection alone can reach a provisional alert
 and no further without the owner.
 
 ## 6. Enforcement

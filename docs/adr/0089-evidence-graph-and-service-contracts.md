@@ -1011,8 +1011,20 @@ The start-up tests that ask for an address and a name come after the point where
 | The owner's alert hook | TCP, the one address and port that the owner set | A setting |
 | Its own address (DHCP) | UDP 67 | A part of heqk |
 
-It asks no DNS, fetches no update and renews no list by itself, and an installed program has no right to the outside (ADR 0095). So each permitted destination is known before it is used. That gives
-a much sharper question than at home:
+It asks no DNS, fetches no update and renews no list by itself. So each permitted destination is known before it is used.
+
+**A fourth one is coming, and no kernel gives it yet: the one connection of an installed program** (the right `Line`, ADR 0095 A1, decided by the operator on 2027-01-02). Its first use is the external database
+behind the sign-in with accounts. For this record it is a setting like the alert hook:
+
+- **Declared** with the purpose `program`, TCP, and exactly the address and port that the owner entered, when the setting is made or read at a start. Not at each opening: the line opens again after
+  every failure, and that is the same permission.
+- **Withdrawn** when the owner removes the setting or the program. A new address is a withdrawal and a declaration, and the record shows the session behind the new one. This matters here more
+  than for the alert hook, because a password goes to that address.
+- **The address is a number.** ADR 0095 A1 also allows a name that the kernel resolves. That would begin a connection to a DNS server, and the address could change. Before names are allowed, this list needs
+  the DNS server with a purpose of its own, and each resolved address has to be declared before it is used.
+- **Nothing else goes through it.** The figures of a machine (ADR 0100 D3) stay on our machines, and a provider's database is not one of them.
+
+That gives a much sharper question than at home:
 
 1. **A declaration comes first** (class `Declared`): one address, one port, one protocol, what it is for, and for a setting also the session that made it and where that one had signed in.
    There is no "any address" and no "any port".
@@ -1049,6 +1061,7 @@ has to change first, or whoever is answered would get in as a start. The kernel 
 - **Behind a proxy a sign-in comes from the proxy's address,** and "from where" says little. The line in which the proxy names the visitor's address does not mend that: a program of any other customer of the same
   proxy can write it (ADR 0097 A2, measured 2027-01-02). It is good enough to count senders of a form, and it is **no evidence of who signed in.** So the record keeps the address that the connection came from. If the other one is ever
   shown, then beside it and as "the proxy said", never as the source. An owner who wants to know more reaches Mission Control without the proxy.
+- **After a restart nobody knows which session made a setting.** The setting is read from the disk, and its session is gone. The page says so, and does not take it for a part of heqk.
 - **Mission Control has to say "tried to connect".** A start is no proof that anybody answered.
 - It is in memory only and begins empty after a restart. Keeping it in HSDE falls under A6.4 and its conditions.
 
@@ -1117,6 +1130,10 @@ or in any image.**
    - A detection produced by an authorised deterministic rule may open a **provisional** threat alert, and only through an
      authorised alert rule that records evidence, confidence, provenance and uncertainty.
    - D2 rule 3 is unchanged: an `Inferred` record never opens an alert of any kind.
+   - **A guess is no support** *(operator, 2027-01-02)*. An assessment made by a rule counts only detections and `Observed`, `Verified` or
+     `Declared` records as its supports. A hypothesis says what to look at; it is never one of the two supports.
+   - **A conclusion is no sighting** *(operator, 2027-01-02)*. What a rule or a model concluded is never stored as `Observed`. An assessment made by
+     a rule is kept like a detection: as the kernel's record that a rule fired, outside the graph (A4).
 4. **No attribution kind.** The vocabulary has no node or edge that binds an RF record to a person, an organisation or an
    intent. A fingerprint is a field on an observation; it is never a key that creates, selects or merges a `device` node.
 5. **Aggregation and budget.** Only per-band, per-window aggregates enter the graph. RF kinds take a quota inside the D5
@@ -1141,7 +1158,7 @@ Names are provisional, to be reconciled with the graph tables.
 | fired on | the observations a detection fired on (a join in the kernel, A9.3 point 2) | Observed |
 | about | the sensor, and for OP-12 the observation, that an operational alert is about | Observed |
 | supported by / contradicted by | what speaks for and against | the writer's (D2 rule 1) |
-| assessed by | the assessment of a detection or hypothesis | the writer's (D2 rule 1) |
+| assessed by | the assessment of a detection or hypothesis | `Declared` when the owner made it. Made by a rule, it is a join in the kernel and no edge (A9.1 rule 3) |
 | correlated with | two records that may belong together | Inferred, always |
 
 ### A9.3 · How the kinds fit the graph's tables (accepted by the operator 2027-01-02)
@@ -1166,6 +1183,10 @@ in the draft. They are settled like this:
 **The quota is a starting figure.** The model's scenes are stated, not observed, and nothing was measured on a device. Rule 5 of A9.1
 stands: it is measured before the kinds ship. The model also counted detections as nodes, which point 2 takes out of the graph
 server, so its figures have to be taken again without them.
+
+**The figure of point 6 does not fit a second sensor** (K-NIR, 2027-01-02, by sum and not by a run). Normal traffic needs about 5,400 of the 16,384 nodes, and the
+table is meant to hold one misbehaving device with its 4,096 (A2.4). With one sensor at its share that is 13,592; with two it is 17,688, and the home loses part of its
+week. Proposed: one share for all radio sensors together. To be settled, with the measurement, before a second sensor writes to the graph.
 
 ## State of the work against D10's gates (2026-12-20)
 
