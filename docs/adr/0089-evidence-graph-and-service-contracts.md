@@ -1187,6 +1187,9 @@ in the draft. They are settled like this:
 7. **A hypothesis rests on the observations that its detections fired on** *(operator, 2027-01-02, added after the first six)*. Its detections are
    in the kernel (point 2), so an edge to them cannot hold it. *Rests on* stays `Inferred`, and is written only to an observation the graph
    holds already: a guess brings no measurement into the graph. It is still no support for an assessment (A9.1 rule 3).
+8. **All radio sensors together have one share, and each has a fixed part of it** *(operator, 2027-01-02)*. This takes the place of "for each sensor" in
+   point 6 and settles the proposal below. Remote ID senders and hypotheses have parts of their own in the same share. A sensor at the end of its part is
+   refused or replaces an edge of its own (A2.2), and takes nothing from another. How large the parts are, and what the edges above 4,096 get, is settled with the measurement on a device.
 
 **The quota is a starting figure.** The model's scenes are stated, not observed, and nothing was measured on a device. Rule 5 of A9.1
 stands: it is measured before the kinds ship. The figures in point 6 counted detections as nodes.
