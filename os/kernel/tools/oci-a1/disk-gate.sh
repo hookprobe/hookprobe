@@ -160,7 +160,7 @@ PY
   want late '\[ROOT\] a new secret was drawn'
 }
 pages() {
-  cp "$OUT/base.img" "$OUT/pages.img"; "$HERE/mkdata.sh" "$OUT/pages-data.img" 140; cp "$OUT/pages-data.img" "$OUT/pages-was.img"
+  cp "$OUT/base.img" "$OUT/pages.img"; "$HERE/mkdata.sh" "$OUT/pages-data.img" 204; cp "$OUT/pages-data.img" "$OUT/pages-was.img"
   disks pages-data 1
   local first=$(( $(sgdisk -i 2 "$OUT/pages-data.img" | awk '/First sector/{print $3}') / 2048 ))   # MiB
   start pages 0 '[P-pages]' "${MORE[@]}"; want pages '\[P-pages\] PASS found version 0 after 0 damaged; version 1 is in'

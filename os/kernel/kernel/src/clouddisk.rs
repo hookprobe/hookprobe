@@ -248,12 +248,12 @@ impl rootsecret::Disk for Writing<'_> {
 
 /// 32 bytes of the hypervisor's own random numbers, or `false`; never a clock or a counter.
 #[cfg(not(feature = "vmgate"))]
-fn random(out: &mut [u8; rootsecret::SECRET]) -> bool {
+pub fn random(out: &mut [u8; rootsecret::SECRET]) -> bool {
     out.chunks_exact_mut(8).all(|c| arch_aarch64::vm_word_strict().map(|w| c.copy_from_slice(&w.to_le_bytes())).is_some())
 }
 /// The gates' builds only: QEMU's model has no such source. The time of the start is enough to tell two draws apart.
 #[cfg(feature = "vmgate")]
-fn random(out: &mut [u8; rootsecret::SECRET]) -> bool {
+pub fn random(out: &mut [u8; rootsecret::SECRET]) -> bool {
     let t: u64;
     // SAFETY: reads the counter
     unsafe { core::arch::asm!("mrs {}, cntpct_el0", out(reg) t, options(nomem, nostack)) };
@@ -531,6 +531,45 @@ pub fn website() -> Option<(&'static mut hal::pagestore::Store, pages::Reading<'
 #[cfg_attr(not(feature = "mcserve"), allow(dead_code))]
 pub fn website_writing() -> Option<(&'static mut hal::pagestore::Store, Writing<'static>)> {
     website_place().and_then(|(d, part, store)| Some((store, Writing::open(d, part)?)))
+}
+
+/// A part of the partition for programs, for the messages of a website: 512-byte blocks, counted from its beginning.
+#[cfg(all(feature = "visitors", feature = "mcserve"))]
+pub struct Place {
+    from: u64,
+    blocks: u32,
+}
+#[cfg(all(feature = "visitors", feature = "mcserve"))]
+impl Place {
+    fn at(&self, block: u32, bytes: usize) -> Option<u64> {
+        (bytes % 512 == 0 && block as usize + bytes / 512 <= self.blocks as usize).then_some(self.from + block as u64)
+    }
+}
+#[cfg(all(feature = "visitors", feature = "mcserve"))]
+impl inbox::Store for Place {
+    fn blocks(&self) -> u32 {
+        self.blocks
+    }
+    fn read(&mut self, block: u32, out: &mut [u8]) -> bool {
+        let Some(at) = self.at(block, out.len()) else { return false };
+        website_place().is_some_and(|(d, part, _)| d.read_blocks(part.first() + at, out).is_ok())
+    }
+    fn write(&mut self, block: u32, data: &[u8]) -> bool {
+        let Some(at) = self.at(block, data.len()) else { return false };
+        website_place().and_then(|(d, part, _)| Writing::open(d, part)).is_some_and(|w| w.d.write(w.first + at, data).is_ok())
+    }
+    fn flush(&mut self) -> bool {
+        website_place().and_then(|(d, part, _)| Writing::open(d, part)).is_some_and(|w| w.d.flush().is_ok())
+    }
+}
+
+/// The places of the messages: the first `keys` blocks for the key pair, and what is behind them.
+#[cfg(all(feature = "visitors", feature = "mcserve"))]
+pub fn messages(keys: u32) -> Option<(Place, Place)> {
+    use hal::pagestore::place::{MESSAGES, MESSAGES_ROOM};
+    website_place()?;
+    let rest = u32::try_from(MESSAGES_ROOM).ok()?.checked_sub(keys)?;
+    Some((Place { from: MESSAGES, blocks: keys }, Place { from: MESSAGES + keys as u64, blocks: rest }))
 }
 
 /// `[P-pages]` (feature `scsigate`, QEMU gate only): each start finds the package of the one before, and brings in the next while

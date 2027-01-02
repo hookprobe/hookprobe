@@ -53,10 +53,10 @@ impl Limits {
 }
 
 /// `::1`, which comes from no other machine.
-const NOBODY: u128 = 1;
+pub(crate) const NOBODY: u128 = 1;
 
 /// One household has one IPv4 address, or 2^64 of IPv6.
-fn sender(from: Option<IpAddr>) -> u128 {
+pub(crate) fn sender(from: Option<IpAddr>) -> u128 {
     match from.map(|a| a.to_canonical()) {
         None => NOBODY,
         Some(IpAddr::V4(a)) => a.to_ipv6_mapped().to_bits(),

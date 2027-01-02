@@ -77,6 +77,8 @@ pub enum Say {
     NotNow,
     /// Break the connection off.
     Broken,
+    /// A form of the website comes: its first byte is `used` bytes further, and there are `len` of them. Then the answer is [`Website::lead`].
+    Form { used: usize, len: usize },
     /// Send `head` bytes of the output, then the page, if there is one. `keep`: then the next request, which begins `used` bytes further.
     Send { head: usize, page: Option<Page>, keep: bool, used: usize },
 }
@@ -178,6 +180,9 @@ impl Website {
         let mut said = [0; SAID];
         self.program.output(0, &mut said);
         let Some(a) = exchange::take(&said, &Served::from(self.site), request, out) else { return self.lied() };
+        if let Some(len) = a.form {
+            return Say::Form { used: a.used, len };
+        }
         let page = if a.bytes == 0 {
             None
         } else {
@@ -186,6 +191,12 @@ impl Website {
             Some(Page { held, sending })
         };
         Say::Send { head: a.head, page, keep: a.keep, used: a.used }
+    }
+
+    /// The answer to a form, in `out`: how long it is. After it the connection ends.
+    #[cfg(feature = "mcserve")]
+    pub fn lead(&self, became: heqk_site::form::Became, out: &mut [u8; OUT]) -> Option<usize> {
+        heqk_site::form::lead(&Served::from(self.site), became, out).map(|a| a.head)
     }
 
     fn lied(&mut self) -> Say {

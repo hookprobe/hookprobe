@@ -121,6 +121,11 @@ fn main() {
     if (std::env::var("CARGO_FEATURE_APPS").is_ok() || std::env::var("CARGO_FEATURE_VISITORS").is_ok()) && std::env::var("CARGO_FEATURE_CM5").is_err() {
         build_el0_crate(&dir, &std::env::var("OUT_DIR").unwrap(), "el0-pages", "el0pages-target", None, "el0_pages.elf");
     }
+    // ... and the reader of its form
+    if std::env::var("CARGO_FEATURE_VISITORS").is_ok() && std::env::var("CARGO_FEATURE_MCSERVE").is_ok() {
+        build_el0_crate(&dir, &std::env::var("OUT_DIR").unwrap(), "el0-form", "el0form-target", None, "el0_form.elf");
+        println!("cargo:rerun-if-changed={}", std::path::Path::new(&dir).join("../inbox/src").display());
+    }
     // ADR 0095 (bench): the test program for the host of installed programs, and its signed packages
     if std::env::var("CARGO_FEATURE_APPS").is_ok() && std::env::var("CARGO_FEATURE_CM5").is_err() {
         build_el0_crate(&dir, &std::env::var("OUT_DIR").unwrap(), "el0-apptest", "el0apptest-target", None, "el0_apptest.elf");
@@ -1163,8 +1168,17 @@ fn gen_signed_pages(kdir: &str, out_dir: &str) {
         std::fs::copy(www.join(page), large.join(page)).expect("copy a page");
     }
     std::fs::write(large.join("large.png"), std::fs::read(www.join("picture.png")).expect("read a page").repeat(53)).expect("write a page");
+    // and one that takes a form (ADR 0097 A2): the three pages that a form leads to
+    let form = out.join("pages/form");
+    for page in ["contact/sent", "contact/again", "contact/later"] {
+        std::fs::create_dir_all(form.join(page)).expect("create OUT_DIR/pages/form");
+        std::fs::write(form.join(page).join("index.html"), format!("<!doctype html><title>{page}</title>")).expect("write a page");
+    }
+    for page in ["index.html", "404.html", "picture.png"] {
+        std::fs::copy(www.join(page), form.join(page)).expect("copy a page");
+    }
     let ten: Vec<(String, String)> = (4..14).map(|n| (format!("g{n}"), n.to_string())).collect(); // the website ten times more, for what a change leaves behind
-    let named = [("one", "1", "key", &www), ("two", "2", "key", &www), ("other", "3", "otherkey", &www), ("large", "3", "key", &large)];
+    let named = [("one", "1", "key", &www), ("two", "2", "key", &www), ("other", "3", "otherkey", &www), ("large", "3", "key", &large), ("form14", "14", "key", &form), ("form15", "15", "key", &form)];
     for (name, generation, key, from) in named.into_iter().chain(ten.iter().map(|(name, n)| (name.as_str(), n.as_str(), "key", &www))) {
         let package = dir.join(format!("{name}.pkg"));
         let packed = tool("../../../tools/build/sitepack", "sitepack-target").arg("pack").arg(from).arg(&package).args(["--generation", generation, "--names", "www.example,site.example.org"]).status();

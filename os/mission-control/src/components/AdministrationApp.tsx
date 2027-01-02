@@ -33,11 +33,13 @@ import SignIns from './SignIns';
 import AccessRecord from './AccessRecord';
 import WebsitePanel from './WebsitePanel';
 import { refreshWebsite, websiteView } from '../store/website';
+import MessagesPanel from './MessagesPanel';
+import { messagesView, refreshMessages } from '../store/messages';
 import { startNetworkLive } from '../store/networkLive';
 import Icon from './Icon';
 import PlanStep from './PlanStep';
 
-type Sec = 'edge' | 'packs' | 'website' | 'signing' | 'identity' | 'ai' | 'audit' | 'feedback' | 'reset';
+type Sec = 'edge' | 'packs' | 'website' | 'messages' | 'signing' | 'identity' | 'ai' | 'audit' | 'feedback' | 'reset';
 /** The device's refusals for a password change, in words (kernel ownerapi::rotate_owner_key). */
 const PW_REFUSED: Record<string, string> = {
   're-authentication failed': 'the current password is wrong.',
@@ -51,7 +53,7 @@ const PW_REFUSED: Record<string, string> = {
   csrf: 'your session expired; reload and try again.',
 };
 
-const SECTIONS: [Sec, string][] = [['edge', 'Edge node'], ['packs', 'Signed packs'], ['website', 'Website'], ['signing', 'Signing key'], ['identity', 'Identity and access'], ['ai', 'AI models'], ['audit', 'Audit log'], ['feedback', 'Feedback and diagnostics'], ['reset', 'Factory reset']];
+const SECTIONS: [Sec, string][] = [['edge', 'Edge node'], ['packs', 'Signed packs'], ['website', 'Website'], ['messages', 'Messages'], ['signing', 'Signing key'], ['identity', 'Identity and access'], ['ai', 'AI models'], ['audit', 'Audit log'], ['feedback', 'Feedback and diagnostics'], ['reset', 'Factory reset']];
 const STEPS: [UploadStep, string][] = [['begin', 'Begin'], ['upload', 'Upload'], ['verify', 'Device verifies'], ['activate', 'Activate'], ['done', 'Active']];
 const field = { font: 'inherit', 'font-size': '16px', 'min-height': '44px', padding: '0 12px', background: 'var(--hp-surface)', color: 'var(--hp-text-primary)', border: '1px solid var(--hp-border)', 'border-radius': 'var(--hp-radius)' } as const;
 
@@ -74,7 +76,7 @@ const AdministrationApp: Component = () => {
   const [erase, setErase] = createSignal('');
 
   onMount(() => {
-    void refreshActions(); void readDevices(); void refreshOwnerRules(); void refreshUploads(); void refreshWebsite(); void refreshSystem(); startNetworkLive();
+    void refreshActions(); void readDevices(); void refreshOwnerRules(); void refreshUploads(); void refreshWebsite(); void refreshMessages(); void refreshSystem(); startNetworkLive();
     void fetchPlannerStatus().then(setPlanner).catch(() => setPlanner('unreachable'));
   });
 
@@ -154,7 +156,7 @@ const AdministrationApp: Component = () => {
 
         <div class="obs-grid">
           <nav class="pcard obs-sources" aria-label="Settings">
-            <For each={SECTIONS.filter(([s]) => s !== 'website' || websiteView())}>{([s, label]) => (
+            <For each={SECTIONS.filter(([s]) => (s !== 'website' || websiteView()) && (s !== 'messages' || messagesView()))}>{([s, label]) => (
               <button class={`shell-rail-item${sec() === s ? ' is-active' : ''}`} aria-pressed={sec() === s} onClick={() => { setSec(s); setMsg(''); }}>{label}</button>
             )}</For>
           </nav>
@@ -237,6 +239,7 @@ const AdministrationApp: Component = () => {
             </Show>
 
             <Show when={sec() === 'website'}><WebsitePanel /></Show>
+            <Show when={sec() === 'messages' && messagesView()}><MessagesPanel /></Show>
 
             <Show when={sec() === 'signing'}>
               <SigningKeyPanel />

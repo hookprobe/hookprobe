@@ -7,6 +7,7 @@
 //! accept       hidden field? -> limits -> seal -> a free place in the store -> Thanks
 //! list         the times only          sealed   the sealed bytes; Message::read when the owner's key has opened them
 //! answered, delete, tidy
+//! door         before all that: who gets a place to send a form, and how many programs start to read them
 //! ```
 //!
 //! [`keys`] (feature `keys`) closes the messages and opens them for the owner. The crate has no clock, no random numbers and no store of its own: the caller gives them.
@@ -22,6 +23,7 @@
 
 extern crate alloc;
 
+pub mod door;
 mod form;
 #[cfg(feature = "keys")]
 pub mod keys;

@@ -202,13 +202,14 @@ from Cloudflare, two data disks.
 
 ## A2. Messages from a form on the website (software factory and kernel session, 2027-01-01)
 
-**State:** the parts that recognise, check, keep and close a message are built and tested on their own (`heqk_site::form`, crate `inbox`, program `el0-form`). The kernel does not take forms yet: nothing below runs on a machine.
+**State:** built for the image of a cloud machine (`visitors`), and tested in the emulator of that machine only. It has not run on a real one.
 
 A visitor can write to the owner of the website. heqk sends no e-mail: the messages lie on the machine, and only the owner key opens them in Mission Control.
 
 - **Receiving.** One address, `POST /contact/send`, one kind of body (`application/x-www-form-urlencoded`), at most 25 KiB. Not from a page of another website (`Origin`).
-  There are four buffers. A buffer is taken only when the head is complete and the length is allowed, and given back after 10 s. If somebody needs one and none is free, whoever has had theirs longest and for more
-  than 2 s gives way: a slow sender keeps nobody out. Who gets none is asked to try again in a moment. Not "one buffer for each sender": behind a proxy all visitors have the same few addresses.
+  There are four buffers. A buffer is taken only when the head is complete and the length is allowed, and given back after 10 s. If all are taken, a sender who has more than one gives up the oldest of them; if there
+  is no such sender, whoever has had theirs longest and for more than 2 s gives way. Whoever gets none is asked to try again in a moment.
+  Programs that read a form are started ten a minute for one sender, and for all together ten in a row and then one a second. Each start counts, whatever comes of the form.
 - **Answering.** The browser is led (303) to one of three pages of the signed package: `/contact/sent/`, `/contact/again/` (something has to be corrected, `#name` and so on says what) and `/contact/later/` (it was
   **not** received: `#limit`, `#full`, `#busy`, `#off`). A reload does not send the form again. A website without all three pages takes no forms, and the tool that packs it refuses a package with only some of them.
 - **Reading.** The form is read by a program that is started for this one form and ends after it (`el0-form`). It has no network, no disk and no memory of anybody else's message. The kernel checks what it says
@@ -228,7 +229,8 @@ A visitor can write to the owner of the website. heqk sends no e-mail: the messa
 - **Keeping.** 64 MiB behind the two places of the website, in the same partition: about 4,800 messages of up to 2,000 characters. Nothing unread is ever overwritten. Mission Control warns from 80 %, and when it is full, the
   visitor is told that the message was not received.
 - **Limits.** 5 an hour and 10 a day from one sender, 30 an hour and 100 a day from all. Who the sender is, a proxy says in a header; that is believed only where the network rules let nobody but the proxy in.
-  Without that, only the limit for all counts.
+  Without that, only the limits for all count, and **one sender with a form a second can keep the form closed for everybody.** This first version has no such setting, so this is so until it has one. What can be done before: a
+  limit for `/contact/send` at the proxy.
 - **Deleting.** 90 days after the answer, and after one year at the latest. By age only while the clock has gone on evenly for an hour: a clock that jumps, or is not trusted, deletes nothing, and Mission Control says so.
 
 **How it is proven so far:** host tests cut the power at every write and every flush, with any part of what was not flushed on the disk, for the messages and for the key pair; the three examples of the X-Wing draft (version 10)
