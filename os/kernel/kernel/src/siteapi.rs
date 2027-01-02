@@ -41,6 +41,8 @@ struct Coming {
     size: u64,
     got: u64,
     at_ms: u64,
+    /// The longest time that the pieces of one request took to write, in ticks.
+    longest: u64,
     to: Incoming,
 }
 
@@ -135,7 +137,7 @@ pub fn begin(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<(u6
     m[4..12].copy_from_slice(&c.now_ms.to_le_bytes());
     m[12..].copy_from_slice(&s.begun.to_le_bytes());
     let id = u64::from_le_bytes(*boot_abi::sha256::digest(&m).first_chunk().unwrap_or(&[0; 8]));
-    s.now = Now::Coming(Coming { id, session, generation, size, got: 0, at_ms: c.now_ms, to });
+    s.now = Now::Coming(Coming { id, session, generation, size, got: 0, at_ms: c.now_ms, longest: 0, to });
     Ok((id, replaced))
 }
 
@@ -166,7 +168,7 @@ pub fn chunk(c: &Ctx, query: &str, body: &[u8]) -> Result<u64, &'static str> {
         return Ok(u.got);
     }
     let (_, mut disk) = website_writing().ok_or(NOT_HERE)?;
-    let mut next = Some(body);
+    let (mut next, began) = (Some(body), crate::clock::ticks());
     while let Some(piece) = next {
         if let Err(r) = u.to.write(&mut disk, piece) {
             s.now = Now::Nothing;
@@ -175,6 +177,7 @@ pub fn chunk(c: &Ctx, query: &str, body: &[u8]) -> Result<u64, &'static str> {
         (u.got, u.at_ms) = (u.got + piece.len() as u64, c.now_ms);
         next = early().take(u.got);
     }
+    u.longest = u.longest.max(crate::clock::ticks().wrapping_sub(began));
     Ok(u.got)
 }
 
@@ -186,6 +189,7 @@ pub fn finish(c: &Ctx, body: &[u8]) -> Result<(), &'static str> {
     if u.got != u.size {
         return Err("the website is not complete");
     }
+    kprint!(" [SITE] generation {}: {} bytes came, at most {} us at a time\n", u.generation, u.size, u.longest.saturating_mul(1_000_000) / crate::clock::freq().max(1));
     let (_, mut disk) = website_writing().ok_or(NOT_HERE)?;
     let Now::Coming(u) = core::mem::replace(&mut s.now, Now::Nothing) else { return Err(NO_UPLOAD) };
     s.now = Now::Checking { check: u.to.finish(&mut disk).map_err(refused)?, generation: u.generation, session };

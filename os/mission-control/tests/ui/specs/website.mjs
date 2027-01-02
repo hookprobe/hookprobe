@@ -74,8 +74,8 @@ export default async function (t) {
   await input.setInputFiles(file(6));
   await button.click(); await t.approve({ key });
   await page.locator('text=Generation 6 is checked, and visitors see it now.').waitFor({ timeout: 15000 });
-  ok(most > 2 && most <= 5 && Buffer.concat(got).equals(file(6).buffer), `one that takes eight gets several at a time (${most}), and every byte once, when one is late and one answer is lost`);
-  ok(await vis(page.locator('p:text-is("Generation 4")')), 'the new generation stands at the top');
+  ok(most > 2 && most <= 4 && Buffer.concat(got).equals(file(6).buffer), `one that takes eight gets several at a time (${most}), and every byte once, when one is late and one answer is lost`);
+  ok(await vis(page.locator('p:text-is("Generation 6")')), 'the new generation stands at the top');
 
   end = 'it is not signed with the key for websites';
   await input.setInputFiles(file(7));

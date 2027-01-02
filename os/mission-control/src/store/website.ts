@@ -41,8 +41,8 @@ interface Resp { ok: boolean; refused?: string; id?: string; chunk_max?: number;
 const pause = (ms: number): Promise<void> => new Promise((r) => { setTimeout(r, ms); });
 /** So often in a row the device may not answer before this gives up. */
 const TRIES = 8;
-/** So many pieces at a time: a browser has six connections to a device, and one stays free for the pages. */
-const LANES = 5;
+/** So many pieces at a time: a browser has six connections to a device, the live stream (`openStream`) holds one, and one stays free for the pages. */
+const LANES = 4;
 
 /** Ask again while the device does not answer; any other failure is said at once. */
 async function patient<T>(ask: () => Promise<T>): Promise<T> {

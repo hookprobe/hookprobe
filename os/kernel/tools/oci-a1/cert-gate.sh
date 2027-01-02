@@ -774,6 +774,9 @@ if SITE:
     for said in LETTER["name"], LETTER["email"], "</b> is":
         assert said.encode() not in lies, f"{said} can be read on the disk"
     step("PASS the messages lie on the disk, and nothing of them can be read there")
+    turns = [int(us) for us in re.findall(r"\[SITE\] generation \d+: \d+ bytes came, at most (\d+) us at a time", m.text)]
+    assert turns, "the console does not say how long the pieces of a website took"
+    step(f"PASS {len(turns)} websites came in pieces, every second one backwards; the longest turn to write them: {max(turns)} us in this emulator")
 
 m = Machine(2)
 m.until(r"\[ROOT\] the secret of this machine is there")
