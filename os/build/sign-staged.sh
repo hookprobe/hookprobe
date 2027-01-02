@@ -4,7 +4,7 @@
 #   POLICY_PUB   only the public key is: take the .SIG that was made elsewhere from $POLICY_SIGS, and check it against the key,
 #                the generation and the file exactly as it is staged. One that is missing is listed, with the file to sign
 #   neither      no signature (the image carries no policy key)
-# `sign_staged_done` stops when something is still to be signed.
+# `sign_staged_done` says what is still to be signed, and returns 3 then.
 # Needs: TOOL (policy-sign.py), STAGE, POLICY_GEN.
 TO_SIGN=""
 sign_staged() {
@@ -26,5 +26,5 @@ sign_staged_done() {
   [ -z "$TO_SIGN" ] && return 0
   echo "NOT FINISHED: no disk was written. Sign these files in $POLICY_SIGS where the private key is, bring the .SIG files back here, and run this again with the same arguments:"
   printf '%s' "$TO_SIGN"
-  exit 3
+  return 3
 }

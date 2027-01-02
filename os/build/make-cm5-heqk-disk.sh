@@ -329,7 +329,7 @@ fi
 # MCTLS.CRT — the Mission Control HTTPS certificate (ADR 0051): fixed 4096 B so the flasher patches it in
 # place. Default = all zeros (unprovisioned: the device publishes its SRK-derived key and serves HTTP only);
 # --mctls-file = a chain made by os/kernel/tools/mctls-provision.py for THIS device's key. Public data only.
-sign_staged_done
+sign_staged_done || { rm -f "$IMG"; exit 3; }
 if [ -n "$MCTLS_FILE" ]; then
   [ "$(stat -c %s "$MCTLS_FILE")" = 4096 ] && head -c 6 "$MCTLS_FILE" | grep -q '^HQCRT1' || { echo "FATAL: --mctls-file must be a 4096-byte HQCRT1 file (tools/mctls-provision.py)"; exit 1; }
   cp "$MCTLS_FILE" "$STAGE/MCTLS.CRT"
@@ -365,21 +365,25 @@ KDIR="$HEQK/target/factory-check"   # private: never the shared target/
 # READ-ONLY check kernel (no p15-write): the p15-write self-tests write fixed LBAs (from 8192 up)
 # onto ANY attached disk — on this layout that is p1's boot sector — so they must not run here.
 # Without p15-write the same fat.rs locate code runs and nothing is written.
-if (cd "$HEQK" && CARGO_TARGET_DIR="$KDIR" cargo build -p kernel --features netsvc,securechannel,securechannel-selftest >/dev/null 2>&1); then
+if (cd "$HEQK" && CARGO_TARGET_DIR="$KDIR" cargo build --release -p kernel --features netsvc,securechannel,securechannel-selftest >/dev/null 2>&1); then
   COPY="$STAGE/check.img"; cp "$IMG" "$COPY"
-  timeout 180 qemu-system-aarch64 -M virt -cpu cortex-a72 -m 512M -nographic -serial mon:stdio -semihosting \
+  # the two rows come at the end of all self-tests: wait for them, not for a fixed time (a busy host takes several times as long)
+  timeout "${HEQK_QEMU_TIMEOUT:-1200}" qemu-system-aarch64 -M virt -cpu cortex-a72 -m 512M -nographic -serial mon:stdio -semihosting \
     -global virtio-mmio.force-legacy=false -netdev user,id=n0 -device virtio-net-device,netdev=n0 \
     -drive file="$COPY",format=raw,if=none,id=hd0 -device virtio-blk-device,drive=hd0 \
-    -kernel "$KDIR/aarch64-unknown-none-softfloat/debug/kernel" >"$STAGE/qemu.log" 2>&1 || true
+    -kernel "$KDIR/aarch64-unknown-none-softfloat/release/kernel" </dev/null >"$STAGE/qemu.log" 2>&1 & QP=$!
+  while kill -0 "$QP" 2>/dev/null && ! { grep -qaF '[P15-otafat]' "$STAGE/qemu.log" && grep -qaE '\[P-fwfiles-fat\].*\|' "$STAGE/qemu.log"; }; do sleep 1; done
+  sleep 1; kill "$QP" 2>/dev/null || true; wait "$QP" 2>/dev/null || true
+  grep -qaF '[P15-otafat]' "$STAGE/qemu.log" || echo "   (the check kernel did not get to these rows; a longer HEQK_QEMU_TIMEOUT helps on a busy host. Its last line: $(tail -n 1 "$STAGE/qemu.log" | cut -c1-120))"
   # Expected run length = the staged slot's real size in 512-B sectors (1 sector/cluster FS).
   WANT=$(( ($(stat -c %s "$STAGE/heqk8-b.img") + 511) / 512 ))
   check "heqk's own MBR + fat.rs code locates slot B as ONE contiguous run of $WANT sectors (read-only)" \
     "grep -qaE '\\[P15-otafat\\] located HEQK8-B.IMG @ LBA [0-9]+ \\($WANT sectors\\)' '$STAGE/qemu.log'"
-  grep -aF "[P15-otafat]" "$STAGE/qemu.log" | sed 's/^/        /' | head -3
+  { grep -aF "[P15-otafat]" "$STAGE/qemu.log" || true; } | cut -c1-200 | sed 's/^/        /'
   # ADR 0067 L0.1: the three vendor files on p1, read by the device's own FAT code, match the pins of this tree
   check "heqk's own FAT code reads the Wi-Fi vendor files from p1 and they match the kernel's SHA-256 pins" \
     "grep -qaF '[P-fwfiles-fat] PASS' '$STAGE/qemu.log'"
-  grep -aF "[P-fwfiles-fat]" "$STAGE/qemu.log" | cut -c1-200 | sed 's/^/        /' | head -1
+  { grep -aF "[P-fwfiles-fat]" "$STAGE/qemu.log" || true; } | cut -c1-200 | sed 's/^/        /'
 else
   echo "   FAIL  could not build the QEMU check kernel"; FAILS=$((FAILS+1))
 fi
