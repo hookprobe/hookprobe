@@ -43,14 +43,14 @@ jobs:
           toolchain: nightly-2026-07-20
           components: rust-src, llvm-tools, clippy
           targets: aarch64-unknown-none-softfloat, wasm32-wasip1
-      - uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2   # v2
+      - uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd   # v2
         with: { tool: cargo-deny }
       - id: syft
         uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56   # v0.24.4
         continue-on-error: true   # GitHub release CDN 5xx (2026-11-08) — container fallback below
       - if: steps.syft.outcome == 'failure'   # release CDN down → digest-pinned container image
         run: tools/ci/syft-fallback.sh
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1   # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce   # v7.2.0
         with: { node-version: "24" }
       - name: The tagged commit is on main
         if: startsWith(github.ref, 'refs/tags/v')
@@ -84,7 +84,7 @@ jobs:
           toolchain: nightly-2026-07-20
           components: rust-src, llvm-tools
           targets: aarch64-unknown-none-softfloat, wasm32-wasip1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1   # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce   # v7.2.0
         with: { node-version: "24" }
       - id: syft
         uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56   # v0.24.4
