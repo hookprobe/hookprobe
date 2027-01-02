@@ -306,9 +306,9 @@ pub fn put<D: BlockDev + ?Sized>(dev: &mut D, start: u64, package: &[u8], most: 
         e.holds[half as usize - 1] = NONE;
         commit(dev, start, &mut t)?;
     }
-    let (at, mut s) = (slot(start, i, half), [0; 512]);
+    let at = slot(start, i, half);
     for (k, c) in package.chunks(512).enumerate() {
-        s = [0; 512];
+        let mut s = [0; 512];
         s[..c.len()].copy_from_slice(c);
         dev.write_block(at + k as u64, &s)?;
     }
