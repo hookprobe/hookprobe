@@ -321,7 +321,8 @@ pub struct Report {
     /// Bursts not shown to the rules for their width.
     pub set_aside: u64,
     pub too_short: u64,
-    /// Frames in which the whole band rose, and in which no burst was looked for.
+    /// Frames in which the whole band rose, and in which no burst was looked for; set when
+    /// the recording ends.
     pub passed_over: u64,
     pub carriers: u64,
     pub lost: u64,
@@ -465,7 +466,6 @@ impl Report {
                 self.unassigned += w.unassigned as u64;
                 self.set_aside += w.set_aside as u64;
                 self.too_short += w.too_short as u64;
-                self.passed_over += w.passed_over as u64;
                 self.carriers += w.carriers as u64;
                 self.lost += w.lost as u64;
                 let (low, high) = self.floor_db10.unwrap_or((w.floor_db10, w.floor_db10));
@@ -576,6 +576,7 @@ impl<const N: usize, const M: usize> Replay<N, M> {
             report.event(&e, capture.centre_hz, *window_us);
             sink(e)
         });
+        self.report.passed_over = self.ingest.passed_over();
         self.report.trailing_bytes = self.cut.carried as u8;
         self.cut.carried = 0;
         self.report

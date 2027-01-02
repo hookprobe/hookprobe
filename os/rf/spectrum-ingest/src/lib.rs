@@ -144,9 +144,6 @@ pub struct WindowReport {
     pub too_short: u32,
     /// Transmissions too long to be bursts.
     pub carriers: u32,
-    /// Frames in which the whole band rose, and in which no burst was looked for. Time the
-    /// hop rules did not watch.
-    pub passed_over: u32,
     /// Bursts lost, and occupied spans measured but not followed, because a fixed-size
     /// table was full.
     pub lost: u32,
@@ -434,6 +431,13 @@ impl<const N: usize, const M: usize> Ingest<N, M> {
         Ok(())
     }
 
+    /// Frames since the pipeline was made in which the whole band rose and no burst was
+    /// looked for ([`burst_extract::Config::band_rise_db10`]): time the hop rules did not
+    /// watch.
+    pub fn passed_over(&self) -> u64 {
+        self.extractor.stats().passed_over
+    }
+
     /// End the capture: close every open burst and report the window in progress.
     pub fn finish(&mut self, mut sink: impl FnMut(Event)) {
         let window = &mut self.window;
@@ -472,7 +476,6 @@ impl<const N: usize, const M: usize> Ingest<N, M> {
             detections: classified.detections,
             too_short: now.too_short - then.too_short,
             carriers: now.carriers - then.carriers,
-            passed_over: (now.passed_over - then.passed_over) as u32,
             lost: (now.dropped - then.dropped) + (self.window.dropped() - self.window_dropped_at_open) + self.steady_lost,
             set_aside: classified.set_aside,
             occupied_spans: self.steady_spans,
@@ -1061,19 +1064,24 @@ mod tests {
     }
 
     #[test]
-    fn each_window_says_how_many_of_its_frames_were_passed_over() {
+    fn the_frames_passed_over_are_counted_and_belong_to_their_windows() {
         const WIDE: usize = burst_extract::BAND_RISE_BINS;
         let spectrum = burst_extract::Config { band_rise_db10: burst_extract::BAND_RISE_DB10, ..burst_extract::Config::new(868_000_000, 100_000, FRAME_US as u32) };
         let cfg = Config { window_us: 200_000, ..Config::new(spectrum, 7, 20) };
         let per_window = 200_000 / FRAME_US;
         let mut ing = Ingest::<WIDE, 64>::new(cfg).unwrap();
         let mut said = vec![];
+        let mut passed = vec![];
         for f in 0..3 * per_window {
             // three frames of the first window, none of the second, two of the third
             let risen = (100..103).contains(&f) || (2 * per_window..2 * per_window + 2).contains(&f);
             ing.push_frame(f * FRAME_US, &[if risen { 360 } else { 300 }; WIDE], |e| said.push(e)).unwrap();
+            if f % per_window == per_window - 1 {
+                passed.push(ing.passed_over());
+            }
         }
         ing.finish(|e| said.push(e));
-        assert_eq!(reports(&said).iter().map(|w| (w.passed_over, w.frames as u64)).collect::<Vec<_>>(), [(3, per_window), (0, per_window), (2, per_window)]);
+        assert_eq!(passed, [3, 3, 5]);
+        assert_eq!(reports(&said).iter().map(|w| w.frames as u64).collect::<Vec<_>>(), [per_window; 3]);
     }
 }

@@ -17,7 +17,7 @@ reads the same frames.
 
 | Event | What it states |
 |---|---|
-| `Window` | What was measured in one window of time: mean level, noise floor, bursts found, bursts lost, bursts set aside for their width, frames passed over because the whole band rose |
+| `Window` | What was measured in one window of time: mean level, noise floor, bursts found, bursts lost, bursts set aside for their width |
 | `Detection` | A rule fired on that window's bursts: the rule, its confidence, and the window it fired on |
 | `Span` | A stretch of the band was occupied over one of the steady path's windows, steady or not: centre, width, level, share of time on air |
 | `Steady` | The rule for a span that never pauses fired; the record names no protocol |

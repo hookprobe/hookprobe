@@ -195,7 +195,6 @@ fn each_windows_report_is_added_into_the_recordings() {
             detections: 1,
             too_short: 3,
             carriers: 4,
-            passed_over: 7,
             lost: 5,
             set_aside: 6,
             occupied_spans: 0,
@@ -210,7 +209,7 @@ fn each_windows_report_is_added_into_the_recordings() {
         report.event(&window(seq, length, floor), 866_400_000, 400_000);
     }
     assert_eq!((report.windows, report.short_windows, report.floor_db10), (5, 2, Some((280, 310))));
-    assert_eq!((report.bursts, report.unassigned, report.too_short, report.carriers, report.lost, report.set_aside, report.passed_over), (60, 10, 15, 20, 25, 30, 35));
+    assert_eq!((report.bursts, report.unassigned, report.too_short, report.carriers, report.lost, report.set_aside), (60, 10, 15, 20, 25, 30));
     assert_eq!(report.firings, [0; SOURCES]);
 }
 
@@ -525,4 +524,26 @@ fn a_reader_of_drone_broadcasts_counts_what_was_no_number_and_what_was_left_over
     assert_eq!((ids.counts().samples, ids.counts().not_numbers, ids.trailing_bytes()), (3, 4, 0));
     ids.push_bytes(&bytes[..5], |_| panic!("no burst"));
     assert_eq!((ids.counts().samples, ids.trailing_bytes()), (3, 5));
+}
+
+#[test]
+fn the_frames_in_which_the_whole_band_rose_are_counted_if_asked_for() {
+    // noise of 10 counts either way, and three frames of it four times as strong
+    let mut x = 7u32;
+    let mut bytes = Vec::new();
+    for n in 0..200 * 256 {
+        let times = if (150 * 256..153 * 256).contains(&n) { 4 } else { 1 };
+        for _ in 0..2 {
+            x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            bytes.push(((((x >> 16) % 21) as i8 - 10) * times) as u8);
+        }
+    }
+    let passed = |rise: i16| {
+        let mut settings = Settings::new::<256>(capture(Format::I8), 1).unwrap();
+        settings.pipeline.spectrum.band_rise_db10 = rise;
+        let mut replay = Box::new(Replay::<256, 256>::new(settings).unwrap());
+        replay.push_bytes(&bytes, |_| {});
+        replay.finish(|_| {}).passed_over
+    };
+    assert_eq!((passed(0), passed(60)), (0, 3));
 }
