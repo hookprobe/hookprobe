@@ -104,16 +104,16 @@
       "os/kernel/kernel/src/behavioral.rs:lateral_observe",
       "os/kernel/kernel/src/behavioral.rs:LATERAL_THRESHOLD"
     ],
-    "let-a-name-through": [
-      "os/kernel/kernel/src/shield.rs:classify",
-      "os/kernel/kernel/src/actions.rs:shield_allowed",
-      "os/mission-control/src/components/ShieldApp.tsx:ShieldLive"
-    ],
     "message-readers-without-kernel-rights": [
       "os/kernel/kernel/src/lansvc.rs:dns_query_for",
       "os/kernel/kernel/src/lansvc.rs:install_dhcp",
       "os/kernel/arch-aarch64/src/cyw43.rs:ap_sae_rx",
       "os/kernel/kernel/src/el0srv.rs:load_wpa"
+    ],
+    "name-let-through-for-an-hour": [
+      "os/kernel/kernel/src/shield.rs:classify",
+      "os/kernel/kernel/src/actions.rs:shield_allowed",
+      "os/mission-control/src/components/ShieldApp.tsx:ShieldLive"
     ],
     "names-by-device": [
       "os/kernel/kernel/src/dnslog.rs:note_query",

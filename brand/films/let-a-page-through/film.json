@@ -33,7 +33,7 @@
   {"at": 11.7, "see": 15.9, "text": "Load the page again. After an hour the name is blocked again.", "alt": "The latest lookups. The payment name from the laptop is now allowed by rule."}
  ],
  "scenes": [
-  {"id": "let", "from": 0, "to": 16, "shows": "Shield with its latest lookups. Somebody finds the name that a shop needs, lets it through for an hour, and the shop works. In the size of a phone, so that it can be read beside the steps", "kind": "footage", "sample": true, "proof": ["let-a-name-through", "os/kernel/kernel/src/shield.rs", "os/mission-control/src/components/ShieldApp.tsx"]}
+  {"id": "let", "from": 0, "to": 16, "shows": "Shield with its latest lookups. Somebody finds the name that a shop needs, lets it through for an hour, and the shop works. In the size of a phone, so that it can be read beside the steps", "kind": "footage", "sample": true, "proof": ["name-let-through-for-an-hour", "os/kernel/kernel/src/shield.rs", "os/mission-control/src/components/ShieldApp.tsx"]}
  ],
  "words": [
   {"id": "sample", "place": "mark", "in": 0, "out": 16, "parts": [{"after": 0, "style": "label", "text": "Mission Control with sample data"}]}

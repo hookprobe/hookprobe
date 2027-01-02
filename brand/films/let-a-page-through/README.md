@@ -20,7 +20,7 @@
 
 | Time | We see | Words | Truth |
 |---|---|---|---|
-| 0:00.0 to 0:16.0 | **let.** Shield with its latest lookups. Somebody finds the name that a shop needs, lets it through for an hour, and the shop works. In the size of a phone, so that it can be read beside the steps | “Mission Control with sample data” (small, at the edge, 0:00.0 to 0:16.0) | A real screen or device. [`let-a-name-through`](../../records/claims/let-a-name-through.json), [`shield.rs`](../../../os/kernel/kernel/src/shield.rs), [`ShieldApp.tsx`](../../../os/mission-control/src/components/ShieldApp.tsx) |
+| 0:00.0 to 0:16.0 | **let.** Shield with its latest lookups. Somebody finds the name that a shop needs, lets it through for an hour, and the shop works. In the size of a phone, so that it can be read beside the steps | “Mission Control with sample data” (small, at the edge, 0:00.0 to 0:16.0) | A real screen or device. [`name-let-through-for-an-hour`](../../records/claims/name-let-through-for-an-hour.json), [`shield.rs`](../../../os/kernel/kernel/src/shield.rs), [`ShieldApp.tsx`](../../../os/mission-control/src/components/ShieldApp.tsx) |
 
 ## Where everything comes from
 

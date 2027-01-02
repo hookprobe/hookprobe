@@ -1,0 +1,15 @@
+{
+  "id": "name-let-through-for-an-hour",
+  "state": "approved",
+  "approval": {"pullRequest": "https://github.com/hookprobe/hookprobe/pull/3534", "seal": "4616c80603dd1fa2"},
+  "claim": "If Shield, the DNS filter of HookProbe OS, blocks a name that you need, you can let it through for an hour.",
+  "status": "Tested in QEMU",
+  "evidence": [
+    {"file": "os/kernel/validate.sh", "ref": "[P-shield] PASS", "shows": "qemu"},
+    {"file": "os/kernel/kernel/src/shield.rs", "ref": "the query for a blocked name goes on its way until the hour is over", "shows": "code"},
+    {"file": "os/mission-control/src/components/ShieldApp.tsx", "ref": "Let this name through for 1 hour (device password required)", "shows": "code"}
+  ],
+  "checked": "2027-01-02",
+  "never": ["opens every page", "switches the filter off"],
+  "about": "HookProbe OS"
+}
