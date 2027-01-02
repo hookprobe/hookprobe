@@ -1,0 +1,257 @@
+{
+  "schema": 1,
+  "status": "in use",
+  "about": "What one heqk machine says about itself, under one name each. docs/design/machine-figures.md explains it. Gate g0 checks it: tools/factory/figures.py.",
+  "figures": [
+    {
+      "name": "machine.memory.total_bytes",
+      "unit": "bytes",
+      "kind": "fact",
+      "state": "served",
+      "api": [
+        {
+          "path": "/api/capabilities",
+          "file": "os/kernel/kernel/src/capabilities.rs",
+          "keys": [
+            "hardware",
+            "ram_bytes",
+            "lower_bound"
+          ]
+        }
+      ],
+      "not_known": "no `hardware` object in the answer; `lower_bound` true means the real figure is at least this",
+      "note": "It comes from the device tree. A cloud machine that describes itself in another way (ACPI) may have no `hardware` object: to be looked at on one."
+    },
+    {
+      "name": "machine.memory.used_bytes",
+      "unit": "bytes",
+      "kind": "level",
+      "state": "served",
+      "api": [
+        {
+          "path": "/api/health",
+          "file": "os/kernel/kernel/src/http.rs",
+          "keys": [
+            "memory",
+            "heap_used",
+            "heap_cap",
+            "frames_used",
+            "frames_cap",
+            "pressure_pct"
+          ]
+        }
+      ],
+      "not_known": "no `memory` object in the answer",
+      "note": "heqk's own two stores, not all of the machine's memory. The heap gives nothing back, so its number only goes up until the next start."
+    },
+    {
+      "name": "machine.cores.found",
+      "unit": "count",
+      "kind": "fact",
+      "state": "served",
+      "api": [
+        {
+          "path": "/api/capabilities",
+          "file": "os/kernel/kernel/src/capabilities.rs",
+          "keys": [
+            "hardware",
+            "cores_discovered"
+          ]
+        }
+      ],
+      "not_known": "no `hardware` object in the answer",
+      "note": "It comes from the device tree. A cloud machine that describes itself in another way (ACPI) may have no `hardware` object: to be looked at on one."
+    },
+    {
+      "name": "machine.cores.running",
+      "unit": "count",
+      "kind": "fact",
+      "state": "served",
+      "api": [
+        {
+          "path": "/api/capabilities",
+          "file": "os/kernel/kernel/src/capabilities.rs",
+          "keys": [
+            "hardware",
+            "cores_running"
+          ]
+        }
+      ],
+      "not_known": "no `hardware` object in the answer",
+      "note": "It comes from the device tree. A cloud machine that describes itself in another way (ACPI) may have no `hardware` object: to be looked at on one. The cloud image works on one core, whatever the machine has."
+    },
+    {
+      "name": "machine.cpu.part_us",
+      "unit": "microseconds in the last window, for each walled-off part",
+      "kind": "level",
+      "state": "served",
+      "api": [
+        {
+          "path": "/api/recoveries",
+          "file": "os/kernel/kernel/src/superv.rs",
+          "keys": [
+            "cpu",
+            "window_ms",
+            "budget_ms",
+            "last_us",
+            "peak_us",
+            "throttled_windows",
+            "refused_calls"
+          ]
+        }
+      ],
+      "not_known": "the part is not in the list",
+      "note": "The walled-off parts only. It is not the use of the whole machine."
+    },
+    {
+      "name": "machine.storage.used_bytes",
+      "unit": "bytes",
+      "kind": "level",
+      "state": "served",
+      "api": [
+        {
+          "path": "/api/system",
+          "file": "os/kernel/kernel/src/http.rs",
+          "keys": [
+            "storage",
+            "used",
+            "total"
+          ]
+        }
+      ],
+      "not_known": "null",
+      "note": "Null in a build without the feature `appersist`. The cloud image is built without it.",
+      "not_on": [
+        "cloud"
+      ]
+    },
+    {
+      "name": "machine.restarts",
+      "unit": "the last crash, and how often in a row",
+      "kind": "fact",
+      "state": "served",
+      "api": [
+        {
+          "path": "/api/health",
+          "file": "os/kernel/kernel/src/http.rs",
+          "keys": [
+            "last_crash",
+            "restart_backoff"
+          ]
+        }
+      ],
+      "not_known": "`last_crash` is null"
+    },
+    {
+      "name": "machine.frames",
+      "unit": "count since the start",
+      "kind": "counter",
+      "state": "served",
+      "api": [
+        {
+          "path": "/api/health",
+          "file": "os/kernel/kernel/src/http.rs",
+          "keys": [
+            "seen",
+            "forwarded",
+            "dropped",
+            "hosts_active"
+          ]
+        }
+      ],
+      "not_known": "never: 0 at the start",
+      "note": "Counted for a home device. What it means on a cloud machine has not been looked at."
+    },
+    {
+      "name": "signin.sessions_now",
+      "unit": "count",
+      "kind": "level",
+      "state": "served",
+      "api": [
+        {
+          "path": "/api/session",
+          "file": "os/kernel/kernel/src/http.rs",
+          "keys": [
+            "live_sessions"
+          ]
+        }
+      ],
+      "not_known": "never",
+      "note": "Sessions, not people. A device has one person today, the owner."
+    },
+    {
+      "name": "signin.events",
+      "unit": "count since the start, for each kind",
+      "kind": "counter",
+      "state": "served",
+      "api": [
+        {
+          "path": "/api/access",
+          "file": "os/kernel/kernel/src/access.rs",
+          "keys": [
+            "totals",
+            "sessions"
+          ]
+        }
+      ],
+      "not_known": "never: 0 at the start",
+      "note": "The kinds are `WHAT_NAMES` in os/kernel/hal/src/access.rs. Kept in memory, so a restart begins at 0. Take the totals only: the rows beside them hold addresses."
+    },
+    {
+      "name": "machine.cpu.busy_share",
+      "unit": "parts of a thousand, for each core, over the last minute",
+      "kind": "level",
+      "state": "missing",
+      "owner": "kernel",
+      "why": "Only the walled-off parts are measured. Nothing says how busy the machine is as a whole."
+    },
+    {
+      "name": "machine.uptime_s",
+      "unit": "seconds",
+      "kind": "level",
+      "state": "missing",
+      "owner": "kernel",
+      "why": "Every counter here begins at 0 with a start, so whoever reads two of them needs to know that a start lay between."
+    },
+    {
+      "name": "visitors.now",
+      "unit": "count",
+      "kind": "level",
+      "state": "missing",
+      "owner": "kernel",
+      "why": "The door of a public website has limits (os/kernel/kernel/src/mcserve/doors.rs) and counts nothing."
+    },
+    {
+      "name": "visitors.turned_away",
+      "unit": "count since the start, for each reason: no place, too many new ones",
+      "kind": "counter",
+      "state": "missing",
+      "owner": "kernel",
+      "why": "This is the figure that says a website needs more room. A count only, never an address (ADR 0089 A8.1). The two reasons mean different things, so they are counted apart."
+    },
+    {
+      "name": "tunnel.up",
+      "unit": "yes or no, with handshakes and records since the start",
+      "kind": "level",
+      "state": "missing",
+      "owner": "kernel",
+      "why": "The device knows it (`status` in os/kernel/kernel/src/g19.rs) and no answer shows it."
+    },
+    {
+      "name": "signin.people_now",
+      "unit": "count",
+      "kind": "level",
+      "state": "missing",
+      "owner": "kernel",
+      "why": "It needs the sign-in of ADR 0092, which is in no image."
+    },
+    {
+      "name": "answer.read_at",
+      "unit": "the time of the reading, in every answer that holds a figure",
+      "kind": "level",
+      "state": "missing",
+      "owner": "kernel",
+      "why": "A count without its time looks like now. Only GET /api/recoveries carries a time today (`now_ms`, the device's tick counter in milliseconds, which is not a date). It needs a mark beside it that says whether the clock is set."
+    }
+  ]
+}

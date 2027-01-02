@@ -1,0 +1,3 @@
+# The image for a cloud machine (ADR 0097): the ONE source of its features, for .github/workflows/cloud-image.yml and for
+# the check of what such a machine serves (tools/factory/figures.py). ONE flavour line only.
+cloud,mcserve,wpa3,visitors

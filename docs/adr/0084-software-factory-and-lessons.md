@@ -52,6 +52,9 @@ relaxed by throughput. Human reading of the diff is mandatory, not optional, for
 signing, the enforcement path (`decide()` and everything ADR 0023 governs), cryptography, the gate machinery
 itself, and governance files.
 
+**A factory run never creates, resizes, stops or deletes a machine,** at a provider or anywhere else. *(Said in words on 2027-01-02, with
+ADR 0100 D6; it follows from the first paragraph and from D4.)*
+
 *Amendment A1 (below, accepted and in force since 2026-12-27) narrows the first two sentences for one task type,
 `cleanup`. For everything else D1 stands as written.*
 
