@@ -29,7 +29,7 @@ An item with V1 and V2 only is reported as "not validated on hardware".
 | R0-4 | Radio-environment change records (counts by type, no addresses) | — | Record emitted on change beyond a set threshold; no hardware address stored | Unit test | QEMU | CM5 | now |
 | G-1 | RF vocabulary amendment to ADR 0089 | Operator | Amendment accepted; node and edge types listed; quota set from G-2 | — | — | — | accepted 2027-01-02 (ADR 0089 Amendment A9); the quota in A9.3 is a starting figure from the host model |
 | G-2 | Measure graph cost of RF aggregates | G-1 | Nodes and edges per hour for a stated scenario; refusals counted | Host model: done (`os/rf/rf-graph-cost`), run again 2027-01-02 with detections in the kernel | QEMU bench feature | CM5 | now |
-| T-1 | Time service: uncertainty and source attached to every evidence timestamp | ADR draft `evidence-time` | Uncertainty field present; value widens when unsynchronised | Unit test | QEMU with a skewed clock | CM5 against a reference | now (design) |
+| T-1 | Time service: uncertainty and source attached to every evidence timestamp | ADR 0101 | Uncertainty field present; value widens when unsynchronised | Unit test | QEMU with a skewed clock | CM5 against a reference | now (design) |
 | S-1 | Journal `Blocked` and `cause` (KN-3) | HomePods | Withheld recovery is journaled with its cause | Existing probe tests | QEMU fault injection | CM5 fault injection | now |
 | S-2 | Ship the frame allocator with free | HomePods | A restarted EL0 service returns its frames; no growth over 1,000 restarts | Unit test | QEMU soak | CM5 soak | now |
 | I-1 | Sensor-ingest service (EL0) against a simulated unit | ADR 0099 | Accepts authentic records; rejects replayed, out-of-quota and malformed ones; never blocks the packet path | Unit tests + fuzz | QEMU with a host-side simulator | CM5 with an evaluation board | now |
@@ -61,8 +61,8 @@ uncertainty yet, and the shipping guard refuses the feature.
 - **Found:** the HMAC alone is not enough. A genuine answer held back for 30 ms would give a bound that misses the true
   time. And the way of the answer, and the microsecond lost when a counter is read, belong in the uncertainty.
 - **Not shown:** the drift of any real oscillator (50 ppm is made up), a real time source, a protocol, or any cost on a CM5.
-- **Open, for the operator:** ADR draft `evidence-time` is not ratified; where the drift bound comes from, and kernel or EL0
-  (its two open items); which time source heqk has counts as authenticated; and the record format that carries the bound.
+- **Accepted since** (ADR 0101, 2027-01-02): the estimator's place (the kernel, if HomePods agrees), and that an SNTP answer alone gives no bound. **Open:** the
+  drift figure (a run on a CM5), the second source, and the record format that carries the bound and the trust.
 
 **R0-1 and R0-3, 2026-12-29: built as the bench feature `ridtap`; not validated on hardware.** `bt.rs` and `cyw43.rs`
 copy each scan event into a bounded ring (8 KiB Bluetooth, 16 KiB Wi-Fi; an event that does not fit is dropped whole and

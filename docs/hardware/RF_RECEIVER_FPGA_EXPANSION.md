@@ -50,7 +50,7 @@ path and say nothing about heqk on such a board.
 | DMA architecture | In the unit: receiver → FPGA → a fixed ring the firmware drains. In heqk: none added; frames arrive through the Ethernet driver that already exists | Proposed |
 | Buffer ownership | FPGA owns sample buffers; firmware owns the record ring; heqk's ingest service owns a fixed ring of received records. Nothing is shared across the cable but authenticated records | Proposed |
 | Data throughput | Features and events only. Gigabit Ethernet could carry about 25 million 16-bit I/Q samples per second raw, so raw capture exists only as a bounded, off-by-default diagnostic | Arithmetic, not a measurement |
-| Clock synchronisation | The unit timestamps at its sample clock. Transfer to the appliance needs a time service heqk does not have (SNTP only today). The CM5's Ethernet controller exposes hardware timestamp fields (`gem.rs:142`); the HookProbe board wires no 1588 or PPS pin | Gap; ADR draft `evidence-time` |
+| Clock synchronisation | The unit timestamps at its sample clock. Transfer to the appliance needs a time service heqk does not have (SNTP only today). The CM5's Ethernet controller exposes hardware timestamp fields (`gem.rs:142`); the HookProbe board wires no 1588 or PPS pin | Gap; ADR 0101 |
 | Timestamping | Every record carries sensor time, wall-clock estimate, uncertainty and synchronisation source | Proposed |
 | Calibration | Per-unit record: front-end identity, gain table, temperature, calibration date; referenced by every record | Proposed |
 | Power | 802.3at PoE at the unit (25.5 W). Neither board can source PoE, so an injector or PoE switch is required | Constraint |

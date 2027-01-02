@@ -115,7 +115,7 @@ Common header, on every record:
 | Schema version | Integer |
 | Record identifier | Sensor identity, boot counter, sequence number |
 | Sensor identity | Key reference of the enrolled sensor, or the onboard radio's name |
-| Time | Sensor monotonic time; wall-clock estimate; **uncertainty**; synchronisation source (draft `evidence-time`) |
+| Time | Sensor monotonic time; wall-clock estimate; **uncertainty**; synchronisation source and trust (ADR 0101) |
 | Privacy class | Public broadcast, device identifier, or raw samples |
 
 Observation, in addition:

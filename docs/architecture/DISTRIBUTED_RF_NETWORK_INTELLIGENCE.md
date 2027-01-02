@@ -68,7 +68,7 @@ Which of these already exist under another name has to be checked against the gr
 | Identifier | Sensor identity + boot counter + sequence number | Unique without a central allocator |
 | Schema version | Integer | |
 | Sensor identity | Key reference; front-end identity | |
-| Time | Sensor monotonic time, wall-clock estimate, **uncertainty**, synchronisation source | heqk has no uncertainty value today (ADR draft `evidence-time`) |
+| Time | Sensor monotonic time, wall-clock estimate, **uncertainty**, synchronisation source | heqk has no uncertainty value today (ADR 0101) |
 | Hardware configuration | Band, gain state, sample rate, calibration reference and age, temperature | |
 | Detector version | Name and version, for Inferred records | |
 | Confidence | 0 to 100, as ADR 0089 D2; the calibration method must be documented per detector | An uncalibrated detector reports 0 |
