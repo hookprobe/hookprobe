@@ -38,6 +38,7 @@ import { messagesView, refreshMessages } from '../store/messages';
 import { startNetworkLive } from '../store/networkLive';
 import Icon from './Icon';
 import PlanStep from './PlanStep';
+import Answer from './Answer';
 
 type Sec = 'edge' | 'packs' | 'website' | 'messages' | 'signing' | 'identity' | 'ai' | 'audit' | 'feedback' | 'reset';
 /** The device's refusals for a password change, in words (kernel ownerapi::rotate_owner_key). */
@@ -154,7 +155,7 @@ const AdministrationApp: Component = () => {
           </div>
         </div>
         <AdminTabs current="/admin/identity" />
-        <Show when={msg() && sec() !== 'identity'}><p class="pro-sub" role="status">{msg()}</p></Show>
+        <Answer text={sec() !== 'identity' && msg()} />
 
         <div class="obs-grid">
           <nav class="pcard obs-sources" aria-label="Settings">
@@ -236,8 +237,7 @@ const AdministrationApp: Component = () => {
                 <div class="l0-card-foot">
                   <button class="hp-btn hp-btn--primary" disabled={sample() || !file() || (step() !== null && step() !== 'done')} onClick={() => void upload()}>Upload and verify</button>
                 </div>
-                <Show when={upMsg()}><p class={upMsg()!.ok ? 'l0-card-sub' : 'plan-diff-warn'} role="status" style={{ margin: 0, 'scroll-margin-bottom': 'calc(64px + env(safe-area-inset-bottom) + var(--hp-space-16))' }}
-                  ref={(el) => { requestAnimationFrame(() => el.scrollIntoView({ block: 'nearest' })); /* it opens under the button: on a phone below the edge, or under the tabs */ }}>{upMsg()!.text}</p></Show>
+                <Answer text={upMsg()?.text} class={upMsg()?.ok ? 'l0-card-sub' : 'plan-diff-warn'} style={{ margin: 0 }} />
                 <Show when={sample()}><p class="gate-reason">Preview: on a device this uploads, verifies and activates the pack (device password once; activation is signed with your signing key).</p></Show>
               </div>
             </Show>
@@ -270,7 +270,7 @@ const AdministrationApp: Component = () => {
                     <button class="hp-btn" onClick={async () => { try { await fetch('/api/logout', { method: 'POST', credentials: 'same-origin' }); } catch { /* go anyway */ } location.href = '/login'; }}>Sign out</button>
                   </Show>
                 </div>
-                <Show when={msg()}><p class={/^Not changed/.test(msg()) ? 'plan-diff-warn' : 'go-state--up'} role="status" style={{ margin: 0 }}>{msg()}</p></Show>
+                <Answer text={msg()} class={/^Not changed/.test(msg()) ? 'plan-diff-warn' : 'go-state--up'} style={{ margin: 0 }} />
                 <p class="pcard-note">Lost the password? Re-flash OWNER.TXT on the boot disk: it always wins over a changed password.</p>
               </div>
             </Show>

@@ -6,6 +6,7 @@
 import { type Component, Show, createSignal } from 'solid-js';
 import { post } from '../store/actions';
 import { approve } from '../store/approve';
+import Answer from './Answer';
 
 const RestartButton: Component<{ sample?: boolean; primary?: boolean; label?: string }> = (props) => {
   const [msg, setMsg] = createSignal('');
@@ -25,11 +26,11 @@ const RestartButton: Component<{ sample?: boolean; primary?: boolean; label?: st
     } finally { setBusy(false); }
   };
   return (
-    <span style={{ display: 'inline-flex', 'flex-direction': 'column', gap: 'var(--hp-space-8)' }}>
+    <div style={{ display: 'inline-flex', 'flex-direction': 'column', gap: 'var(--hp-space-8)' }}>
       <button class={`hp-btn${props.primary ? ' hp-btn--primary' : ''}`} disabled={props.sample || busy()} onClick={() => void run()}>{props.label ?? 'Restart now'}</button>
       <Show when={props.sample}><span class="gate-reason">Preview: on a device this restarts it (device password).</span></Show>
-      <Show when={msg()}><span class="pro-sub" role="status">{msg()}</span></Show>
-    </span>
+      <Answer text={msg()} style={{ margin: 0 }} />
+    </div>
   );
 };
 
