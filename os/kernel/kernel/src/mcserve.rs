@@ -623,23 +623,14 @@ impl McNode {
         let s = self.sockets.get_mut::<tcp::Socket>(self.alert_sock);
         match self.alert {
             AlertSt::Idle => {
-                let mut newest = None;
-                let mut pick: Option<(u64, u16, u32, u32, u16, u8)> = None;
-                let cursor = self.alert_cursor;
-                st.for_each_det_after(cursor, &mut |d, _ms| {
-                    newest = Some(newest.map_or(d.seq, |n: u64| n.max(d.seq)));
-                    if cursor.is_some() && pick.is_none_or(|p| d.seq < p.0) {
-                        pick = Some((d.seq, d.rule_id, d.src, d.dst, d.dport, d.verdict)); // the OLDEST unseen
-                    }
-                });
-                if cursor.is_none() {
-                    self.alert_cursor = Some(newest.unwrap_or(0)); // first look: history never alerts
+                let first = self.alert_cursor.is_none(); // first look: history never alerts
+                let pick = ah::oldest_unseen(&mut self.alert_cursor, |after, f| st.for_each_det_after(after, &mut |d, _ms| f(d.seq, (d.rule_id, d.src, d.dst, d.dport, d.verdict))));
+                if first {
                     return;
                 }
                 let mut mb = [0u8; 64];
-                let n = if let Some((seq, rule, src, dst, dport, verdict)) = pick {
+                let n = if let Some((seq, (rule, src, dst, dport, verdict))) = pick {
                     // one detection per step, oldest first: below-threshold and gated-out ones advance the cursor too
-                    self.alert_cursor = Some(seq);
                     let info = crate::rulecat::lookup_or_generic(rule);
                     if info.severity > hook.min_sev {
                         return;
