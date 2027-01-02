@@ -25,6 +25,17 @@
 //!   is none, and nothing is said. A house whose Wi-Fi has been dropping from the start is
 //!   taken for a house where that is usual, up to [`Config::usual_at_most`].
 //!
+//! # After a restart
+//!
+//! A watch that starts again knows nobody: a client that was connected all along would have
+//! its next leave counted for nothing, and [`Config::learn`] windows would pass in silence.
+//! So a caller that starts one beside an access point already running says who is connected
+//! ([`Watch::already_here`]), and may hand back what the last one had learned
+//! ([`Watch::learned`], [`Watch::resumed`]): the returns of the last ordinary windows, numbers
+//! and nothing of any client. What is lost is the window it stopped in and whether
+//! [`Change::Dropping`] stood. If the clients still keep dropping it is said again, and the
+//! end of what the last watch said is never said by the next.
+//!
 //! # What is kept
 //!
 //! Of a client: nothing but one of [`PLACES`] places, worked out with the crate's keyed
@@ -33,8 +44,9 @@
 //! and the `Debug` form prints counts only. Two clients on one place are taken for one, so
 //! a count can be a little off; with 20 clients two share a place about half the time.
 //!
-//! **Nothing calls it yet.** The driver's loop in the kernel counts leaves and would have to
-//! hand over each join and leave, and its own resets. All the numbers in a [`Config`] are
+//! **No driver feeds it yet.** The kernel's bench feature `ridtap` runs it on made-up joins
+//! and leaves. The access point's loop would have to hand over each join and leave, its own
+//! resets, and after a restart who is connected. All the numbers in a [`Config`] are
 //! the caller's to state: none has been measured in a real house.
 //!
 //! `no_std`, no heap, no floating point.
@@ -68,6 +80,37 @@ pub struct Config {
     pub usual_at_most: u16,
     /// After something the node did itself, nothing counts for this long, milliseconds.
     pub own_doing_ms: u64,
+}
+
+/// What a watch has learned: the returns in its last ordinary windows, and how long a window
+/// was. Nothing in it comes from one client.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Learned {
+    window_ms: u64,
+    returns: [u16; MAX_WINDOWS],
+    len: u8,
+}
+
+impl Learned {
+    /// From what was kept of another: the length of a window, and the returns in each, the
+    /// oldest first. `None` if a window has no length or there are more than [`MAX_WINDOWS`].
+    pub fn new(window_ms: u64, windows: &[u16]) -> Option<Self> {
+        if window_ms == 0 || windows.len() > MAX_WINDOWS {
+            return None;
+        }
+        let mut returns = [0; MAX_WINDOWS];
+        returns[..windows.len()].copy_from_slice(windows);
+        Some(Learned { window_ms, returns, len: windows.len() as u8 })
+    }
+
+    pub fn window_ms(&self) -> u64 {
+        self.window_ms
+    }
+
+    /// The returns in each window, the oldest first.
+    pub fn windows(&self) -> &[u16] {
+        &self.returns[..self.len as usize]
+    }
 }
 
 /// Our own clients keep leaving and coming back.
@@ -194,6 +237,39 @@ impl Watch {
         })
     }
 
+    /// As [`Watch::new`], going on from what another watch had learned. Of more windows than
+    /// [`Config::windows`] the last ones are taken. `None` also if its windows were of
+    /// another length: a number of returns in five minutes says nothing of ten.
+    pub fn resumed(cfg: Config, key: Key, now_ms: u64, learned: &Learned) -> Option<Self> {
+        let mut watch = Self::new(cfg, key, now_ms)?;
+        if learned.window_ms != cfg.window_ms {
+            return None;
+        }
+        let known = learned.windows();
+        known[known.len().saturating_sub(cfg.windows as usize)..].iter().for_each(|returns| watch.learn(*returns));
+        Some(watch)
+    }
+
+    /// What it has learned so far, to be kept for the next one. It changes when a window
+    /// closes and at no other time.
+    pub fn learned(&self) -> Learned {
+        let (len, next) = (self.past_len as usize, self.next as usize);
+        let mut returns = [0; MAX_WINDOWS];
+        // until the ring is full it starts at its first place
+        let first = if len < self.cfg.windows as usize { 0 } else { next };
+        returns[..len].iter_mut().enumerate().for_each(|(k, r)| *r = self.past[(first + k) % self.cfg.windows as usize]);
+        Learned { window_ms: self.cfg.window_ms, returns, len: self.past_len }
+    }
+
+    /// A client that was connected before the watch began. Not a join, and it changes
+    /// nothing for a client the watch has heard of.
+    pub fn already_here(&mut self, address: &[u8; 6]) {
+        let place = self.place(address);
+        if matches!(self.clients[place], Client::Unknown) {
+            self.clients[place] = Client::Connected;
+        }
+    }
+
     pub fn stats(&self) -> Stats {
         self.stats
     }
@@ -308,6 +384,11 @@ impl Watch {
             // the window it was said in counts also when the node's own doing cut it short
             sink(Change::Settled(Settled { windows: last.max(1) }));
         }
+        self.learn(returns);
+    }
+
+    /// An ordinary window had this many returns.
+    fn learn(&mut self, returns: u16) {
         self.past[self.next as usize] = returns;
         self.next = (self.next + 1) % self.cfg.windows;
         self.past_len = (self.past_len + 1).min(self.cfg.windows);
