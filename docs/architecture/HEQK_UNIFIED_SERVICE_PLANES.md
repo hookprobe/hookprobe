@@ -90,7 +90,7 @@ What the system should know, and where it would come from:
 | Which hardware is unavailable | Capability grants (exists) |
 | Which dependencies failed | `svcdeps` (exists, shadow for journaling) |
 | Which buffers overflow | Per-ring loss counters (to add for new rings) |
-| Whether the clock drifts | New time service (ADR draft `evidence-time`) |
+| Whether the clock drifts | New time service (ADR 0101) |
 | Whether sensor calibration is valid | Sensor management plane (new) |
 | Whether firmware or FPGA configuration changed | Measurement reported at sensor enrolment (new) |
 
