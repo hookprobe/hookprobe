@@ -20,6 +20,21 @@ HOOKPROBE_DEBUG_ACCESS=1 HEQK_KEYDIR=os/build/.heqk-dev-keys FEATURES=prod-mc os
 # output: os/build/generated/cm5-heqk/
 ```
 
+## A disk without the private policy key on the build host
+
+The policy key signs the settings files on the boot partition (`WAN.TXT`, `POLICY.TXT` and the lists). A build needs only its public half:
+
+```sh
+os/build/make-cm5-heqk-disk.sh … --policy-pubkey <64 hex digits> --policy-sigs <folder> --policy-gen N
+```
+
+1. The first run stops before it writes a disk. It puts the files into the folder and prints one `policy-sign.py` command for each.
+2. Run those commands where the private key is, and bring the `.SIG` files back into the folder.
+3. Run the same build again. Each signature is checked against the key, the number and the file before it goes onto the disk.
+
+`HEQK_POLICY_PUBKEY` in the environment counts like `--policy-pubkey`. With `--policy-key` the build signs by itself, and refuses when that
+key is not the private half of a public key that was given too.
+
 ## The boot trust root
 
 `HEQK_BOOT_ROOT` picks the two public keys HBoot, the kernel's update check and the USB flash stub trust:

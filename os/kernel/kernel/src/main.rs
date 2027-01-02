@@ -20005,7 +20005,7 @@ fn p_smp_engine(a: &mut arch_aarch64::smp::Port, b: &mut arch_aarch64::smp::Port
         fail("a job ran after a refused load");
     }
     // 2) Load the signed model on both workers: a with the fastest kernels this CPU has, b with scalar kernels.
-    let simd_a = if dotprod { 1 } else { 0 };
+    let simd_a = 1; // the fastest this core has; the second worker runs the scalar kernels (KR-17)
     let mut need = 0u64;
     for (p, simd, id, from_high) in [(&mut *a, simd_a, 3u32, true), (&mut *b, 0, 4, false)] {
         unsafe { core::ptr::write_volatile((base + load_off) as *mut job::EngineLoad, mk_from(engine_gate::PK, simd, from_high)) };
@@ -20296,7 +20296,7 @@ fn p_smp_engine(a: &mut arch_aarch64::smp::Port, b: &mut arch_aarch64::smp::Port
     }
     kprint!(
         " [P-smp-engine] PASS the Conductor's engine through its own C entry (conductor_engine_entry::engine_infer, unchanged) on worker cores: signed HNX model (core 2 from {}, core 3 from the kernel image) verified + admitted in each worker's private arena, arena_need {} B (wrong key refused); {}-byte answers ({} and {} tokens) on core {} ({} kernels) and core {} (scalar) BYTE-IDENTICAL to the build host's x86 answer; progress followed; a repeat reused {} cached prompt tokens with the same bytes (engine_infer_kept); cancel ({} at token {}) returned no answer and the next job was identical again; the investigation turn (ENGINE_INVESTIGATE, {}-byte prompt with the five tools) answered the build host's {} bytes on both cores ({} tokens); {} ms on core {} ({}) and {} ms on core {} (scalar) per answer ({})\n",
-        if high.is_some() { "the model region, IN PLACE (no copy)" } else { "the kernel image" }, need, golden.len(), toks[0], toks[1], a.idx, if dotprod { "NEON+DotProd" } else { "scalar" }, b.idx, reused, mode, at_cancel, inv.len(), engine_gate::INV_GOLDEN.len(), inv_toks[0], ms[0], a.idx, if dotprod { "NEON+DotProd" } else { "scalar" }, ms[1], b.idx, RATE_LABEL
+        if high.is_some() { "the model region, IN PLACE (no copy)" } else { "the kernel image" }, need, golden.len(), toks[0], toks[1], a.idx, if dotprod { "NEON+DotProd" } else { "NEON" }, b.idx, reused, mode, at_cancel, inv.len(), engine_gate::INV_GOLDEN.len(), inv_toks[0], ms[0], a.idx, if dotprod { "NEON+DotProd" } else { "NEON" }, ms[1], b.idx, RATE_LABEL
     );
 }
 
@@ -21378,7 +21378,7 @@ fn p_model_emmc() {
         bundle_len: b_len as u64,
         pk: *engine_gate::PK,
         model: [0; 32],
-        simd: u32::from(dotprod),
+        simd: 1,
         max_answer: hal::modelplan::EXPLAIN_MAX_ANSWER,
         in_place: 1,
         slot: 0,
@@ -21413,7 +21413,7 @@ fn p_model_emmc() {
         // the C2b answer re-check are the gate model's; this model's answer is checked by [P-model-real].
         kprint!(
             " [P-model-emmc] PASS after the commit (load started t=+{} ms): model volume p3 at LBA {} (half at {}, gen {}), {} B read by eMMC in {} runs in {} ms ({} KiB/s, metal), KERNEL-VERIFIED in RAM (HNX signature + every Merkle segment; a byte flipped before or after verify refused), published in the window at {:#x}; core {} admitted the REFERENCE model IN PLACE ({} kernels, arena_need {} B); its answer is [P-model-real]'s\n",
-            t_start, vol.0, lba, gen, len, runs, load_ms, len * 1000 / 1024 / load_ms.max(1), wpa, a.idx, if dotprod { "NEON+DotProd" } else { "scalar" }, need
+            t_start, vol.0, lba, gen, len, runs, load_ms, len * 1000 / 1024 / load_ms.max(1), wpa, a.idx, if dotprod { "NEON+DotProd" } else { "NEON" }, need
         );
         kprint!(" [P-model-ro] SKIP the C2b store probe re-checks the gate prompt's answer (the gate model's); not run for the reference model\n");
         p_model_perf(window, freq); #[cfg(feature = "membw")] p_model_membw(window, freq); p_model_real(a, helper, bytes, dotprod, freq); #[cfg(feature = "walkrow")] p_model_walk(a, helper, freq); #[cfg(feature = "helplost")] p_model_lost(a, helper, freq); #[cfg(feature = "shedmid")] p_model_shed(a, helper, freq); #[cfg(feature = "heatrow")] p_model_heat(a, helper, freq); #[cfg(all(feature = "coarse-bench", not(feature = "aheadbench")))] p_model_coarse(a, helper, freq); #[cfg(feature = "aheadbench")] p_model_ahead(a, helper, freq); #[cfg(feature = "lendhelp")] p_model_lend(a, helper, freq); #[cfg(feature = "modeltwo")] p_model_two(&dev, a, helper, bytes, (wpa, p_off, p_len, b_off, b_len), dotprod, freq); return;
@@ -21442,7 +21442,7 @@ fn p_model_emmc() {
     kprint!(
         " [P-model-emmc] PASS after the commit (load started t=+{} ms): model volume p3 at LBA {} (half at {}, gen {}), {} B read by eMMC in {} runs in {} ms ({} KiB/s, metal), KERNEL-VERIFIED in RAM (HNX signature + every Merkle segment; a byte flipped before or after verify refused, nothing published until the seal was current), published in the window at {:#x}; core {} ran it IN PLACE ({} kernels, arena_need {} B): answer BYTE-IDENTICAL to the build host's in {} ms\n",
         t_start, vol.0, lba, gen, len, runs, load_ms, len * 1000 / 1024 / load_ms.max(1), wpa, a.idx,
-        if dotprod { "NEON+DotProd" } else { "scalar" }, need, dt * 1000 / freq
+        if dotprod { "NEON+DotProd" } else { "NEON" }, need, dt * 1000 / freq
     );
 }
 
@@ -22440,7 +22440,7 @@ fn p_model_real(a: &mut arch_aarch64::smp::Port, helper: &mut arch_aarch64::smp:
     kprint!(
         " model-real: prompt {} B (sha256 {:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}..) from the {}-byte golden window ({} B shown after guard A, {} fact ids); expected answer {} B; core {} ({}); a line every 15 s\n",
         prompt_len, ph[0], ph[1], ph[2], ph[3], ph[4], ph[5], ph[6], ph[7], model_real::WINDOW.len(), n_shown, n_facts, golden.len(), a.idx,
-        if dotprod { "NEON+DotProd" } else { "scalar" }
+        if dotprod { "NEON+DotProd" } else { "NEON" }
     );
     // 2) One job, timed by core 0.
     let r = a.result().unwrap_or_else(|| fail("no result region"));
@@ -22553,7 +22553,7 @@ fn p_model_real(a: &mut arch_aarch64::smp::Port, helper: &mut arch_aarch64::smp:
     let verdict = if identical { "PASS" } else { "FAIL" }; #[cfg(feature = "pcsample")] p_model_pcs(a);
     kprint!(
         " [P-model-real] {} the REAL model (reference HNX, in place) on core {} ({} kernels), one ENGINE_INFER from an empty cache: answer {} B, BYTE-IDENTICAL to the build host's {} B: {}{}; status {:#x}; prompt {} B in {} prefill passes (up to 16 tokens each; the engine reports passes, not prompt tokens), {} answer tokens in {} answer passes ({} prompt tokens reused); total {} ms; ",
-        verdict, a.idx, if dotprod { "NEON+DotProd" } else { "scalar" }, n, golden.len(), if identical { "yes" } else { "no" },
+        verdict, a.idx, if dotprod { "NEON+DotProd" } else { "NEON" }, n, golden.len(), if identical { "yes" } else { "no" },
         if identical { "" } else { " (see the first differing offset below)" }, d.status, prompt_len, prefill, toks, passes, reused, total_ms
     );
     if split {
@@ -22737,7 +22737,7 @@ fn p_model_two(dev: &arch_aarch64::emmc::Emmc, a: &mut arch_aarch64::smp::Port, 
         bundle_len: bl as u64,
         pk: *engine_gate::PK,
         model: named(id),
-        simd: u32::from(dotprod),
+        simd: 1,
         max_answer: hal::modelplan::EXPLAIN_MAX_ANSWER,
         in_place: 1,
         slot,

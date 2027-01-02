@@ -1286,6 +1286,21 @@ pub fn handle(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: imp
                 (s, _, Some(_)) => write!(w, ",\"svn\":{}", s),
                 _ => write!(w, ",\"svn\":null"),
             };
+            w.raw(",\"boot_loader\":");
+            #[cfg(feature = "p15-write")]
+            let l = crate::otaimg::loader();
+            #[cfg(not(feature = "p15-write"))]
+            let l: Option<[u8; 32]> = None;
+            match l {
+                Some(h) => {
+                    w.raw("\"");
+                    for b in h {
+                        let _ = write!(w, "{:02x}", b);
+                    }
+                    w.raw("\"");
+                }
+                None => w.raw("null"),
+            }
             #[cfg(feature = "appersist")]
             let u = crate::datavol::usage(now_ms);
             #[cfg(not(feature = "appersist"))]

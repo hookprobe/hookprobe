@@ -927,8 +927,10 @@ static mut CHANGE: Option<(usize, [u8; 32], [u8; 4])> = None;
 /// What `rotate_ready` found for the request that is answered next, in the same pass.
 static mut ANSWER: Option<Result<crate::mcauth::Owner, &'static str>> = None;
 
+/// A cloud machine, or a device whose storage did not come up: the owner would think that a key somebody else knows is gone.
+const NOT_KEPT: &str = "nothing was changed: this machine has no storage that keeps a new key over a restart, and then the old one would be valid again. Its key is the one that came with its image (OWNER.TXT)";
 /// The guards of a change of the owner key, each asked once per request: origin, CSRF, rate, replay, a reason,
-/// `permanent=true`, a new key of 16-128 characters, and the CURRENT key. Gives (the new key, the reason).
+/// storage that lasts, `permanent=true`, a new key of 16-128 characters, and the CURRENT key. Gives (the new key, the reason).
 #[optimize(size)] fn rotate_guards<'k, 'w>(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth, nk: &'k mut [u8; 192], why: &'w mut [u8; 192]) -> Result<(&'k str, &'w str), &'static str> {
     let (mut b3, mut b4) = ([0u8; 192], [0u8; 192]);
     let new_key = form_get(body, "new_owner_key", nk).unwrap_or("").trim();
@@ -941,6 +943,9 @@ static mut ANSWER: Option<Result<crate::mcauth::Owner, &'static str>> = None;
     }
     if !crate::mcauth::csrf_ok(c.session, c.csrf) {
         return Err("csrf");
+    }
+    if !persistent() {
+        return Err(NOT_KEPT);
     }
     if !crate::actions::rate_ok(tag, c.now_ms) {
         return Err("rate limited: at most 20 writes a minute per session");
@@ -1578,6 +1583,10 @@ pub fn rotate_selftest() -> bool {
     oj::clear();
     let base = crate::actions::last_seq(crate::mcauth::session_tag(Some(sess))) + 1;
     let mut buf = [0u8; 300];
+    // a journal in memory only: refused, and nothing is used up. From here on this one counts as lasting
+    let kept_only = b"owner_key=old-owner-key-for-rotation-test&new_owner_key=new-owner-key-for-rotation-0001&reason=rotate&permanent=true&seq=1";
+    let lasts = rotate_owner_key(&c, kept_only, &mut auth, Some(test_salt)) == Err(NOT_KEPT) && oj::owner_rotation().is_none() && auth.check(Some(sess), 7_010);
+    unsafe { PERSISTENT = true };
     fn form(buf: &mut [u8; 300], s: &str, q: u64) -> usize {
         let mut n = s.len();
         buf[..n].copy_from_slice(s.as_bytes());
@@ -1733,10 +1742,11 @@ pub fn rotate_selftest() -> bool {
     let _ = crate::mcauth::swap_device_secret(secret);
     let bound = wrong && gone && stored && rec2 && boots;
     oj::clear();
-    let pass = nobody && bad_reauth && weak && rotated && sessions_ended && old_refused && new_ok && kept && boot_rotated && reflash_wins && survive && signs && bound;
+    unsafe { PERSISTENT = false };
+    let pass = lasts && nobody && bad_reauth && weak && rotated && sessions_ended && old_refused && new_ok && kept && boot_rotated && reflash_wins && survive && signs && bound;
     arch_aarch64::_print(format_args!(
-        " [P-owner-rotate] {} — G28 owner-key rotation: wrong current key refused={} weak new key refused={} rotated={} every session ended={} old key refused={} new key signs in={} kept in the journal={} next boot uses it={} a re-flashed OWNER.TXT wins={} | alert hook set + both settings survive compaction and replay={} a key with spaces and signs signs in={} | on a device with a secret: a wrong current key costs no work={}, the connection goes: nothing changed={}, stretched ({} slices) then stored, a second change refused={}, the record={}, the next boot takes only the new key and another device none={}\n",
-        if pass { "PASS" } else { "FAIL" }, bad_reauth, weak, rotated, sessions_ended, old_refused, new_ok, kept, boot_rotated, reflash_wins, survive, signs, wrong, gone, slices, stored, rec2, boots));
+        " [P-owner-rotate] {} — G28 owner-key rotation: refused without storage that lasts={} wrong current key refused={} weak new key refused={} rotated={} every session ended={} old key refused={} new key signs in={} kept in the journal={} next boot uses it={} a re-flashed OWNER.TXT wins={} | alert hook set + both settings survive compaction and replay={} a key with spaces and signs signs in={} | on a device with a secret: a wrong current key costs no work={}, the connection goes: nothing changed={}, stretched ({} slices) then stored, a second change refused={}, the record={}, the next boot takes only the new key and another device none={}\n",
+        if pass { "PASS" } else { "FAIL" }, lasts, bad_reauth, weak, rotated, sessions_ended, old_refused, new_ok, kept, boot_rotated, reflash_wins, survive, signs, wrong, gone, slices, stored, rec2, boots));
     pass
 }
 
@@ -2088,7 +2098,6 @@ pub fn append_graph_label(r: oj::Record) -> bool {
 }
 
 /// Is the owner journal the persistent one (the DataVolume's), not the RAM one?
-#[cfg(any(feature = "graphsrv", feature = "apps"))]
 pub fn persistent() -> bool {
     unsafe { PERSISTENT }
 }

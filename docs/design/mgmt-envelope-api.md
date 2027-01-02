@@ -271,7 +271,7 @@ Added 2026-11-13 (UI request). Owner session, same auth as `GET /api/config` (40
 unclaimed device). No envelope: it changes nothing.
 
 ```json
-{"version": null, "build": "rel-20261113a", "slot": "B", "trial": false, "svn": 7,
+{"version": null, "build": "rel-20261113a", "slot": "B", "trial": false, "svn": 7, "boot_loader": "9f2c…",
  "storage": {"used": 3276800, "total": 7516192768, "retention_days": null}}
 ```
 
@@ -282,6 +282,7 @@ unclaimed device). No envelope: it changes nothing.
 | `slot` | `"A"` or `"B"`: the boot slot this image runs from, as classified at boot from HBoot's measurement and the slot headers. `null` when the device has no factory A/B layout or the image matches neither slot (and always in QEMU). |
 | `trial` | `true`: this is a tryboot TRIAL of an update that has not committed yet (it commits once the AP serves and the WAN is usable for 30 s, else the device reboots to the previous slot within 5 min). Becomes `false` the moment it commits. `null` when `slot` is `null`. |
 | `svn` | The security version number of the running image (HBoot's handoff). An update must carry an SVN at least this high. `null` without HBoot (QEMU). |
+| `boot_loader` | SHA-256 of everything before the kernel in the running slot: the boot loader and its padding, 2 MiB, read once at start. An update must carry the same bytes. The image's `.json` has the same hash as `boot_loader_sha256`. `null` when `slot` is `null`. |
 | `storage.total` | Size of the DataVolume (the eMMC data partition) in bytes. |
 | `storage.used` | Bytes written in it: the evidence log (superblock + record slots in use), the owner journal (records in the active half) and the artifact store (active payload of each type). Cheap: from RAM, except the artifact manifest, re-read at most once a minute (an activation shows within 60 s). |
 | `storage.retention_days` | Always `null` today: the evidence log is a bounded ring (oldest overwritten), not a time window, so the device computes no retention in days. |

@@ -617,7 +617,13 @@ pub fn selftest() {
             let _ = d.read_block(hl, &mut x);
             x[((OFF + 40) % 512) as usize] ^= 0xff;
             let _ = d.write_block(hl, &x);
-            let before = same && classify(&*d, p.hash) == Boot::Trial(b'b');
+            // ... and one byte of its padding before the kernel too: the trial reports slot B's own boot loader
+            let ours = loader();
+            let pad = run.active_lo + OFF / 512 - 1;
+            let _ = d.read_block(pad, &mut x);
+            x[511] ^= 1;
+            let _ = d.write_block(pad, &x);
+            let before = same && classify(&*d, p.hash) == Boot::Trial(b'b') && ours.is_some() && loader() == ours && hash(&*d, run.active_lo, 0, OFF) != ours;
             let mut mbr = [0u8; 512];
             let _ = d.read_block(0, &mut mbr);
             let p1 = crate::store::parse_mbr(&mbr)[0].start;
@@ -664,6 +670,12 @@ static mut RUNNING: u8 = 0;
 pub fn running() -> u8 {
     unsafe { RUNNING }
 }
+/// SHA-256 of everything before the kernel (`OFF` bytes: the boot loader and its padding) in the slot this boot runs from,
+/// read once by `classify`. The update check compares the same bytes, and the image's .json carries the same hash.
+static mut LOADER: Option<[u8; 32]> = None;
+pub fn loader() -> Option<[u8; 32]> {
+    unsafe { LOADER }
+}
 /// The trial gate committed the running slot: it is now the cold-boot slot.
 pub fn committed() {
     unsafe { RUNNING &= 0x7f }
@@ -679,12 +691,12 @@ pub fn same_build(running: Option<[u8; 32]>, new: &[u8; 32]) -> bool {
 pub fn classify<D: BlockDev>(d: &D, running: [u8; 32]) -> Boot {
     let Some(run) = hal::abslot::inactive_slot_run(|l, b| d.read_block(l, b).is_ok()) else { return Boot::Unknown };
     if stored_hash(d, run.active_lo) == Some(running) {
-        unsafe { RUNNING = run.active };
+        unsafe { (RUNNING, LOADER) = (run.active, hash(d, run.active_lo, 0, OFF)) };
         return Boot::Cold;
     }
     if stored_hash(d, run.lo) == Some(running) {
         let l = if run.active == b'a' { b'b' } else { b'a' };
-        unsafe { RUNNING = l | 0x80 };
+        unsafe { (RUNNING, LOADER) = (l | 0x80, hash(d, run.lo, 0, OFF)) };
         return Boot::Trial(l);
     }
     Boot::Unknown

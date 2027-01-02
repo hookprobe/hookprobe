@@ -60,6 +60,8 @@ WIFI_FILE=""
 RULES_FILE=""
 MCTLS_FILE=""
 POLICY_KEY=""
+POLICY_PUB="${HEQK_POLICY_PUBKEY:-}"
+POLICY_SIGS=""
 POLICY_GEN="1"
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -70,6 +72,8 @@ while [ $# -gt 0 ]; do
     --policy-file) POLICY_FILE="$2"; shift ;;
     --mctls-file) MCTLS_FILE="$2"; shift ;;
     --policy-key) POLICY_KEY="$2"; shift ;;
+    --policy-pubkey) POLICY_PUB="$2"; shift ;;
+    --policy-sigs) POLICY_SIGS="$2"; shift ;;
     --policy-gen) POLICY_GEN="$2"; shift ;;
     --blocklist-file) BLOCK_FILE="$2"; shift ;;
     --allowlist-file) ALLOW_FILE="$2"; shift ;;
@@ -78,7 +82,7 @@ while [ $# -gt 0 ]; do
     --devices-file) DEVICES_FILE="$2"; shift ;;
     --wifi-file) WIFI_FILE="$2"; shift ;;
     --rules-file) RULES_FILE="$2"; shift ;;
-    *) echo "usage: $0 [--zero-linux] [--size-mib N] [--owner-token auto|TOKEN] [--wan-file WAN.TXT] [--policy-file POLICY.TXT] [--mctls-file MCTLS.CRT] [--policy-key OPERATOR.key [--policy-gen N]] [--blocklist-file BLOCK.TXT] [--allowlist-file ALLOW.TXT] [--ioc-file IOC.TXT] [--oui-file OUI.TXT] [--devices-file DEVICES.TXT] [--wifi-file WIFI.TXT] [--rules-file RULES.TXT]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--zero-linux] [--size-mib N] [--owner-token auto|TOKEN] [--wan-file WAN.TXT] [--policy-file POLICY.TXT] [--mctls-file MCTLS.CRT] [--policy-key OPERATOR.key | --policy-pubkey HEX --policy-sigs DIR] [--policy-gen N] [--blocklist-file BLOCK.TXT] [--allowlist-file ALLOW.TXT] [--ioc-file IOC.TXT] [--oui-file OUI.TXT] [--devices-file DEVICES.TXT] [--wifi-file WIFI.TXT] [--rules-file RULES.TXT]" >&2; exit 2 ;;
   esac
   shift
 done
@@ -121,9 +125,20 @@ esac
 
 # ADR 0049 D1 — an operator policy key: its PUBLIC half is compiled into the boot-signed kernel (the device
 # then refuses any POLICY.TXT not signed by it), and this image's generation becomes the anti-rollback floor.
+# Without the private key on this host: --policy-pubkey (or HEQK_POLICY_PUBKEY) and --policy-sigs, see sign-staged.sh.
+TOOL="$HEQK/tools/policy-sign.py"
+. "$HERE/sign-staged.sh"
 if [ -n "$POLICY_KEY" ]; then
-  HEQK_POLICY_PUBKEY="$(python3 -I "$HEQK/tools/policy-sign.py" pubkey "$POLICY_KEY")" || { echo "FATAL: --policy-key unreadable"; exit 1; }
-  export HEQK_POLICY_PUBKEY HEQK_POLICY_GEN_FLOOR="$POLICY_GEN"
+  pub="$(python3 -I "$TOOL" pubkey "$POLICY_KEY")" || { echo "FATAL: --policy-key unreadable"; exit 1; }
+  [ -z "$POLICY_PUB" ] || [ "$POLICY_PUB" = "$pub" ] || { echo "FATAL: --policy-key is not the private half of the given public policy key"; exit 1; }
+  POLICY_PUB="$pub"
+elif [ -n "$POLICY_PUB" ]; then
+  [[ "$POLICY_PUB" =~ ^[0-9a-f]{64}$ ]] || { echo "FATAL: the public policy key must be 64 hex digits in lower case"; exit 1; }
+  [ -n "$POLICY_SIGS" ] || { echo "FATAL: a public policy key without --policy-key needs --policy-sigs DIR: the device would refuse unsigned files"; exit 1; }
+  mkdir -p "$POLICY_SIGS"
+fi
+if [ -n "$POLICY_PUB" ]; then
+  export HEQK_POLICY_PUBKEY="$POLICY_PUB" HEQK_POLICY_GEN_FLOOR="$POLICY_GEN"
   echo "   operator policy key ${HEQK_POLICY_PUBKEY:0:16}… compiled in, generation floor $POLICY_GEN"
 else
   unset HEQK_POLICY_PUBKEY HEQK_POLICY_GEN_FLOOR
@@ -266,9 +281,7 @@ PY
 [ "$(stat -c %s "$STAGE/WAN.TXT")" = 512 ] || { echo "FATAL: WAN.TXT must be exactly 512 bytes"; exit 1; }
 # WAN.SIG (audit 2026-11-10 finding 11): WAN.TXT carries mgmt_floor — with an operator key the device honours the
 # floor only from a signed WAN.TXT (connectivity settings apply either way).
-if [ -n "$POLICY_KEY" ]; then
-  python3 -I "$HEQK/tools/policy-sign.py" sign-wan "$POLICY_KEY" "$STAGE/WAN.TXT" "$POLICY_GEN" "$STAGE/WAN.SIG" >/dev/null || { echo "FATAL: signing WAN.TXT failed"; exit 1; }
-fi
+sign_staged sign-wan "WAN.TXT"
 # POLICY.TXT — the WAN policy (task #26: interface-attached ACLs + prefix lists, routes; hal::policy),
 # a fixed 4 KiB (8 sectors) so it can be rewritten in place. Default = an EMPTY policy (no rules: the
 # forwarding behaviour is unchanged). --policy-file supplies the operator's (bench) rules.
@@ -283,17 +296,13 @@ if len(body) > 4096:
 open(dst, "wb").write(body + b"\n" * (4096 - len(body)))
 PY
 [ "$(stat -c %s "$STAGE/POLICY.TXT")" = 4096 ] || { echo "FATAL: POLICY.TXT must be exactly 4096 bytes"; exit 1; }
-if [ -n "$POLICY_KEY" ]; then
-  python3 -I "$HEQK/tools/policy-sign.py" sign "$POLICY_KEY" "$STAGE/POLICY.TXT" "$POLICY_GEN" "$STAGE/POLICY.SIG" >/dev/null || { echo "FATAL: signing POLICY.TXT failed"; exit 1; }
-fi
+sign_staged sign "POLICY.TXT"
 # BLOCK.TXT / ALLOW.TXT — Shield v2 lists (ADR 0052: hosts / adblock ||d^ / @@ / bare lines, <= 16 MiB), signed with the
 # operator key like POLICY.TXT (BLOCK.SIG); absent = Shield counts DNS queries but blocks nothing.
 if [ -n "$BLOCK_FILE" ]; then
   [ "$(stat -c %s "$BLOCK_FILE")" -le $((16 << 20)) ] || { echo "FATAL: --blocklist-file larger than 16 MiB"; exit 1; }
   cp "$BLOCK_FILE" "$STAGE/BLOCK.TXT"
-  if [ -n "$POLICY_KEY" ]; then
-    python3 -I "$HEQK/tools/policy-sign.py" sign-blocklist "$POLICY_KEY" "$STAGE/BLOCK.TXT" "$POLICY_GEN" "$STAGE/BLOCK.SIG" >/dev/null || { echo "FATAL: signing BLOCK.TXT failed"; exit 1; }
-  fi
+  sign_staged sign-blocklist "BLOCK.TXT"
 fi
 # IOC.TXT (threat intel, detect-only) and DEVICES.TXT (per-device policy) — operator-signed the same way.
 stage_signed() { # src dst-name sign-subcommand max-bytes
@@ -301,9 +310,7 @@ stage_signed() { # src dst-name sign-subcommand max-bytes
   [ -f "$1" ] || { echo "FATAL: $1 not found (for $2.TXT; generate it first, e.g. os/build/fpgen/gen_oui.py for OUI)"; exit 1; }
   [ "$(stat -c %s "$1")" -le "$4" ] || { echo "FATAL: $1 larger than $4 bytes"; exit 1; }
   cp "$1" "$STAGE/$2.TXT"
-  if [ -n "$POLICY_KEY" ]; then
-    python3 -I "$HEQK/tools/policy-sign.py" "$3" "$POLICY_KEY" "$STAGE/$2.TXT" "$POLICY_GEN" "$STAGE/$2.SIG" >/dev/null || { echo "FATAL: signing $2.TXT failed"; exit 1; }
-  fi
+  sign_staged "$3" "$2.TXT"
 }
 stage_signed "$IOC_FILE" IOC sign-ioc $((16 << 20))
 stage_signed "$OUI_FILE" OUI sign-oui $((4 << 20))   # IEEE vendor registry (discovery D3; gen: os/build/fpgen/gen_oui.py)
@@ -312,20 +319,17 @@ stage_signed "$WIFI_FILE" WIFI sign-wifi 1024   # SSID / PSK / channel (contains
 # RULES.BIN — the field-updatable rule pack (parity G6): compiled from readable RULES.TXT, then signed.
 if [ -n "$RULES_FILE" ]; then
   python3 -I "$HEQK/tools/rulepack.py" compile "$RULES_FILE" "$STAGE/RULES.BIN" >/dev/null || { echo "FATAL: compiling $RULES_FILE failed"; exit 1; }
-  if [ -n "$POLICY_KEY" ]; then
-    python3 -I "$HEQK/tools/policy-sign.py" sign-rules "$POLICY_KEY" "$STAGE/RULES.BIN" "$POLICY_GEN" "$STAGE/RULES.SIG" >/dev/null || { echo "FATAL: signing RULES.BIN failed"; exit 1; }
-  fi
+  sign_staged sign-rules "RULES.BIN"
 fi
 if [ -n "$ALLOW_FILE" ]; then
   [ "$(stat -c %s "$ALLOW_FILE")" -le $((16 << 20)) ] || { echo "FATAL: --allowlist-file larger than 16 MiB"; exit 1; }
   cp "$ALLOW_FILE" "$STAGE/ALLOW.TXT"
-  if [ -n "$POLICY_KEY" ]; then
-    python3 -I "$HEQK/tools/policy-sign.py" sign-allowlist "$POLICY_KEY" "$STAGE/ALLOW.TXT" "$POLICY_GEN" "$STAGE/ALLOW.SIG" >/dev/null || { echo "FATAL: signing ALLOW.TXT failed"; exit 1; }
-  fi
+  sign_staged sign-allowlist "ALLOW.TXT"
 fi
 # MCTLS.CRT — the Mission Control HTTPS certificate (ADR 0051): fixed 4096 B so the flasher patches it in
 # place. Default = all zeros (unprovisioned: the device publishes its SRK-derived key and serves HTTP only);
 # --mctls-file = a chain made by os/kernel/tools/mctls-provision.py for THIS device's key. Public data only.
+sign_staged_done || { rm -f "$IMG"; exit 3; }
 if [ -n "$MCTLS_FILE" ]; then
   [ "$(stat -c %s "$MCTLS_FILE")" = 4096 ] && head -c 6 "$MCTLS_FILE" | grep -q '^HQCRT1' || { echo "FATAL: --mctls-file must be a 4096-byte HQCRT1 file (tools/mctls-provision.py)"; exit 1; }
   cp "$MCTLS_FILE" "$STAGE/MCTLS.CRT"
@@ -361,21 +365,25 @@ KDIR="$HEQK/target/factory-check"   # private: never the shared target/
 # READ-ONLY check kernel (no p15-write): the p15-write self-tests write fixed LBAs (from 8192 up)
 # onto ANY attached disk — on this layout that is p1's boot sector — so they must not run here.
 # Without p15-write the same fat.rs locate code runs and nothing is written.
-if (cd "$HEQK" && CARGO_TARGET_DIR="$KDIR" cargo build -p kernel --features netsvc,securechannel,securechannel-selftest >/dev/null 2>&1); then
+if (cd "$HEQK" && CARGO_TARGET_DIR="$KDIR" cargo build --release -p kernel --features netsvc,securechannel,securechannel-selftest >/dev/null 2>&1); then
   COPY="$STAGE/check.img"; cp "$IMG" "$COPY"
-  timeout 180 qemu-system-aarch64 -M virt -cpu cortex-a72 -m 512M -nographic -serial mon:stdio -semihosting \
+  # the two rows come at the end of all self-tests: wait for them, not for a fixed time (a busy host takes several times as long)
+  timeout "${HEQK_QEMU_TIMEOUT:-1200}" qemu-system-aarch64 -M virt -cpu cortex-a72 -m 512M -nographic -serial mon:stdio -semihosting \
     -global virtio-mmio.force-legacy=false -netdev user,id=n0 -device virtio-net-device,netdev=n0 \
     -drive file="$COPY",format=raw,if=none,id=hd0 -device virtio-blk-device,drive=hd0 \
-    -kernel "$KDIR/aarch64-unknown-none-softfloat/debug/kernel" >"$STAGE/qemu.log" 2>&1 || true
+    -kernel "$KDIR/aarch64-unknown-none-softfloat/release/kernel" </dev/null >"$STAGE/qemu.log" 2>&1 & QP=$!
+  while kill -0 "$QP" 2>/dev/null && ! { grep -qaF '[P15-otafat]' "$STAGE/qemu.log" && grep -qaE '\[P-fwfiles-fat\].*\|' "$STAGE/qemu.log"; }; do sleep 1; done
+  sleep 1; kill "$QP" 2>/dev/null || true; wait "$QP" 2>/dev/null || true
+  grep -qaF '[P15-otafat]' "$STAGE/qemu.log" || echo "   (the check kernel did not get to these rows; a longer HEQK_QEMU_TIMEOUT helps on a busy host. Its last line: $(tail -n 1 "$STAGE/qemu.log" | cut -c1-120))"
   # Expected run length = the staged slot's real size in 512-B sectors (1 sector/cluster FS).
   WANT=$(( ($(stat -c %s "$STAGE/heqk8-b.img") + 511) / 512 ))
   check "heqk's own MBR + fat.rs code locates slot B as ONE contiguous run of $WANT sectors (read-only)" \
     "grep -qaE '\\[P15-otafat\\] located HEQK8-B.IMG @ LBA [0-9]+ \\($WANT sectors\\)' '$STAGE/qemu.log'"
-  grep -aF "[P15-otafat]" "$STAGE/qemu.log" | sed 's/^/        /' | head -3
+  { grep -aF "[P15-otafat]" "$STAGE/qemu.log" || true; } | cut -c1-200 | sed 's/^/        /'
   # ADR 0067 L0.1: the three vendor files on p1, read by the device's own FAT code, match the pins of this tree
   check "heqk's own FAT code reads the Wi-Fi vendor files from p1 and they match the kernel's SHA-256 pins" \
     "grep -qaF '[P-fwfiles-fat] PASS' '$STAGE/qemu.log'"
-  grep -aF "[P-fwfiles-fat]" "$STAGE/qemu.log" | cut -c1-200 | sed 's/^/        /' | head -1
+  { grep -aF "[P-fwfiles-fat]" "$STAGE/qemu.log" || true; } | cut -c1-200 | sed 's/^/        /'
 else
   echo "   FAIL  could not build the QEMU check kernel"; FAILS=$((FAILS+1))
 fi
@@ -440,6 +448,7 @@ json.dump({
   "layout": {"p1_fat32": [$P1_START, $P1_SECT], "p2_datavolume_0xda": [$P2_START, $P2_SECT],
              "reserved_zero": [2016, 2048]},
   "slot_sha256": "$(sha256sum "$STAGE/heqk8-a.img" | cut -d' ' -f1)",
+  "boot_loader_sha256": "$(head -c $((2 << 20)) "$STAGE/heqk8-a.img" | sha256sum | cut -d' ' -f1)",
   "slot_a": {"offset": int("${SLOT_A_OFF:-0}"), "length": $(stat -c %s "$STAGE/heqk8-a.img")},
   "wan_file": {"offset": int("${WAN_OFF:-0}"), "length": 512},
   "policy_file": {"offset": int("${POL_OFF:-0}"), "length": 4096},
