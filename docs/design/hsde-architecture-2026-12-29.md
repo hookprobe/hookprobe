@@ -133,7 +133,7 @@ Every event has: `id` (device, start number, counter), `kind`, `schema`, `tenant
 - Tenant and class come from the queue, not from the event. A writer that only infers brings no detection.
 - An event leaves memory only after the save is confirmed.
 - **"At once" has one limit (decided by the operator 2026-12-29):** the first alert, action or sign-in is saved at once. While more follow, all of them are saved together once a second. Without this a flood of alerts could wear out the disk. A power cut then costs at most the last second of them, and only during such a series.
-- Memory: 528 bytes for each slot in the lanes, five kinds and the names that wait together. 1,024 slots are 0.54 MB.
+- Memory: 616 bytes for each slot in the lanes, six kinds and the names that wait together. 1,024 slots are 0.63 MB. (Until 2027-01-02 it was five kinds and 0.54 MB; the sixth is "somebody asked", section 7.)
 
 **Saving the newest events is built too** (`hsde-store::log`, 2026-12-29, on the build host):
 
@@ -335,10 +335,10 @@ The kernel session asked what HSDE reads and what it erases at once. It reads **
 
 | Events in a chapter, at most | Memory | Disk for the year | Bytes an event | Largest single step writes | A round for one device: pages written | Done after |
 |---|---|---|---|---|---|---|
-| 4,096 | 2.5 MB | 211 MB | 17.1 | 17 pages | 288,087 | 51 hours |
-| 8,192 | 3.6 MB | 168 MB | 13.5 | 17 | 105,358 | 26 hours |
-| **16,384** | **4.9 MB** | **151 MB** | **12.2** | **17** | **57,756** | **13 hours** |
-| 65,536 | 14.4 MB | 126 MB | 10.2 | 17 | 37,706 | 3.5 hours |
+| 4,096 | 2.6 MB | 211 MB | 17.1 | 17 pages | 288,087 | 51 hours |
+| 8,192 | 3.7 MB | 168 MB | 13.5 | 17 | 105,358 | 26 hours |
+| **16,384** | **5.0 MB** | **151 MB** | **12.2** | **17** | **57,756** | **13 hours** |
+| 65,536 | 14.5 MB | 126 MB | 10.2 | 17 | 37,706 | 3.5 hours |
 
 - **For a home, 16,384 is the best of these.** The memory is for the chapters, the intake (1,024 slots) and the list of chapters. The log's ring (8,192 pages, 32 MB) comes on top on the disk. A ring of 1,024 pages needs 5% more disk for the chapters and works as well. Questions need their own memory, which is not in it.
 - **Smaller chapters are not cheaper:** the list of all chapters is written with each change, and with 4,096 events it is most of what a round writes.
@@ -494,7 +494,7 @@ the save interval matters more than the packing. Estimate with 26 blocks: every 
 **eMMC.** A block write took about 4 ms on the CM5 (HomePods, 2026-12-21), about 1 MB a second. With each event written twice (newest part,
 then segment) that is a ceiling near 17,000 events a second with nothing else on the disk (estimate). **NVMe is needed for more, and is not measured.**
 
-For a home the first draft's 64 MB is too much. **Target: 16 MB,** with smaller segments (8,192 events). Counted on the build host: 4.9 MB, and 1.1 MB for a question over a year (sections 4 and 5).
+For a home the first draft's 64 MB is too much. **Target: 16 MB,** with smaller segments (8,192 events). Counted on the build host: 5.0 MB, and 1.1 MB for a question over a year (sections 4 and 5).
 
 **Memory, first budget (estimate):**
 
@@ -527,6 +527,16 @@ Whether a CM5 has this beside the model, storage and Wi-Fi is a question to the 
 **Not covered:** somebody who controls the kernel; reading memory of a running device; what a tenant's own admin exports.
 
 **Audit:** who asked what kind of question, for which tenant and time, is an event itself.
+
+**The door is built** (`hsde-trust`, 2027-01-02, on the build host). A person gets a right only from it:
+
+- **The tenant comes from the sign-in.** A question has no field for it.
+- **Roles are those of ADR 0008,** each including the ones before it. A table says which role each kind of event needs, and it begins with "nobody". **Which role may see what is not decided.** Proposed: a viewer sees alerts, actions and connections; an analyst also the names of places; the admin also who signed in and who asked.
+- **No right without a record.** Person, role, form, kinds and time go into the intake before the right is given, refusals too. Without room for the record there is no answer. What was looked for is not recorded, because it can be somebody's address.
+- **The right covers what was asked:** these kinds, this time, and not the devices that the owner has erased.
+- **30 questions a minute for each person, 8 people in the same minute.** The first above that is recorded, not each one, so nobody fills the disk with records or holds the others up. Both numbers are chosen, not measured.
+- Every form of question is tested against two tenants over one log. 35 deliberate faults, all noticed.
+- **Not covered:** a power cut can cost the records of the last minute, as with every ordinary event. Whether the sign-in is genuine is decided before the door. Programs that ask (ADR 0095) have no way in yet.
 **Deletion:** by key, for a tenant. For one person: segments that hold them are written anew without them; until then a mark hides them.
 
 ## 8. Several nodes (Phase 7, outline only)

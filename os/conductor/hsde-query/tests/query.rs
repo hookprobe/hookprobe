@@ -118,6 +118,7 @@ impl Plain {
                 Kind::SignIn => 3,
                 Kind::Flow => 4,
                 Kind::Name => 5,
+                Kind::Question => 6,
             },
             Field::Device => e.device as u64,
             Field::Body(i) => e.body[i as usize] as u64,
@@ -190,7 +191,7 @@ fn filled(r: &mut Rng, ring: u64) -> (Log, Mem, Plain) {
             seq[s] += 1;
             let e = Event {
                 // the second source concludes what it reports, and may bring no detection
-                kind: Kind::ALL[if s == 1 { 1 + r.below(4) } else { r.below(5) } as usize],
+                kind: Kind::ALL[if s == 1 { 1 + r.below(5) } else { r.below(6) } as usize],
                 schema: 1,
                 clock: [Clock::Unknown, Clock::Own, Clock::Network][r.below(10).min(2) as usize],
                 start: 1,
@@ -230,7 +231,7 @@ fn every_answer_equals_the_plain_counter() {
         for _ in 0..60 {
             let tenant = [7, 7, 7, 8, 8, 9][r.below(6) as usize];
             let one = r.below(2) == 0;
-            let k: Vec<Kind> = if one { vec![Kind::ALL[r.below(5) as usize]] } else { Kind::ALL.into_iter().filter(|_| r.below(3) > 0).chain([Kind::Flow]).collect() };
+            let k: Vec<Kind> = if one { vec![Kind::ALL[r.below(6) as usize]] } else { Kind::ALL.into_iter().filter(|_| r.below(3) > 0).chain([Kind::Flow]).collect() };
             let single = k.iter().all(|x| *x == k[0]);
             let i = r.below(8) as u8;
             let tables = [table(&mut r, Field::Device), table(&mut r, if single { Field::Body(i) } else { Field::Device })];
@@ -478,7 +479,7 @@ fn every_pair_equals_the_plain_search() {
         let (log, mut m, mut plain) = filled(&mut r, 60);
         for _ in 0..12 {
             let tenant = 7 + r.below(2) as u16;
-            let mut kind = || [Kind::ALL[r.below(5) as usize]];
+            let mut kind = || [Kind::ALL[r.below(6) as usize]];
             let (ka, kb) = (kind(), kind());
             let i = r.below(8) as u8;
             let tables = [table(&mut r, Field::Device), table(&mut r, Field::Body(i))];

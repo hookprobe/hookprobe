@@ -48,6 +48,9 @@ pub struct Right<'g> {
     kinds: u8,
     sources: u8,
     gone: &'g [u32],
+    /// Only events of this time.
+    from: u64,
+    to: u64,
 }
 
 fn kinds(of: &[Kind]) -> u8 {
@@ -58,13 +61,17 @@ impl<'g> Right<'g> {
     /// `sources`: those that write for this tenant only. Their losses are told; a loss does not say whose it was.
     pub fn new(tenant: u16, of: &[Kind], sources: &[u8]) -> Right<'g> {
         let sources = sources.iter().filter(|s| usize::from(**s) < SOURCES).fold(0, |all, s| all | 1u8 << s);
-        Right { tenant, kinds: kinds(of), sources, gone: &[] }
+        Right { tenant, kinds: kinds(of), sources, gone: &[], from: 0, to: u64::MAX }
     }
     /// The same without these devices of the tenant: **those that the owner has erased, from the moment they ask until the round is done**
     /// ([`hsde_store::round`]). The answer is as if they had never been there; only [`Answer::older_gone`] may still rest on the time of one of
     /// their events. A device that nobody could name has the number 0 and cannot be erased.
     pub fn without(self, gone: &'g [u32]) -> Right<'g> {
         Right { gone, ..self }
+    }
+    /// The same for this time only, `from <= occurred < to`. A question for more is refused; for pairs, the time in which the first of two may lie counts too.
+    pub fn during(self, from: u64, to: u64) -> Right<'g> {
+        Right { from: self.from.max(from), to: self.to.min(to), ..self }
     }
 }
 
@@ -286,7 +293,7 @@ impl<'l, 'a> Source<'l, 'a> {
 pub enum Stop<E> {
     /// The question makes no sense: an empty time, no kind, a field that is none, too many tests, a table that is not in order, no memory.
     Question,
-    /// It asks for a kind that the caller may not see, or a chapter lacks the losses of a source.
+    /// It asks for a kind or a time that the caller may not see, or a chapter lacks the losses of a source.
     Right,
     /// It would read so many pages of chapters and of the log, more than allowed.
     Pages(u64),
@@ -575,6 +582,9 @@ impl<'a> Run<'a> {
     fn new<E>(source: Source<'_, 'a>, right: Right<'a>, from: u64, to: u64, fit: Fit<'a>, rows: Rows<'a>, budget: u64) -> Result<Run<'a>, Stop<E>> {
         if from >= to {
             return Err(Stop::Question);
+        }
+        if from < right.from || to > right.to {
+            return Err(Stop::Right);
         }
         let Source { log, sealed, .. } = source;
         let pages = log.pages();

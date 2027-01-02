@@ -71,7 +71,7 @@ fn both(r: &mut Rng, ring: u64) -> [(Log, Mem); 2] {
             seq[s] += 1 + if r.below(12) == 0 { r.below(4) } else { 0 };
             let clock = [Clock::Unknown, Clock::Own, Clock::Network][r.below(12).min(2) as usize];
             let e = Event {
-                kind: Kind::ALL[if flood { 1 } else { r.below(5) as usize }],
+                kind: Kind::ALL[if flood { 1 } else { r.below(6) as usize }],
                 schema: 1,
                 clock,
                 start,
@@ -375,7 +375,7 @@ fn an_erased_device_is_in_no_answer() {
         for _ in 0..30 {
             let gone: Vec<u32> = (0..1 + r.below(2)).map(|_| 1 + r.below(5) as u32).collect();
             let not: Vec<Test> = gone.iter().map(|d| Test { field: Field::Device, low: u64::from(*d), high: u64::from(*d), not: true }).collect();
-            let kinds: Vec<Kind> = if r.below(2) == 0 { vec![Kind::ALL[r.below(5) as usize]] } else { Kind::ALL.into_iter().filter(|_| r.below(3) > 0).chain([Kind::Flow]).collect() };
+            let kinds: Vec<Kind> = if r.below(2) == 0 { vec![Kind::ALL[r.below(6) as usize]] } else { Kind::ALL.into_iter().filter(|_| r.below(3) > 0).chain([Kind::Flow]).collect() };
             let mut tests = vec![];
             let q = random(&mut r, &mut tests, &kinds, 7);
             let more: Vec<Test> = q.which.tests.iter().chain(&not).copied().collect();
@@ -426,7 +426,7 @@ fn chapters_answer_like_the_log_they_came_from() {
         ends.sort();
         let mut kept = seal(&whole, &mut all, tenant, &ends, [10, 200, MOST][r.below(3) as usize]);
         for _ in 0..30 {
-            let kinds: Vec<Kind> = if r.below(2) == 0 { vec![Kind::ALL[r.below(5) as usize]] } else { Kind::ALL.into_iter().filter(|_| r.below(3) > 0).chain([Kind::Flow]).collect() };
+            let kinds: Vec<Kind> = if r.below(2) == 0 { vec![Kind::ALL[r.below(6) as usize]] } else { Kind::ALL.into_iter().filter(|_| r.below(3) > 0).chain([Kind::Flow]).collect() };
             let mut tests = vec![];
             let q = random(&mut r, &mut tests, &kinds, tenant);
             let (want, a) = ask(&q, &whole, &mut all, None);
@@ -459,7 +459,7 @@ fn chapters_answer_like_the_log_they_came_from() {
         for device in 0..6 {
             let tests = [Test { field: Field::Device, low: device, high: device, not: false }];
             let how = Count { by: [None; 3], sum: None, distinct: None, order: Order::Count };
-            let which = Which { from: 0, to: u64::MAX, kinds: &Kind::ALL[r.below(5) as usize..], tests: &tests };
+            let which = Which { from: 0, to: u64::MAX, kinds: &Kind::ALL[r.below(6) as usize..], tests: &tests };
             let q = Ask { right: Right::new(tenant, &Kind::ALL, &[0, 1]), which, how, side: Side { kinds: &Kind::ALL, tests: &[] }, within: 9, places: 9, budget: 100_000, tables: &[] };
             let (a, b) = (ask(&q, &whole, &mut all, None).0[0].as_ref().unwrap().0, ask(&q, &log, &mut m, Some(&mut less)).0[0].as_ref().unwrap().0);
             assert_eq!(a.events + a.undated + a.above, b.events + b.undated + b.above, "round {round}");
@@ -531,7 +531,7 @@ fn a_question_reads_only_what_it_needs() {
     let flow = Which { kinds: &[Kind::Flow], ..ALL };
     let (of_flow, few) = need(flow);
     let of_all = need(ALL);
-    assert_eq!((of_all.0, of_flow * 5), (all, all), "the other kinds are left out");
+    assert_eq!((of_all.0, of_flow * Kind::ALL.len() as u64), (all, all), "the other kinds are left out");
     assert!(few < of_all.1 && of_all.1 < pages, "{few} {of_all:?} {pages}: nor are all columns read");
     assert!(of_flow >= 2);
     assert_eq!(need(Which { from: 5_000, ..flow }), (0, 0), "too late for any chapter: none is read");
@@ -588,7 +588,7 @@ fn what_does_not_fit_is_refused_or_told() {
     let side = Side { kinds: &[Kind::Flow], tests: &[] };
     let base = Ask { right: Right::new(7, &Kind::ALL, &[0]), which: ALL, how, side, within: 1, places: 9, budget: 100_000, tables: &[] };
     let mut say = |q: &Ask, kept: &mut Kept| ask(q, &log, &mut m, Some(kept)).0.map(|s| s.map(|(a, _)| (a.events, a.damaged, a.older_gone)));
-    let events = 300 * 5;
+    let events = 300 * Kind::ALL.len() as u64;
     let of = |b: &[u8]| Body::open(b).unwrap().segments().map(|s| s.unwrap().events as u64).sum::<u64>();
     let each: Vec<u64> = bodies(&mut kept).iter().map(|b| of(b)).collect();
     assert_eq!(say(&base, &mut kept)[0], Ok((events, 0, false)));
@@ -665,7 +665,7 @@ fn only_what_was_read_counts() {
         let last = start + r.below(end - start);
         let kept = seal(&whole, &mut all, 7, &[1 + r.below(last), last], MOST);
         for _ in 0..12 {
-            let kinds = [Kind::ALL[r.below(5) as usize]];
+            let kinds = [Kind::ALL[r.below(6) as usize]];
             let mut tests = vec![];
             let q = random(&mut r, &mut tests, &kinds, 7);
             for run in 0..3 {
@@ -939,7 +939,7 @@ fn from_the_intake_to_the_disk_and_back() {
                 now += r.below(9);
                 let s = r.below(2) as usize;
                 seq[s] += 1 + u64::from(r.below(15) == 0);
-                let e = Event { kind: Kind::ALL[r.below(5) as usize], schema: 1, clock: Clock::Network, start, seq: seq[s], occurred: base + now, device: r.below(6) as u32, body: std::array::from_fn(|_| r.below(4) as u32 * 5) };
+                let e = Event { kind: Kind::ALL[r.below(6) as usize], schema: 1, clock: Clock::Network, start, seq: seq[s], occurred: base + now, device: r.below(6) as u32, body: std::array::from_fn(|_| r.below(4) as u32 * 5) };
                 for i in &mut i {
                     i.take(&Writer::new(s as u8, 7 + s as u16, true, &Kind::ALL), &e.write(), now);
                 }
@@ -1018,7 +1018,7 @@ fn chapters_that_change_meanwhile() {
         assert_eq!(said.is_err(), table == [Group::default(); 9], "nothing of a part");
         said.map(|a| (a.unwrap().events, a.unwrap().damaged))
     };
-    let all = Ok((300 * 5, 0));
+    let all = Ok((300 * Kind::ALL.len() as u64, 0));
     // steps for the first chapter: as many as come before the first page of the second one
     let long = {
         let mut k = copy(&kept);
