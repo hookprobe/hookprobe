@@ -181,8 +181,8 @@ pub fn host(input: &[u8]) -> Option<&str> {
 }
 
 /// Who sends the first request in `input`, as a proxy in front of the machine says it: the one address in its one `CF-Connecting-IP`. Cloudflare
-/// writes that line itself, over whatever a visitor put there. **Whoever reaches the machine without the proxy can write anything there,** so this is
-/// good for counting and for nothing else: no right may ever follow from it.
+/// refuses a visitor who brings that line along. **Whoever reaches the machine without it, or as another customer of it, can write anything there,** so
+/// this is good for counting and for nothing else: no right may ever follow from it.
 pub fn visitor(input: &[u8]) -> Option<IpAddr> {
     let (_, end) = whole(input)?;
     let mut said = Lines(input.get(..end)).skip(1).filter_map(|l| {
