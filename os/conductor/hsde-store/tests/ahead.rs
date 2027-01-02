@@ -31,6 +31,18 @@ impl Several for Disk {
         Ok(n)
     }
 }
+impl SeveralKeys for Disk {
+    fn several_keys(&mut self, first: u64, out: &mut [Page]) -> Result<usize, ()> {
+        self.asked.push((LOG, first, out.len()));
+        out.iter_mut().for_each(|p| p.fill(0xbb));
+        if self.plain {
+            return Err(());
+        }
+        Ok((first..).zip(out).map_while(|(k, to)| self.log.get(&k).filter(|_| !self.bad.contains(&(LOG, k))).map(|p| *to = *p)).count())
+    }
+}
+/// The log among the things that were asked for.
+const LOG: u64 = u64::MAX;
 impl Shelf for Disk {
     type Error = ();
     fn get(&mut self, thing: u64, page: u64, _: Option<u16>, out: &mut Page) -> Result<Got, ()> {
@@ -62,10 +74,16 @@ impl Shelf for Disk {
 impl Store for Disk {
     type Error = ();
     fn get(&mut self, key: u64, out: &mut Page) -> Result<Got, ()> {
-        self.asked.push((u64::MAX, key, 1));
+        self.asked.push((LOG, key, 1));
+        if self.bad.contains(&(LOG, key)) {
+            return Err(());
+        }
         Ok(self.log.get(&key).map(|p| *out = *p).is_some().into())
     }
     fn put(&mut self, key: u64, page: &Page) -> Result<(), ()> {
+        if self.full {
+            return Err(());
+        }
         self.log.insert(key, *page);
         Ok(())
     }
@@ -78,9 +96,14 @@ fn get<S: Shelf>(s: &mut S, thing: u64, page: u64) -> (Result<Got, S::Error>, Pa
     let mut b = [7; PAGE];
     (s.get(thing, page, Some(1), &mut b), b)
 }
+fn key<S: Store>(s: &mut S, key: u64) -> (Result<Got, S::Error>, Page) {
+    let mut b = [7; PAGE];
+    (s.get(key, &mut b), b)
+}
 fn disk(pages: u64) -> Disk {
     let things = (1..=3).flat_map(|t| (0..pages).map(move |p| ((t, p), [(t * 50 + p) as u8; PAGE]))).collect();
-    Disk { things, ..Disk::default() }
+    let log = (0..=pages).map(|k| (k, [(200 + k) as u8; PAGE])).collect();
+    Disk { things, log, ..Disk::default() }
 }
 
 #[test]
@@ -93,13 +116,31 @@ fn the_same_pages_whatever_happens_in_between() {
     for round in 0..600 {
         let mut plain = disk(20);
         plain.plain = round % 9 == 0;
-        plain.bad = (0..below(4)).map(|_| (1 + below(3), below(20))).collect();
+        plain.bad = (0..below(4)).map(|_| ([1, 2, 3, LOG][below(4) as usize], below(20))).collect();
         let size = below(9) as usize;
         let mut room = vec![[0xee; PAGE]; size];
         let mut a = Ahead::new(plain.clone(), &mut room);
         for step in 0..60 {
             let (thing, page) = (1 + below(4), below(23));
-            match below(20) {
+            match below(30) {
+                20 => {
+                    let b = [below(250) as u8; PAGE];
+                    (plain.full, a.under.full) = (step % 3 == 0, step % 3 == 0);
+                    assert_eq!(Store::put(&mut a, page, &b), Store::put(&mut plain, page, &b));
+                }
+                21 => assert_eq!(Store::commit(&mut a), Store::commit(&mut plain)),
+                22 => {
+                    let b = [below(250) as u8; PAGE];
+                    a.under.log.insert(page, b);
+                    plain.log.insert(page, b);
+                    a.forget();
+                }
+                23 => assert_eq!(key(&mut a, page), key(&mut plain, page), "round {round} step {step}"),
+                24.. => {
+                    for k in page..page + 4 {
+                        assert_eq!(key(&mut a, k), key(&mut plain, k), "round {round} step {step}");
+                    }
+                }
                 0 => {
                     let b = [below(250) as u8; PAGE];
                     (plain.full, a.under.full) = (step % 3 == 0, step % 3 == 0);
@@ -123,7 +164,7 @@ fn the_same_pages_whatever_happens_in_between() {
                     }
                 }
             }
-            assert_eq!(a.under.things, plain.things);
+            assert_eq!((&a.under.things, &a.under.log), (&plain.things, &plain.log));
             assert_eq!(a.under.commits, plain.commits);
         }
     }
@@ -154,12 +195,18 @@ fn what_a_request_brings() {
     assert_eq!([4, 5, 6, 7].map(|p| get(&mut a, 1, p).0), [Ok(Got::Page), Ok(Got::Page), Err(()), Ok(Got::Page)]);
     assert_eq!(a.under.asked, [(1, 4, 8), (1, 6, 8), (1, 6, 1), (1, 7, 8)]);
     a.under.asked.clear();
-    // the list and the log are not read ahead, and the log does not take away what was
+    // the list and the log's head are not read ahead, and do not take away what was
     let mut b = [0; PAGE];
     assert_eq!(Shelf::get(&mut a, 1, 8, None, &mut b), Ok(Got::Page));
-    assert_eq!((Store::put(&mut a, 9, &[1; PAGE]), Store::commit(&mut a), Store::get(&mut a, 9, &mut b), b[0]), (Ok(()), Ok(()), Ok(Got::Page), 1));
-    assert_eq!(get(&mut a, 1, 9).0, Ok(Got::Page));
-    assert_eq!((&a.under.asked[..], a.under.commits), (&[(1, 8, 1), (u64::MAX, 9, 1)][..], 100));
+    assert_eq!((key(&mut a, 0), get(&mut a, 1, 9).0), ((Ok(Got::Page), [200; PAGE]), Ok(Got::Page)));
+    assert_eq!(a.under.asked, [(1, 8, 1), (LOG, 0, 1)]);
+    a.under.asked.clear();
+    // the log: eight keys at once to the ring's end, then again from the first. A chapter's page 9 is not the log's
+    assert_eq!([9, 10, 16, 17, 20, 1, 2].map(|k| key(&mut a, k).1[0]), [209, 210, 216, 217, 220, 201, 202]);
+    assert_eq!(a.under.asked, [(LOG, 9, 8), (LOG, 17, 8), (LOG, 1, 8)]);
+    a.under.asked.clear();
+    assert_eq!((key(&mut a, 21).0, get(&mut a, 1, 2).1[0]), (Ok(Got::Nothing), 52));
+    assert_eq!(a.under.asked, [(LOG, 21, 8), (LOG, 21, 1), (1, 2, 8)]);
     // whatever was changed is read again: a page, a thing, and what a commit may have undone
     let change: [fn(&mut Ahead<Disk>); 4] = [|a| Shelf::put(a, 1, 5, Some(1), &[9; PAGE]).unwrap(), |a| a.remove(1).unwrap(), |a| Shelf::commit(a).unwrap(), |a| a.forget()];
     for (change, then) in change.iter().zip([Ok(Got::Page), Ok(Got::Nothing), Ok(Got::Page), Ok(Got::Page)]) {
@@ -171,6 +218,19 @@ fn what_a_request_brings() {
         assert_eq!((got, a.under.asked[0]), (then, (1, 5, 8)));
         assert!(got == Ok(Got::Nothing) || Some(&page) == a.under.things.get(&(1, 5)));
     }
+    // the same for the log, and for a chapter when the log was changed: both may lie in one volume, and a failed save undoes both
+    let change: [fn(&mut Ahead<Disk>); 4] = [|a| Store::put(a, 5, &[9; PAGE]).unwrap(), |a| Store::commit(a).unwrap(), |a| Shelf::commit(a).unwrap(), |a| a.forget()];
+    for change in change {
+        let mut a = Ahead::new(disk(20), &mut room);
+        assert_eq!(key(&mut a, 4).0, Ok(Got::Page));
+        change(&mut a);
+        a.under.asked.clear();
+        assert_eq!((key(&mut a, 5).1, a.under.asked[0]), (a.under.log[&5], (LOG, 5, 8)));
+        assert_eq!(get(&mut a, 1, 4).0, Ok(Got::Page));
+        change(&mut a);
+        a.under.asked.clear();
+        assert_eq!((get(&mut a, 1, 5).0, a.under.asked[0]), (Ok(Got::Page), (1, 5, 8)));
+    }
     // two are enough, and without memory for two there is nothing to gain
     let mut two = [[0; PAGE]; 2];
     let mut a = Ahead::new(disk(4), &mut two);
@@ -181,5 +241,6 @@ fn what_a_request_brings() {
         let mut a = Ahead::new(disk(4), &mut room);
         assert_eq!([0, 1, 9].map(|p| get(&mut a, 1, p).0), [Ok(Got::Page), Ok(Got::Page), Ok(Got::Nothing)]);
         assert_eq!(a.under.asked, [(1, 0, 1), (1, 1, 1), (1, 9, 1)]);
+        assert_eq!((key(&mut a, 1).0, a.under.asked[3]), (Ok(Got::Page), (LOG, 1, 1)));
     }
 }

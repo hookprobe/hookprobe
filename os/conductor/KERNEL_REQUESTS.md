@@ -1193,3 +1193,16 @@ NanoPi profiles). Nothing changes on a CM5, and nothing is urgent: no such board
    A72 and A53 both give path 1, and the answers are the same on every path.
 4. The worker's trust policy names its target by build, CM5 or QEMU. A third board needs its own value or
    `target::AARCH64_NEON`, which exists. A file packed as `generic` loads everywhere.
+
+## KR-18 — The engine on x86-64 (2027-01-02)
+
+**A note for later, not an approval, and nothing is urgent:** heqk's x86-64 side has no engine worker today. When it gets one:
+
+1. The engine's AVX2 set is path 3 (`conductor_engine_entry::path::AVX2`). `path::for_x86(leaf1_ecx, leaf7_ebx, xcr0)` gives the path for
+   the core that asks. Without AVX2 it is 0, the scalar set, and the answers are the same.
+2. The worker core needs `CR4.OSFXSR`, `CR4.OSXSAVE` and `XCR0` bits 0 to 2 set before that call (only where CPUID has them).
+   `avx-proof` does these steps and shows them one by one.
+3. The 256-bit registers are then state: a core that runs an engine piece must not lose them to another context, and they should be
+   cleared before another program sees them, as the vector registers on Arm.
+4. The engine has to be compiled for a target with vector registers. `x86_64-unknown-none` is soft-float: there `for_x86` always answers 0.
+   `avx-proof/x86_64-bare-hardfloat.json` describes the same bare metal with them; the kernel itself can stay soft-float.

@@ -1046,7 +1046,9 @@ has to change first, or whoever is answered would get in as a start. The kernel 
   the cloud's own network (flow logs) stands outside the machine and does.
 - **Data that leaves inside an answer to a visitor is not seen.** The machine did not begin that connection.
 - **Somebody who uses only permitted places is not odd:** the session behind the setting is all there is to see.
-- **Behind a proxy a sign-in comes from the proxy's address.** Then "from where" says little, until the kernel believes the proxy's header (ADR 0097 A2).
+- **Behind a proxy a sign-in comes from the proxy's address,** and "from where" says little. The line in which the proxy names the visitor's address does not mend that: a program of any other customer of the same
+  proxy can write it (ADR 0097 A2, measured 2027-01-02). It is good enough to count senders of a form, and it is **no evidence of who signed in.** So the record keeps the address that the connection came from. If the other one is ever
+  shown, then beside it and as "the proxy said", never as the source. An owner who wants to know more reaches Mission Control without the proxy.
 - **Mission Control has to say "tried to connect".** A start is no proof that anybody answered.
 - It is in memory only and begins empty after a restart. Keeping it in HSDE falls under A6.4 and its conditions.
 
@@ -1056,7 +1058,8 @@ has to change first, or whoever is answered would get in as a start. The kernel 
 |---|---|---|
 | 1. The table, the reader of frames, the commands (`outtab`, `outstart`, `srvgraph`, proposed version 0) | K-NIR | **Done 2027-01-02**, host only |
 | 2. Is the list in A8.2 whole, and is there one way out? | Kernel | **Yes to both, 2027-01-02** |
-| 2b. The isolated program: `el0-graph` with the feature `server`, in the same window, under a magic of its own. A file of 16,664 bytes, 31 KiB of memory beside stack and IO region | K-NIR | **Built 2027-01-02** for QEMU and the CM5's addresses; never started |
+| 2b. The isolated program: `el0-graph` with the feature `server`, in the same window, under a magic of its own. A file of 16,664 bytes, 31 KiB of memory beside stack and IO region | K-NIR | **Built 2027-01-02** for QEMU and the CM5's addresses; **run in a processor emulator the same day,** never under heqk |
+| 2c. The kernel's half as a library, `neuro_core::outfeed` (15 KiB): the queue, the addresses, what is told again after a reset, `complete`, and the text of the answer (A8.7). The kernel gives it an id for an address and a way to send one command, and calls it in five places | K-NIR | **Done 2027-01-02,** host only |
 | 3. A host for it and the feed, behind a feature of its own, in a test build | Kernel | Asked on 2027-01-02, with the operator's yes |
 | 4. "What your server tried to connect to" in Mission Control (`Outgoing.tsx`, on Observe) | K-NIR | **Built 2027-01-02 against a simulated server;** hidden until a device states `graph_outgoing` |
 | 5. In an image | Operator | A separate decision |
@@ -1065,7 +1068,15 @@ has to change first, or whoever is answered would get in as a start. The kernel 
 connection to an unknown place is there at once, and still there after 100,000 other addresses and 65,535 ports; 100,000 refused sign-ins push out neither a session nor a start; 300,000 damaged frames and as many
 random commands stop nothing. 25 faults were planted one at a time, and a test noticed each. **Not shown:** anything on a real machine, and no time was measured.
 
-### A8.7 · What the page reads (proposed to the kernel session, 2027-01-02)
+**Proof of step 2b** (`os/neuro/el0-graph/run_server.py`, by hand, in no gate): the built program runs in a processor emulator, with only the memory and the rights that the kernel gives it. 882 commands (full tables, sweeps, sign-ins,
+bytes without a meaning) get the library's answer byte for byte, at both addresses. The deepest stack was 13,168 of 32,768 bytes. It refuses another magic and another version, a fault ends as a fault, and nothing is written behind an answer.
+The longest call, 400 access events with the tables full, took 6.3 million instructions; the longest with starts 0.8 million. **That is no time:** an emulator knows nothing of a real processor's speed.
+
+**Proof of step 2c** (`neuro-core/tests/outfeed.rs`): a server that fails at each of its commands is told again what is allowed, and the answer is not complete for 7 days; a start before, while and after a place is allowed is told apart inside one
+beat; 100,000 starts take no address from a record that is still shown; 640 damaged answers end in "no answer" or in a well-formed one. 21 faults were planted: 19 are noticed, and the other two are checks that stand twice. The file
+`tests/outgoing.json` is written by this test and read by the test of the page, so the two sides cannot drift apart.
+
+### A8.7 · What the page reads (proposed to the kernel session, 2027-01-02; written by `outfeed`)
 
 `GET /api/graph/outgoing`, for a signed-in owner. `/api/capabilities` states `"graph_outgoing": true` where the route exists.
 
@@ -1081,7 +1092,8 @@ random commands stop nothing. 25 faults were planted one at a time, and a test n
 - `address`: `null` when the device does not know it any more. `port`: `null` for several ports, and where there is none.
 - `session`: as in `/api/graph/access`, with `source`, the address where it had signed in. Both `null` for a part of heqk.
 - `since`: when the watching began, which is the last start of the machine or of the graph.
-- `complete`: false as soon as a record was pushed out or refused, a declaration found no place, a start could not be told to the graph, or the graph began again.
+- **Times count from the start of the machine** inside the graph and become clock time in the answer. The clock of a cloud machine jumps by decades when it is set for the first time; a sweep on that clock would forget the first minute.
+- `complete`: false, for 7 days, as soon as a record was pushed out or refused, a declaration found no place, a start could not be told to the graph, or the graph began again.
   **The page says "only places that are allowed" for a complete answer alone.** A record that it cannot read makes the answer incomplete, too.
 
 ## State of the work against D10's gates (2026-12-20)

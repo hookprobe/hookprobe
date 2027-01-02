@@ -149,12 +149,17 @@ fn executor(model: [u8; 32]) -> Exec {
     executor_on(model, Simd::SCALAR, None)
 }
 
-/// The fastest kernels this host has (NEON with dot product on an Apple or A76-class core).
+/// The fastest kernels this host has (NEON with dot product on an Apple or A76-class core, AVX2 on x86).
 fn fastest() -> Simd {
     #[cfg(target_arch = "aarch64")]
     if std::arch::is_aarch64_feature_detected!("dotprod") {
         // SAFETY: the feature was detected on this CPU just above.
         return unsafe { Simd::neon_dot() };
+    }
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    if std::arch::is_x86_feature_detected!("avx2") {
+        // SAFETY: the host has AVX2, and its OS enables the registers (the macro checks both).
+        return unsafe { Simd::avx2() };
     }
     Simd::SCALAR
 }
@@ -909,7 +914,7 @@ mod entry {
         assert!(refused_with(unsafe { ee::engine_infer_kept(args.as_ptr(), std::ptr::null_mut()) }, ee::code::NULL));
     }
 
-    /// Every kernel set this host has, the slowest first. Only one where there is no NEON (the x86 machines of CI).
+    /// Every kernel set this host has, the slowest first: on the x86 machines of CI the scalar one and AVX2.
     fn paths() -> Vec<u32> {
         let mut p = vec![ee::path::SCALAR];
         if cfg!(all(target_arch = "aarch64", target_feature = "neon")) {
@@ -917,6 +922,10 @@ mod entry {
         }
         if fastest().is_neon() {
             p.push(ee::path::SDOT);
+        }
+        #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+        if std::arch::is_x86_feature_detected!("avx2") {
+            p.push(ee::path::AVX2);
         }
         p
     }
@@ -1008,7 +1017,7 @@ mod entry {
         refuse!("a region that is not a bundle", ee::code::MODEL, model: &bent);
         refuse!("another context than the tables were made for", ee::code::MODEL, limits: Limits { max_ctx: CTX as u32 * 2, ..LIMITS });
         refuse!("an answer bound out of range", ee::code::LIMITS, limits: Limits { max_answer: ee::MAX_ANSWER_LIMIT + 1, ..LIMITS });
-        refuse!("a kernel set no build has", ee::code::KERNELS, path: 3);
+        refuse!("a kernel set no build has", ee::code::KERNELS, path: 4);
         refuse!("bytes that are not a prompt", conductor_p0::code::PROMPT, window: &[0xA5; 64]);
         assert!(result[HEADER..].iter().all(|b| *b == 0), "a refusal writes no answer");
 

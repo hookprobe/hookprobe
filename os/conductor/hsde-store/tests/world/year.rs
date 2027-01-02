@@ -3,7 +3,7 @@
 //! recorded one (30 devices, 33,900 events a day, about 330 new places a day); its events are made up. **The seal here only marks a page, it does not encrypt:** pages are counted, and
 //! the cipher's time on a CM5 comes from the kernel's figures.
 #![allow(dead_code)]
-use hsde_store::ahead::Several;
+use hsde_store::ahead::{Several, SeveralKeys};
 use hsde_store::catalogue::*;
 use hsde_store::intake::*;
 use hsde_store::keeper::*;
@@ -60,6 +60,15 @@ impl Disk {
 impl Several for Disk {
     fn several(&mut self, thing: u64, first: u64, out: &mut [Page]) -> Result<usize, ()> {
         let of = self.pages.range((true, thing, first)..=(true, thing, u64::MAX)).zip(first..).take_while(|(p, at)| p.0.2 == *at);
+        let n = out.iter_mut().zip(of).map(|(to, (p, _))| *to = **p.1).count();
+        self.n.got += n as u64;
+        self.n.asked += 1;
+        Ok(n)
+    }
+}
+impl SeveralKeys for Disk {
+    fn several_keys(&mut self, first: u64, out: &mut [Page]) -> Result<usize, ()> {
+        let of = self.pages.range((false, first, 0)..=(false, u64::MAX, 0)).zip(first..).take_while(|(p, at)| p.0.1 == *at);
         let n = out.iter_mut().zip(of).map(|(to, (p, _))| *to = **p.1).count();
         self.n.got += n as u64;
         self.n.asked += 1;

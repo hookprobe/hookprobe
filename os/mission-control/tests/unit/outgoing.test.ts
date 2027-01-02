@@ -2,6 +2,7 @@
 // Unit tests for src/store/outgoing.ts: the route's answer read defensively, and its sentences.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { expectedText, oddText, parseOutgoing, setByText, summary } from '../../src/store/outgoing.ts';
 
 // The format of ADR 0089 A8.7. Addresses from the ranges for documentation.
@@ -57,4 +58,14 @@ test('without a clock there is no time', () => {
   assert.deepEqual([v.odd[0].first, v.odd[0].last, v.since], [0, 0, 0]);
   assert.equal(parseOutgoing({}), null);
   assert.equal(parseOutgoing(null), null);
+});
+
+// Written by the kernel's half of the graph (`neuro_core::outfeed`, its test `the_answer_is_the_one_that_the_page_reads`).
+test('the answer that the library writes is read whole', () => {
+  const v = parseOutgoing(JSON.parse(readFileSync(new URL('../../../neuro/neuro-core/tests/outgoing.json', import.meta.url), 'utf8')))!;
+  assert.deepEqual([v.complete, v.since], [true, T + 1]);
+  assert.deepEqual(v.odd.map(oddText), ['Tried 203.0.113.66, port 4444, 2 times', ...[1, 2, 3, 4].map((p) => `Tried 203.0.113.67, port ${p}, once`),
+    'Tried 203.0.113.67, several ports, once', 'Tried 203.0.113.68, by another kind of connection (IP protocol 47), once', 'Sent something that could not be read, once']);
+  assert.deepEqual(v.expected.map(expectedText), ['The time: 198.51.100.1, port 123 (UDP), once', 'Your alert hook: 203.0.113.7, port 443, once']);
+  assert.equal(setByText(v.expected[1]), 'Set in session 1a2b3c4d, signed in from 192.0.2.9');
 });

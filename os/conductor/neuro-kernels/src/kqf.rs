@@ -228,7 +228,7 @@ pub fn group_reference(kind: Kq, grp: &[u8], x: &Act, wexp: i32, out: &mut [i64;
     true
 }
 
-/// One group against `xs.len()` columns: NEON when there is one, else the scalar form.
+/// One group against `xs.len()` columns: NEON or AVX2 when there is one, else the scalar form.
 fn groups(simd: Simd, kind: Kq, grp: &[u8], xs: &[Act], ks: &[i32; MAX_BATCH], out: &mut [[i64; 4]; MAX_BATCH]) {
     #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
     if simd.is_neon() {
@@ -241,6 +241,17 @@ fn groups(simd: Simd, kind: Kq, grp: &[u8], xs: &[Act], ks: &[i32; MAX_BATCH], o
                 (Kq::Q6K, [x], Some(o)) if simd.lone() => of_set!(simd, group_q6k_lone(grp.as_ptr(), x, ks[0], simd.lookahead(), o)),
                 (Kq::Q4K, _, _) => of_set!(simd, group_q4k(grp.as_ptr(), xs, ks, simd.lookahead(), out)),
                 (Kq::Q6K, _, _) => of_set!(simd, group_q6k(grp.as_ptr(), xs, ks, simd.lookahead(), out)),
+            }
+        };
+        return;
+    }
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    if simd.is_avx2() {
+        // SAFETY: as above, with the token's promise of AVX2.
+        unsafe {
+            match kind {
+                Kq::Q4K => avx2::group_q4k(grp.as_ptr(), xs, ks, out),
+                Kq::Q6K => avx2::group_q6k(grp.as_ptr(), xs, ks, out),
             }
         };
         return;
@@ -629,3 +640,8 @@ mod neon {
 #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
 #[path = "kqf_plain.rs"]
 mod plain;
+
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+#[path = "kqf_avx2.rs"]
+#[allow(clippy::indexing_slicing)] // arrays of constant length, indices below constants
+mod avx2;

@@ -440,6 +440,11 @@ fn neon_gives_the_scalar_logits_and_cache_exactly() {
         // SAFETY: the host has NEON and DotProd, and FP/SIMD is on in a hosted process.
         sets.push(unsafe { Simd::neon_dot() });
     }
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    if std::arch::is_x86_feature_detected!("avx2") {
+        // SAFETY: the host has AVX2, and its OS enables the registers (the macro checks both).
+        sets.push(unsafe { Simd::avx2() });
+    }
     let rope = build::rope_neox_table(D.max_ctx, D.head_dim, THETA);
     let b = build_model(23);
     let ls = layers(&b);
@@ -475,6 +480,11 @@ fn the_packed_model_gives_the_gguf_models_logits_and_cache_exactly() {
     if std::arch::is_aarch64_feature_detected!("dotprod") {
         // SAFETY: the host has NEON and DotProd, and FP/SIMD is on in a hosted process.
         sets.push(unsafe { Simd::neon_dot() });
+    }
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    if std::arch::is_x86_feature_detected!("avx2") {
+        // SAFETY: the host has AVX2, and its OS enables the registers (the macro checks both).
+        sets.push(unsafe { Simd::avx2() });
     }
     let rope = build::rope_neox_table(D.max_ctx, D.head_dim, THETA);
     let b = build_model(29);
@@ -596,6 +606,11 @@ fn the_cheaper_product_gives_one_answer_however_it_is_computed_and_stays_near_th
     if std::arch::is_aarch64_feature_detected!("dotprod") {
         // SAFETY: the host has NEON and DotProd, and FP/SIMD is on in a hosted process.
         sets.push(unsafe { Simd::neon_dot() });
+    }
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    if std::arch::is_x86_feature_detected!("avx2") {
+        // SAFETY: the host has AVX2, and its OS enables the registers (the macro checks both).
+        sets.push(unsafe { Simd::avx2() });
     }
     let rope = build::rope_neox_table(D.max_ctx, D.head_dim, THETA);
     let b = build_model(41);
