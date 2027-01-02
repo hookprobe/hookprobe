@@ -150,7 +150,8 @@ fn a_website_is_shown_under_its_first_name() {
         assert!(a.bytes == 0 && !a.added && a.form.is_none() && a.keep == (a.used > 0) && (a.used == 0 || a.used == request.len()));
         let head = std::str::from_utf8(&out[..a.head]).unwrap().to_owned();
         assert!(head.starts_with(&format!("HTTP/1.1 {} ", a.status)) && head.ends_with("\r\n\r\n") && head.matches("\r\n\r\n").count() == 1, "{head}");
-        assert!(a.status != 301 || head.contains(LINES), "{head}");
+        // asked again each time: with another order of the names, a browser that kept the old answer would go back and forth
+        assert!(a.status != 301 || (head.contains(LINES) && head.contains("\r\nCache-Control: public, max-age=0, ")), "{head}");
         let to = head.lines().find_map(|l| l.strip_prefix("Location: ")).map(str::to_owned);
         Some((a.status, to, a.keep))
     };
