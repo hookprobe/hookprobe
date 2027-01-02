@@ -513,6 +513,7 @@ fn a_program_that_fell_over_knows_of_no_connection() {
     p.falls = 1000;
     while net.closed == 0 {
         b.beats(1, &mut net, &mut p);
+        assert!(b.ms < 60_000);
     }
     assert_eq!((b.w.why(), &b.told[..]), ("the connector failed", &[(1, None)][..]));
     (p.falls, p.calls) = (0, vec![]);
@@ -546,4 +547,32 @@ fn the_side_in_the_program_keeps_to_the_rules() {
     let n = Told::Opened { random: &[9; 32], setting: b"" }.write(1, &mut b).unwrap();
     let n = side.call(CMD_LINE, &b[..n], &mut out).unwrap();
     assert_eq!((out[0], &out[9..n]), (OVER, &b"no password is set"[..]));
+}
+
+#[test]
+fn what_the_owner_enters_anew_is_tried_at_once() {
+    // the other side is not there, so the pause has grown to minutes
+    let (mut b, mut net, mut p) = (Bench::new(), Far1::new(5), Honest::new(0, 0));
+    net.shut = true;
+    while net.closed < 8 {
+        b.beats(1, &mut net, &mut p);
+        assert!(b.ms < 3_600_000);
+    }
+    b.beats(200, &mut net, &mut p);
+    assert_eq!(net.opened, 8, "it waits");
+    b.w.stop(&mut net, &mut |_, _| ());
+    b.beats(3, &mut net, &mut p);
+    assert_eq!(net.opened, 9, "the new one is tried at once");
+    // and the pause behind it is the shortest again
+    let t = b.ms;
+    while net.opened < 10 {
+        b.beats(1, &mut net, &mut p);
+        assert!(b.ms < t + OPEN_MS + PAUSE_MS + 300);
+    }
+    // also when the connection stood: its end was no failure
+    let (mut b, mut net, mut p) = up();
+    b.w.stop(&mut net, &mut |_, _| ());
+    assert_eq!((b.w.why(), b.w.time(b.ms)), ("switched off", None));
+    b.beats(3, &mut net, &mut p);
+    assert_eq!(net.opened, 2);
 }

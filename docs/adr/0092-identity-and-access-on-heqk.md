@@ -166,7 +166,8 @@ What a breach of the database or the connector must not achieve, and what preven
 | Sign in with stolen data | Only the public half of a passkey is stored, and no password |
 | Delete or withhold records | **Not prevented.** Nobody gets in who should not; people may be kept out until the backup is back. It raises an alert |
 
-- **Deleting a customer** destroys their key, which makes every copy unreadable, backups included.
+- **Deleting a customer** destroys their key, which makes every copy unreadable, backups included. *(2027-01-02:)* once there is a nightly copy for a lost data
+  disk (ADR 0097 A3), it holds these keys too, so a deletion is final when the database's backups have expired.
 - **Deleting one person.** The chain is never changed, so it holds numbers, roles and keys, and no names. Names and addresses are kept
   apart, one sealed record per person, which can be replaced and deleted. The database's backups keep a deleted name until they expire,
   so how long backups live is the longest time a deletion takes. The connector can delete a name and never a change. A thief of the
