@@ -252,3 +252,48 @@ A visitor can write to the owner of the website. heqk sends no e-mail: the messa
 
 **How it is proven so far:** host tests cut the power at every write and every flush, with any part of what was not flushed on the disk, for the messages and for the key pair; the three examples of the X-Wing draft (version 10)
 come out the same; a fuzz target reads any form, any word of the reader and any store.
+
+## A3. The day on which the data disk is lost (operator, 2027-01-02)
+
+**Status:** the operator has approved the recovery file, and that the nightly copy also holds the customers' keys and the data of installed programs. How, below, is the software factory's
+proposal. **Built:** the three requests with which pieces of a copy go to the database, are read and are deleted (`os/kernel/idstore`). **Not built:** everything else.
+
+**Why.** The messages of A2 are closed for a key whose private half is closed under the owner key **and the root secret**. The root secret lies on the data disk (A1). So a sealed copy of the
+messages kept elsewhere could be opened by nobody once the disk is gone. The same holds for the key of each customer (ADR 0092 D9) and for what an installed program keeps (ADR 0095 D2).
+
+| | |
+|---|---|
+| The recovery key | A key pair (X-Wing, as in A2), made in the owner's browser at the set-up. **The owner saves the private half as a file. heqk never gets it,** except on the day it is needed |
+| The public half | Goes to the machine with the owner key as proof, and lies there under a MAC from the root secret, as the public half of A2 |
+| Each night | heqk seals the contact messages, the customers' keys and the programs' blocks for the public half, and puts them into the database in pieces of at most 5,240 bytes |
+| Whole or not | Each copy is a set of its own. Piece 0 is written last and names the number of pieces and the digest over all. A set without it does not count. The older set is deleted once the newer one was read back whole, and not before |
+| After a loss | A new machine with a new root secret and the same database. The owner gives the file, once. What comes back is sealed anew with the new secret |
+| What the owner sees | How old the last whole copy is. Without a recovery key Mission Control says so, and goes on saying it |
+
+**What stays out of the copy:** the evidence graph, the event store, and the note of who was erased from them (ADR 0089). They promise that an erased device is gone within 28 days, and a copy in a database
+with backups of its own could break that. After a loss they begin empty.
+
+**The request** (`/api/recovery`; a machine without it shows nothing). Written down so that the page and the kernel can be built at the same time:
+
+| | |
+|---|---|
+| `GET` | `set`, `public_sha256` (64 digits, or `null`), `since` (seconds since 1970); `copy`: `state` (`none`, `waiting`, `running`, `whole`), `at` and `public_sha256` of the last whole copy, `why` it waits; `back`: `null`, or `done` and `of` in pieces while a copy is brought back, and `why` it stopped |
+| `op=set` | `public`: the 1,216 bytes in base64url without padding, 1,622 letters. `instead`: the `public_sha256` that it takes the place of, empty if there is none. Another one is refused, so that two windows do not overwrite each other |
+| `op=remove` | No copies from now on, and the ones in the database are deleted at once. Also the way for an owner whose file somebody else has: remove, then set a new one |
+| `op=back` | `secret`: the 32 bytes of the file, 64 digits. Only on a machine that has no message, no customer and no program's data. heqk opens the copy with it, wipes it, and goes on with the same public half |
+| Every `op` | Needs `owner_key` |
+
+- **The first copy begins at once** when a key is set, not in the following night. Until it is whole, the older copy stays, and the older file opens it. `copy.public_sha256` says which file that is.
+- **The owner can try the file at any time,** and the page does it alone: it makes the public half from the file and compares its SHA-256. Nothing leaves the browser.
+- **The file leaves the browser in one case only:** `op=back`, over the machine's own TLS.
+
+**What it does not do**
+
+- **Up to a day is lost,** and the sign-in of a customer whose list is newer than the copy of its note raises the alarm of D9. That is meant so: an old note must never let anybody in who was removed.
+- **Deleting a customer is final later than before.** ADR 0092 D9 says that destroying the key makes every copy unreadable, backups included. Now the key is in the copy too. heqk deletes it there the
+  same night, and the database's own backups keep it until they expire. So how long those backups live is the longest time a deletion takes. The notice about privacy has to say that number.
+- **Whoever has the file and can read the database reads everything in the copy.** The two must never lie in one place. The file alone opens nothing, and the database alone opens nothing.
+- **A lost file cannot be replaced from the copy.** The owner makes a new pair, and the next night's copy is for the new one.
+
+**Gates:** a copy broken off at every piece never counts; a changed, a missing and an exchanged piece are noticed; a set for another recovery key does not open; a round on a machine with a new root secret
+brings back every message, every key and every block.

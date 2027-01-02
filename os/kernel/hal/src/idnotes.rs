@@ -39,6 +39,9 @@ const LAST: u64 = (NOTE / 512) as u64;
 /// A customer's number. All zero is nobody's.
 pub type Customer = [u8; 16];
 const NOBODY: Customer = [0; 16];
+/// Not a customer but the machine itself: what its owner entered for the connection to the database ([`crate::lineset`]). It is
+/// kept like a note, and [`Notes::customers`] leaves it out. No customer gets this number: theirs is the beginning of a hash.
+pub const LINE: Customer = *b"heqk: line addr\0";
 
 /// Seals `copy[..NOTE]`. `named` is sealed too, and has to be the same to open it. The first 40 bytes of the tail are the seal's.
 /// The nonce has to be a fresh random one each time: after a power cut the same version is written again with other bytes.
@@ -117,7 +120,10 @@ impl Notes {
     }
 
     pub fn customers(&self) -> impl Iterator<Item = &Customer> {
-        self.places.iter().filter_map(|p| if let Place::Of(c) = p { Some(c) } else { None })
+        self.places.iter().filter_map(|p| match p {
+            Place::Of(c) if *c != LINE => Some(c),
+            _ => None,
+        })
     }
 
     fn place(&self, who: &Customer) -> Option<usize> {
@@ -215,13 +221,19 @@ impl Notes {
         if matches!(self.copy(dev, key, place, to, page)?, Some((r, true)) if r.version == t.version && page[..note.len()] == *note) { Ok(()) } else { Err(BlockErr::Io) }
     }
 
-    /// The customer is gone, for good. The older copy goes first, so that a power cut leaves the newest note or none.
+    /// The customer is gone, for good, and what was sealed is overwritten too: the key that opens it stays on this machine. The older
+    /// copy goes first, and of each its tail, so that a power cut leaves the newest note or none. After a cut the sealed bytes of a
+    /// copy without a tail may still be there, until the place is used again.
     pub fn erase<D: BlockDev + ?Sized>(&mut self, dev: &mut D, who: &Customer) -> Result<(), BlockErr> {
         let Some(place) = self.place(who) else { return Ok(()) };
         let version = |t: Option<Tail>| t.map_or(0, |t| t.version);
         let first = u64::from(version(self.tail(dev, place, 0)?) > version(self.tail(dev, place, 1)?));
         for copy in [first, 1 - first] {
             dev.write_block(self.sector(place, copy) + LAST, &[0; 512])?;
+            dev.flush()?;
+            for k in 0..LAST {
+                dev.write_block(self.sector(place, copy) + k, &[0; 512])?;
+            }
             dev.flush()?;
         }
         self.places[place] = Place::Free;

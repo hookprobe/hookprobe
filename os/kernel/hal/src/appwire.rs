@@ -102,6 +102,10 @@ impl<const Q: usize, const B: usize, const OUT: usize> Wire<Q, B, OUT> {
         if let Some(asker) = self.line.shut(ms) {
             answer(asker, None);
         }
+        self.clean(why);
+    }
+
+    fn clean(&mut self, why: &str) {
         self.because(why);
         // what stands there may be a page of somebody's record
         self.out.fill(0);
@@ -110,7 +114,11 @@ impl<const Q: usize, const B: usize, const OUT: usize> Wire<Q, B, OUT> {
 
     /// The program is taken away or switched off, or the owner has entered something else: everybody who waits hears "no".
     pub fn stop(&mut self, net: &mut impl Net, answer: &mut impl FnMut(u32, Option<&[u8]>)) {
-        self.end(0, net, answer, "switched off");
+        net.close();
+        if let Some(asker) = self.line.anew() {
+            answer(asker, None);
+        }
+        self.clean("switched off");
         while let Some(asker) = self.line.given_up(u64::MAX) {
             answer(asker, None);
         }

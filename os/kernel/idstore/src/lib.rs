@@ -17,6 +17,10 @@
 //! added to and read like the changes, and the database deletes what is older than a year. The connector does not understand the changes: whoever takes it over can hide or damage them, which
 //! heqk notices when it reads (`os/kernel/idlog`). It sees numbers, sizes and times, and no content.
 //!
+//! A third list is for the day on which a machine's data disk is lost (decided by the operator, 2027-01-02): the nightly copy of what the machine cannot make
+//! again, in pieces, sealed for a key that only the owner has. Here the connector may also delete, so that what was deleted on the machine goes here too.
+//! A copy is a set of its own. The pieces are numbered from 1, and piece 0 is written last and says how many there are: without it a set is not whole.
+//!
 //! `no_std`, no allocation, no panic.
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
@@ -36,6 +40,10 @@ pub const MAX_RECORD: usize = 5248;
 pub const MAX_NAME: usize = 512;
 /// Longest entry of the record of who did what, sealed.
 pub const MAX_ENTRY: usize = 2048;
+/// Longest piece of a copy. With its number in front it is as long as a record, so it fits into a page.
+pub const MAX_PIECE: usize = MAX_RECORD - 8;
+/// So many pieces one [`Request::DropPieces`] deletes at most.
+pub const DROPPED: u64 = 200;
 /// Longest request, before sealing.
 pub const MAX_REQUEST: usize = 1 + 16 + 8 + MAX_RECORD;
 /// Longest reply, before sealing. Three records of full length, or some sixty ordinary ones.
@@ -64,6 +72,13 @@ pub enum Request<'a> {
     /// The entries of the record from this number on, as many as fit. Each entry of the page is [`numbered`]. The first may
     /// have a higher number, because old ones are deleted.
     Logged { tenant: [u8; 16], from: u64 },
+    /// Keep this piece of a copy.
+    Piece { set: [u8; 16], number: u64, piece: &'a [u8] },
+    /// The pieces of a copy from this number on, as many as fit. Each entry of the page is [`piece`].
+    Pieces { set: [u8; 16], from: u64 },
+    /// Delete the pieces of a copy that have numbers below this one, [`DROPPED`] at most. Above them nothing is touched, so the caller goes up in steps.
+    /// Backups of the database keep them until they are deleted.
+    DropPieces { set: [u8; 16], below: u64 },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -106,6 +121,16 @@ pub fn numbered(entry: &[u8]) -> Option<(u64, &[u8])> {
     entry_fits(sealed).then_some((u64::from_be_bytes(*number), sealed))
 }
 
+/// An entry of a page of a copy: its number, and the sealed piece.
+pub fn piece(entry: &[u8]) -> Option<(u64, &[u8])> {
+    let (number, sealed) = entry.split_first_chunk::<8>()?;
+    piece_fits(sealed).then_some((u64::from_be_bytes(*number), sealed))
+}
+
+fn piece_fits(piece: &[u8]) -> bool {
+    (1..=MAX_PIECE).contains(&piece.len())
+}
+
 fn entry_fits(entry: &[u8]) -> bool {
     (1..=MAX_ENTRY).contains(&entry.len())
 }
@@ -143,6 +168,9 @@ impl<'a> Request<'a> {
             Request::Log { tenant, number, entry } => (6, tenant, number, Some(entry).filter(|e| entry_fits(e))?),
             Request::LastLogged { tenant } => (7, tenant, 0, &[]),
             Request::Logged { tenant, from } => (8, tenant, from, &[]),
+            Request::Piece { set, number, piece } => (9, set, number, Some(piece).filter(|p| piece_fits(p))?),
+            Request::Pieces { set, from } => (10, set, from, &[]),
+            Request::DropPieces { set, below } => (11, set, below, &[]),
         };
         let mut o = Out { buf, len: 0 };
         o.put(&[kind])?;
@@ -166,6 +194,9 @@ impl<'a> Request<'a> {
             6 if entry_fits(record) => Some(Request::Log { tenant, number, entry: record }),
             7 if record.is_empty() && number == 0 => Some(Request::LastLogged { tenant }),
             8 if record.is_empty() => Some(Request::Logged { tenant, from: number }),
+            9 if piece_fits(record) => Some(Request::Piece { set: tenant, number, piece: record }),
+            10 if record.is_empty() => Some(Request::Pieces { set: tenant, from: number }),
+            11 if record.is_empty() => Some(Request::DropPieces { set: tenant, below: number }),
             _ => None,
         }
     }
@@ -275,7 +306,8 @@ mod tests {
         let mut b = [0; MAX_REQUEST];
         for q in [Request::Add { tenant: t, number: u64::MAX, record: &[1; MAX_RECORD] }, Request::Add { tenant: t, number: 1, record: &[1] }, Request::Read { tenant: t, from: 9 },
                   Request::SetName { tenant: t, person: 3, name: &[1; MAX_NAME] }, Request::DropName { tenant: t, person: 3 }, Request::Names { tenant: t, from: 1 },
-                  Request::Log { tenant: t, number: 4, entry: &[1; MAX_ENTRY] }, Request::LastLogged { tenant: t }, Request::Logged { tenant: t, from: 8 }] {
+                  Request::Log { tenant: t, number: 4, entry: &[1; MAX_ENTRY] }, Request::LastLogged { tenant: t }, Request::Logged { tenant: t, from: 8 },
+                  Request::Piece { set: t, number: 0, piece: &[1; MAX_PIECE] }, Request::Pieces { set: t, from: 7 }, Request::DropPieces { set: t, below: 200 }] {
             let n = q.encode(&mut b).unwrap();
             assert_eq!(Request::decode(&b[..n]), Some(q));
             for cut in 0..25.min(n) {
@@ -300,10 +332,19 @@ mod tests {
         assert_eq!(numbered(&[0, 0, 0, 0, 0, 0, 1, 2, 9]), Some((258, &[9][..])));
         assert_eq!(numbered(&[0; 7]), None);
         assert_eq!(Request::decode(&[&[7][..], &[1; 24]].concat()), None);
-        for kind in [2, 4, 5, 7, 8] {
+        for p in [&[][..], &[1; MAX_PIECE + 1]] {
+            assert_eq!(Request::Piece { set: t, number: 3, piece: p }.encode(&mut b), None);
+            assert_eq!(Request::decode(&[&[9][..], &[0; 24], p].concat()), None);
+            assert_eq!(piece(&[&[0; 8], p].concat()), None);
+        }
+        // the longest one fits into a page, and comes out of it again
+        let longest = [&[0, 0, 0, 0, 0, 0, 1, 2][..], &[1; MAX_PIECE]].concat();
+        assert_eq!(piece(&longest), Some((258, &[1; MAX_PIECE][..])));
+        assert!(PageBuilder::new(&mut b).unwrap().add(&longest));
+        for kind in [2, 4, 5, 7, 8, 10, 11] {
             assert_eq!(Request::decode(&[&[kind][..], &[0; 25]].concat()), None);
         }
-        for kind in [0, 9] {
+        for kind in [0, 12] {
             assert_eq!(Request::decode(&[&[kind][..], &[0; 24]].concat()), None);
         }
         for r in [Reply::Kept, Reply::Taken, Reply::Gap, Reply::Unavailable] {
@@ -350,13 +391,13 @@ mod tests {
         let mut x = 0x9e37_79b9_7f4a_7c15u64;
         let mut b = [0; MAX_REPLY];
         let (mut requests, mut replies) = (0, 0);
-        for _ in 0..200_000 {
+        for round in 0..400_000 {
             let mut v = vec![];
             for _ in 0..x % 9 {
                 x ^= x << 13;
                 x ^= x >> 7;
                 x ^= x << 17;
-                v.extend(x.to_be_bytes().map(|b| if b < 160 { b % 9 } else { b }));
+                v.extend(x.to_be_bytes().map(|b| if b < 160 { b % [9, 12][round % 2] } else { b }));
             }
             x = x.wrapping_add(1);
             if let Some(q) = Request::decode(&v) {

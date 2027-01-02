@@ -247,6 +247,14 @@ impl<const Q: usize, const B: usize> Line<Q, B> {
         self.done(with)
     }
 
+    /// [`Self::shut`], and the next opening comes at once and with the shortest pause behind it: the owner has entered something else,
+    /// so what failed before says nothing about it.
+    pub fn anew(&mut self) -> Option<u32> {
+        let asker = self.shut(0);
+        (self.at, self.pause) = (At::Shut { from: 0 }, PAUSE_MS);
+        asker
+    }
+
     /// Has it taken too long to open, to be ready, or to answer? Then close it and say [`Self::shut`].
     pub fn too_slow(&self, now: u64) -> bool {
         match self.at {
