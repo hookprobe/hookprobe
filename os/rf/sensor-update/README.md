@@ -27,6 +27,11 @@ At every start (`at_start`), from what is stored and what the verifier found in 
    offered and has never been kept.
 4. Otherwise the recovery image is.
 
+`at_start` is given what the verifier found in both slots. `at_start_asking` takes the same decision and asks about a slot
+only when it turns on it, at most once each, because a signature check is slow. A test holds the two to each other over
+every small state. Neither says that the image in the other slot is damaged: `at_start` has no report for that, and
+`at_start_asking` does not look.
+
 While running: an offer below the floor is refused, and any offer while a trial runs
 (`offer`); a new image is only ever written to the slot that is not kept, and before its
 first byte is written that slot is marked as holding nothing proven (`receive`, then
