@@ -192,8 +192,6 @@ const OP_SECOND: u8 = 0x83;
 struct Done {
     sent: [u8; 32],
     change: [u8; 32],
-    /// This session ends when it is written.
-    ends: Option<Token>,
 }
 
 /// What a browser is in the middle of. Each part has an end.
@@ -808,7 +806,7 @@ impl Desk {
                 t.s(WAITS);
                 return Ok(Cookie::Stays);
             }
-            return self.is_done(iam, done);
+            return Self::is_done(iam, done);
         }
         // What was asked for decides which proof it needs, and not what the request brings along.
         let asked = v.asked.ok_or(Out::Refused)?;
@@ -827,7 +825,7 @@ impl Desk {
                 }
             }, out)
         };
-        // Whoever was late with the list was only a viewer, so that session ends when they are an admin again.
+        // Whoever was late with the list was only a viewer, so that session ends as soon as they have confirmed it.
         let late = asked.op == OP_REVIEW && inside.is_some_and(|i| iam.people(&i.0, now.alone).confirmed.is_some_and(|c| a.clock.saturating_sub(c) >= REVIEW));
         // without the old key, whoever has asked for the new one has it, and not whoever lets it count
         let renews = asked.op == OP_NEW_OWNER && inside.is_some_and(|i| asked.owner || self.asked_by_me(iam, &i.0));
@@ -848,7 +846,7 @@ impl Desk {
         if second == 1 {
             if asked.op == OP_ASK_OWNER {
                 let v = self.visit(a)?;
-                (v.done, v.asked) = (Some(Done { sent, change: asked.digest, ends: None }), None);
+                (v.done, v.asked) = (Some(Done { sent, change: asked.digest }), None);
                 t.s(WAITS);
                 return Ok(Cookie::Stays);
             }
@@ -864,7 +862,10 @@ impl Desk {
             self.new.come(&a.address, a.up);
             iam.s.keep(&home);
         }
-        let done = Done { sent, change, ends: inside.filter(|_| late).map(|i| i.0) };
+        if let Some((token, _)) = inside.filter(|_| late) {
+            self.end(iam.s, a, &home, &token);
+        }
+        let done = Done { sent, change };
         let v = self.visit(a)?;
         (v.done, v.asked, v.owner) = (Some(done), None, None);
         if let Some((token, _)) = inside.filter(|_| renews) {
@@ -879,18 +880,15 @@ impl Desk {
                 self.withdraw(iam, browser, address);
             }
         }
-        self.is_done(iam, done)
+        Self::is_done(iam, done)
     }
 
     /// Is this change written, and on record?
-    fn is_done<S: Service>(&mut self, iam: &mut Iam<S>, done: Done) -> Res<Cookie> {
+    fn is_done<S: Service>(iam: &mut Iam<S>, done: Done) -> Res<Cookie> {
         match iam.written(&done.change)? {
             3 => {}
             0 => return Err(Out::Refused),
             _ => return Err(Out::Busy),
-        }
-        if let Some(token) = done.ends {
-            self.end(iam.s, iam.a, &iam.home, &token);
         }
         Ok(Cookie::Stays)
     }
