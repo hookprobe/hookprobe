@@ -225,6 +225,9 @@ impl<const Q: usize, const B: usize> Line<Q, B> {
     pub fn is_shut(&self) -> bool {
         matches!(self.at, At::Shut { .. })
     }
+    pub fn is_up(&self) -> bool {
+        matches!(self.at, At::Up { .. })
+    }
     pub fn is_ready(&self) -> bool {
         matches!(self.at, At::Up { slow: None, .. })
     }
@@ -275,6 +278,11 @@ impl<const Q: usize, const B: usize> Line<Q, B> {
         let number = self.asked.iter().map(|a| a.number).filter(|n| *n != 0).min()?;
         self.with = number;
         self.find(number).and_then(|a| Some((number, a.bytes.get(..a.len)?)))
+    }
+
+    /// The program could not be called with it. It stays the next one.
+    pub fn not_given(&mut self) {
+        self.with = 0;
     }
 
     /// Somebody who has waited long enough gets a "no". Ask again until there is nobody. The question that the program has is
