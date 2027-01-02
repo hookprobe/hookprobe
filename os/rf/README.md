@@ -62,7 +62,8 @@ cargo test --workspace --release --locked      # 1105 tests, on the host
 | It builds for heqk's target | **compile check only**, by gate g1 on every change to `os/rf` | `python3 -I tools/ci/heqk_target.py os/rf` |
 | It decodes a real signal | **five published recordings, by hand** | 141 aircraft frames, 11 ship reports and 15 DroneID frames, each with a check sequence that held ([`capture-replay`](capture-replay/) says from which). How many were on air is not known. Nothing was received by a receiver of our own |
 | It detects a real hopping emitter | **twelve published recordings, by hand** | The unknown-hopper rule fired for 7 of the 9 that hop, and for none of the 3 that do not; each drone was alone on air in a chamber ([`capture-replay`](capture-replay/) has the table). No detection rate, false-alarm rate or range follows from it |
-| It detects a real ExpressLRS link, or a real steady or periodic emitter | **not tested** | No recording of one has been read |
+| It detects a real steady emitter | **32 published recordings of analog video, by hand** | The steady rule fired on 31 of them, at 1240 and 5840 MHz, and there in none of five with no transmitter on; at a third frequency something else was on air and nothing can be said. Each was 33 or 65 ms long and repeated to fill the rule's windows ([`capture-replay`](capture-replay/) has the table). No detection rate, false-alarm rate or range follows from it |
+| It detects a real ExpressLRS link, or a real periodic emitter | **not tested** | No recording of one has been read; none of the first was found published (searched 2027-01-02) |
 | It runs on a device | **not tested** | `rid-ingest` runs in QEMU behind the bench feature `ridtap`, on made-up events; the other crates are in no kernel build. No hardware run of any kind |
 
 ## What is missing before any of it works on a device
@@ -231,9 +232,9 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
   and the LR1121 / LR2021 dual-band rates are not included; confidence thresholds are
   heuristics.
 - `steady-detector`: every continuous transmitter matches (declared false positives), so it
-  says that something stays on air and never what; no recording of a real video link has
-  been used, and whether a real analog video signal passes the time-on-air limit is not
-  known; one floor for the whole band; no channel plan is built in; thresholds are
+  says that something stays on air and never what; real analog video passed the
+  time-on-air limit on published recordings too short to show how still it holds over
+  seconds, and no digital video link has been used; one floor for the whole band; no channel plan is built in; thresholds are
   starting values. Its second rule matches every transmitter with a fixed frame timing;
   no real video link's timing has been measured or used; it cannot resolve a period under
   four frames or over an eighth of a window. Any emitter it can fire on is also a train
@@ -262,7 +263,7 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
   I/Q imbalance, spurs and filter slopes are not modelled; levels are on an arbitrary
   reference; an input of only a count or two gives coarse decibel steps.
 - `capture-replay`: its pipeline has read twelve published recordings, each of one drone
-  alone on air, and one of a band in use (863 to 870 MHz, 51 s), on which noise that lifts
+  alone on air, 32 of analog video repeated to fill a window, and one of a band in use (863 to 870 MHz, 51 s), on which noise that lifts
   the whole band at a steady interval fired the hop rule up to 131 times; passing such frames
   over left 20, is off by default, and can lose a drone beside the antenna. On 45 s of
   recorded 2.4 GHz traffic no rule fired, but beside indoor Wi-Fi a made-up link was never
