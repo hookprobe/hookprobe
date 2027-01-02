@@ -20,15 +20,20 @@
 //! if anything in it is not in the list, leads to another address, or is to be kept by visitors for a year. Header lines always come from the
 //! signed package, as do the names of the website, and its redirects stay. Nobody has signed the second one, so the caller proves in another way that it is its own.
 //!
+//! **Two websites in one package,** signed and changed together, for example a website and its documentation. The other one has names and header
+//! lines of its own. Its pages lie below [`OTHER`] in the package, and that is no address: a visitor gets them only under the other one's names, without
+//! [`OTHER`] in front, and never a page of the website that was not asked for. Which one it is, the `Host` of each request says. A form, and what a
+//! second package brings, belong to the first website.
+//!
 //! `no_std`, no allocation, no panic.
 //!
 //! # The package
 //!
 //! | Bytes | What |
 //! |---|---|
-//! | 0..64 | magic `HQSITE1\0`, generation u64, length of the whole u64, entries u32, text u32, headers u32, list u32, names u32, 20 zero bytes |
+//! | 0..64 | magic `HQSITE1\0`, generation u64, length of the whole u64, entries u32, text u32, headers u32, list u32, names u32, the other website's names u32, its headers u32, 12 zero bytes |
 //! | 64 for each entry | path (offset u32, length u16), [`Kind`] u8, gzip u8, type u8, lasting u8, 2 zero bytes, page (offset u32, length u32), 12 zero bytes, sha256 of the page |
-//! | text | first the header lines that every answer gets, then the list of what a second package may bring, then the names of the website, then paths and the addresses that redirects lead to |
+//! | text | first the header lines that every answer gets, then the list of what a second package may bring, then the names of the website, then names and header lines of the other one, then paths and the addresses that redirects lead to |
 //! | the rest | the pages, one after the other |
 //!
 //! Little-endian. Entries are in the order of their paths, each path once. A page's offset counts from the first page; that of
@@ -69,6 +74,8 @@ pub const NAMES: usize = 8;
 pub const NAME_MAX: usize = 63;
 /// The page for everything that is not there.
 pub const MISSING: &str = "/404.html";
+/// Before the paths of the other website in a package that holds two.
+pub const OTHER: &str = "/~other";
 
 /// The content types, by their number in an entry.
 pub const TYPES: [&str; 18] = [
@@ -141,6 +148,8 @@ pub struct Site<'a> {
     lines: &'a str,
     list: &'a str,
     names: &'a str,
+    other_names: &'a str,
+    other_lines: &'a str,
     generation: u64,
     front: &'a [u8],
     digest: [u8; 32],
@@ -168,6 +177,11 @@ fn zero(b: &[u8], from: usize, to: usize) -> bool {
 pub fn is_path(p: &str) -> bool {
     p.len() <= PATH_MAX && p.starts_with('/') && !p.contains("//") && !p.bytes().any(|b| b < 0x20 || matches!(b, 0x7f | b'?' | b'#' | b'\\'))
         && !p.split('/').any(|s| s == "." || s == "..")
+}
+
+/// Whether this path of a package is one of the other website.
+pub fn is_other(path: &str) -> bool {
+    path.strip_prefix(OTHER).is_some_and(|p| p.starts_with('/'))
 }
 
 /// Where a redirect may lead: into this site, or to an https address. It is written into a header as it is.
@@ -199,7 +213,7 @@ fn listed(line: &str) -> Option<(&str, &str, bool)> {
     let (path, below) = path.strip_suffix('*').map_or((path, false), |folder| (folder, true));
     let known = TYPES.iter().any(|t| t.split(';').next() == Some(kind));
     // a folder, and never the whole website
-    let good = is_path(path) && !path.contains('*') && (!below || (path.ends_with('/') && path != "/"));
+    let good = is_path(path) && !is_other(path) && !path.contains('*') && (!below || (path.ends_with('/') && path != "/"));
     (known && good).then_some((kind, path, below))
 }
 
@@ -231,23 +245,40 @@ impl<'a> Site<'a> {
         if self::front(front) != Some(front.len()) {
             return Err(Refusal::Shape);
         }
-        if !zero(front, 44, HEADER) {
+        if !zero(front, 52, HEADER) {
             return Err(Refusal::Unknown);
         }
         let number = |at| u32_at(front, at).ok_or(Refusal::Shape);
-        let (count, lines_len, list_len, names_len) = (number(24)?, number(32)?, number(36)?, number(40)?);
+        let (count, lines_len, list_len, names_len, other_len, other_lines_len) = (number(24)?, number(32)?, number(36)?, number(40)?, number(44)?, number(48)?);
         let entries = count.checked_mul(ENTRY).and_then(|n| part(front, HEADER, n)).ok_or(Refusal::Shape)?;
         let text = HEADER.checked_add(entries.len()).and_then(|at| front.get(at..)).ok_or(Refusal::Shape)?;
         let lines = text.get(..lines_len).and_then(|l| core::str::from_utf8(l).ok()).filter(|l| are_lines(l)).ok_or(Refusal::Line)?;
         let list = part(text, lines_len, list_len).and_then(|l| core::str::from_utf8(l).ok()).filter(|l| is_list(l)).ok_or(Refusal::List)?;
-        let names = lines_len.checked_add(list_len).and_then(|at| part(text, at, names_len)).and_then(|n| core::str::from_utf8(n).ok()).filter(|n| are_names(n)).ok_or(Refusal::Name)?;
+        let mut at = lines_len.checked_add(list_len).ok_or(Refusal::Shape)?;
+        let mut words = |len| {
+            let words = part(text, at, len).and_then(|w| core::str::from_utf8(w).ok());
+            at = at.saturating_add(len);
+            words
+        };
+        let names = words(names_len).filter(|n| are_names(n)).ok_or(Refusal::Name)?;
+        let other_names = words(other_len).filter(|n| are_names(n)).ok_or(Refusal::Name)?;
+        let other_lines = words(other_lines_len).filter(|l| are_lines(l)).ok_or(Refusal::Line)?;
+        // two websites have two names, and no name leads to both
+        let each = |names: &'a str| names.split_terminator('\n');
+        let two = !other_names.is_empty();
+        if two && (names.is_empty() || each(names).chain(each(other_names)).count() > NAMES || each(names).any(|n| each(other_names).any(|o| o == n))) {
+            return Err(Refusal::Name);
+        }
+        if !two && !other_lines.is_empty() {
+            return Err(Refusal::Line);
+        }
         let whole = u64_at(front, 16).and_then(|n| usize::try_from(n).ok()).ok_or(Refusal::Shape)?;
         let generation = u64_at(front, 8).ok_or(Refusal::Shape)?;
-        let site = Self { entries, text, whole, lines, list, names, generation, front, digest: Sha256::digest(front).into() };
+        let site = Self { entries, text, whole, lines, list, names, other_names, other_lines, generation, front, digest: Sha256::digest(front).into() };
         let (mut last, mut next) = ("", front.len());
         for i in 0..count {
             let page = site.read(i)?;
-            if !is_path(page.path) || page.path <= last {
+            if !is_path(page.path) || page.path <= last || (is_other(page.path) && !two) {
                 return Err(Refusal::Path);
             }
             last = page.path;
@@ -298,10 +329,21 @@ impl<'a> Site<'a> {
         self.generation
     }
 
-    /// The names that this website has, the one that it is shown under first ([`first_name`]). They are signed with its pages: a package for one website is not shown under the name of another. Without a
-    /// name it is shown to nobody on a public machine.
+    /// The names that this website has, the one that it is shown under first ([`first_name`]), then those of the other one in this package, the same. They are
+    /// signed with the pages: a package for one website is not shown under the name of another. Without a name it is shown to nobody on a public machine.
     pub fn names(&self) -> impl Iterator<Item = &'a str> {
-        self.names.split_terminator('\n')
+        self.names.split_terminator('\n').chain(self.other_names.split_terminator('\n'))
+    }
+
+    /// The same for one of the two.
+    pub(crate) fn names_of(&self, other: bool) -> impl Iterator<Item = &'a str> {
+        let names = if other { self.other_names } else { self.names };
+        names.split_terminator('\n')
+    }
+
+    /// Whether `host` asks for the other website. Any name that is not one of its own is for the first.
+    pub(crate) fn asks_other(&self, host: Option<&str>) -> bool {
+        host.is_some_and(|h| self.names_of(true).any(|n| n.eq_ignore_ascii_case(h)))
     }
 
     /// Whether `host` is one of them, in capital letters or small ones.
@@ -332,7 +374,7 @@ impl<'a> Site<'a> {
         self.read(i).ok()
     }
 
-    /// The page with exactly this path.
+    /// The page with exactly this path, as it stands in the package.
     pub fn find(&self, path: &str) -> Option<Page<'a>> {
         self.place(path).map(|(_, page)| page)
     }
@@ -352,8 +394,8 @@ impl<'a> Site<'a> {
         None
     }
 
-    pub(crate) fn lines(&self) -> &'a str {
-        self.lines
+    pub(crate) fn lines(&self, other: bool) -> &'a str {
+        if other { self.other_lines } else { self.lines }
     }
 
     /// Whether the list allows a second package to bring this page.
@@ -422,7 +464,7 @@ impl<'a> Served<'a> {
             return Err(Refusal::Closed);
         }
         let added = Site::open(front)?;
-        let mut good = added.whole <= ADDED_MAX && added.lines.is_empty() && added.list.is_empty() && added.names.is_empty();
+        let mut good = added.whole <= ADDED_MAX && added.lines.is_empty() && added.list.is_empty() && added.names.is_empty() && added.other_names.is_empty();
         for i in 0..added.len() {
             let page = added.read(i)?;
             // an old address goes on leading where the signed package says
@@ -457,8 +499,8 @@ impl<'a> Served<'a> {
         if added { self.added?.page(n).map(|p| Page { added: true, ..p }) } else { self.site.page(n) }
     }
 
-    pub(crate) fn lines(&self) -> &'a str {
-        self.site.lines()
+    pub(crate) fn lines(&self, other: bool) -> &'a str {
+        self.site.lines(other)
     }
 }
 

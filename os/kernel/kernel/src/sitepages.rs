@@ -56,9 +56,10 @@ pub enum Why {
 }
 
 impl Why {
-    /// Whether the package itself is at fault, so that `Store::failed` may take it away. A disk that does not read says nothing about it.
+    /// Whether the package itself is at fault, so that `Store::failed` may take it away: only if it is not what was written. Whatever the table names was proven
+    /// before it was named. So anything else says that THIS kernel cannot show it: it is older than the package's format or its key. Another one can, and finds it again.
     pub fn is_the_package(self) -> bool {
-        !matches!(self, Why::Store(why) if why != Refusal::Damaged)
+        self == Why::Store(Refusal::Damaged)
     }
 }
 
@@ -208,7 +209,9 @@ pub fn gate() -> bool {
     row("another generation than it came in with", bring(&mut s, &mut m, TWO, 9, None, front, room) == refused(Bad::Generation));
     row("one bit of a page", bring(&mut s, &mut m, TWO, 2, Some(TWO.len() - 1), front, room) == refused(Bad::Pages));
     row("one bit of each signature", [8, 72].iter().all(|at| bring(&mut s, &mut m, TWO, 2, Some(*at), front, room) == refused(Bad::Signature)));
-    row("one bit of the front", bring(&mut s, &mut m, TWO, 2, Some(signed::PLACE + 100), front, room).is_err_and(|why| why.is_the_package()));
+    row("one bit of the front", bring(&mut s, &mut m, TWO, 2, Some(signed::PLACE + 100), front, room).is_err());
+    // the fields of a later format: whole on the disk, and no reason to take it away
+    row("a package of a format that it does not know", bring(&mut s, &mut m, TWO, 2, Some(signed::PLACE + 60), front, room).is_err_and(|why| why == Why::Package(Bad::Front(heqk_site::Refusal::Unknown)) && !why.is_the_package()));
     row("a room that is too small", bring(&mut s, &mut m, TWO, 2, None, &mut front[..signed::FIRST], room) == Err(Why::Room));
     let old = s.hold();
     row("after all that the first one is still served", old.as_ref().is_some_and(|h| h.package().version == 1));

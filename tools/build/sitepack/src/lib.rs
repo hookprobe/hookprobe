@@ -2,8 +2,8 @@
 //! Packs a folder of finished pages into one package for `heqk-site`. The same folder gives the same bytes.
 //!
 //! `a/index.html` becomes the page `/a/`, every other file keeps its name. Text is stored compressed. What lies under
-//! `/_astro/` has its content's sum in its name and may be kept for a year. It signs nothing.
-use heqk_site::{are_lines, are_names, front, is_address, is_list, is_path, Kind, Served, Site, ENTRY, HEADER, MAGIC, TYPES};
+//! `/_astro/` has its content's sum in its name and may be kept for a year. A second website may go into the same package. It signs nothing.
+use heqk_site::{are_lines, are_names, front, is_address, is_list, is_other, is_path, Kind, Served, Site, ENTRY, HEADER, MAGIC, OTHER, TYPES};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -120,18 +120,41 @@ pub fn pack_open(items: &Items, lines: &str, list: &str, generation: u64) -> Res
 
 /// The same for a public machine, which shows it under `names` and no other: lines too, each ending in LF.
 pub fn pack_for(names: &str, items: &Items, lines: &str, list: &str, generation: u64) -> Result<Vec<u8>, String> {
-    if !are_names(names) {
+    pack_two(names, items, lines, list, None, generation)
+}
+
+/// A second website in the same package, with names and header lines of its own.
+#[derive(Clone, Copy)]
+pub struct Other<'a> {
+    pub names: &'a str,
+    pub items: &'a Items,
+    pub lines: &'a str,
+}
+
+/// The same with another website beside it.
+pub fn pack_two(names: &str, items: &Items, lines: &str, list: &str, other: Option<Other<'_>>, generation: u64) -> Result<Vec<u8>, String> {
+    let (other_names, other_lines) = other.map_or(("", ""), |o| (o.names, o.lines));
+    if !are_names(names) || !are_names(other_names) || (other.is_some() && other_names.is_empty()) {
         return Err("not the names of a website".into());
     }
-    if !are_lines(lines) {
+    if !are_lines(lines) || !are_lines(other_lines) {
         return Err("a header line that is not allowed".into());
     }
+    if other.is_some() && lines.is_empty() != other_lines.is_empty() {
+        return Err("one of the two websites has no header lines".into());
+    }
+    if let Some(path) = items.keys().find(|p| is_other(p)) {
+        return Err(format!("{path}: no website can have this address"));
+    }
+    // in the order of the paths as they stand in the package
+    let mut all: BTreeMap<String, (&str, &Item)> = items.iter().map(|(path, item)| (path.clone(), (path.as_str(), item))).collect();
+    all.extend(other.iter().flat_map(|o| o.items).map(|(path, item)| (format!("{OTHER}{path}"), (path.as_str(), item))));
     if !is_list(list) {
         return Err("not a list of what a second package may bring".into());
     }
     let small = |n: usize| u32::try_from(n).map(u32::to_le_bytes).map_err(|_| "too large".to_string());
-    let (mut entries, mut text, mut pages) = (Vec::new(), [lines, list, names].concat().into_bytes(), Vec::new());
-    for (path, item) in items {
+    let (mut entries, mut text, mut pages) = (Vec::new(), [lines, list, names, other_names, other_lines].concat().into_bytes(), Vec::new());
+    for (path, (address, item)) in &all {
         let page = item.kind == Kind::Page;
         let packed = if page && is_text(item.content_type) { gzip(&item.body) } else { Vec::new() };
         let zipped = !packed.is_empty() && packed.len() < item.body.len();
@@ -140,7 +163,7 @@ pub fn pack_for(names: &str, items: &Items, lines: &str, list: &str, generation:
         entries.extend(u16::try_from(path.len()).map_err(|e| e.to_string())?.to_le_bytes());
         text.extend(path.as_bytes());
         let kind = match item.kind { Kind::Page => 0, Kind::Moved => 1, Kind::Found => 2 };
-        entries.extend([kind, u8::from(zipped), item.content_type, u8::from(path.starts_with("/_astro/")), 0, 0]);
+        entries.extend([kind, u8::from(zipped), item.content_type, u8::from(address.starts_with("/_astro/")), 0, 0]);
         let place = if page { &mut pages } else { &mut text };
         entries.extend(small(place.len())?);
         entries.extend(small(body.len())?);
@@ -157,6 +180,8 @@ pub fn pack_for(names: &str, items: &Items, lines: &str, list: &str, generation:
     package.extend(small(lines.len())?);
     package.extend(small(list.len())?);
     package.extend(small(names.len())?);
+    package.extend(small(other_names.len())?);
+    package.extend(small(other_lines.len())?);
     package.resize(HEADER, 0);
     package.extend(entries);
     package.extend(text);

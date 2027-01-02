@@ -16,7 +16,11 @@ fn package_with(lines: &str, list: &str, entries: &[E]) -> Vec<u8> {
 }
 
 fn package_for(names: &str, lines: &str, list: &str, entries: &[E]) -> Vec<u8> {
-    let (mut table, mut text, mut pages) = (vec![], [lines, list, names].concat().into_bytes(), vec![]);
+    package_two(names, lines, list, "", "", entries)
+}
+
+fn package_two(names: &str, lines: &str, list: &str, other_names: &str, other_lines: &str, entries: &[E]) -> Vec<u8> {
+    let (mut table, mut text, mut pages) = (vec![], [lines, list, names, other_names, other_lines].concat().into_bytes(), vec![]);
     for E(path, kind, gzip, content, lasting, body) in entries {
         table.extend((text.len() as u32).to_le_bytes());
         table.extend((path.len() as u16).to_le_bytes());
@@ -36,8 +40,10 @@ fn package_for(names: &str, lines: &str, list: &str, entries: &[E]) -> Vec<u8> {
     p.extend((text.len() as u32).to_le_bytes());
     p.extend((lines.len() as u32).to_le_bytes());
     p.extend((list.len() as u32).to_le_bytes());
-    p.extend((names.len() as u32).to_le_bytes());
-    p.extend([0; 20]);
+    for words in [names, other_names, other_lines] {
+        p.extend((words.len() as u32).to_le_bytes());
+    }
+    p.extend([0; 12]);
     [p, table, text, pages].concat()
 }
 
@@ -767,5 +773,150 @@ mod forms {
             assert_eq!(head, format!("HTTP/1.1 303 See Other\r\nX-Frame-Options: DENY\r\nLocation: {to}\r\nCache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"));
             assert_eq!((a.status, a.bytes, a.keep, a.form), (303, 0, false, None));
         }
+    }
+}
+
+/// Two websites in one package: each under its own names, with its own pages and header lines, and nothing of one under the name of the other.
+mod two {
+    use super::*;
+    use heqk_site::exchange::{take, Server, SAID};
+    use heqk_site::{first_name, Served};
+
+    const NAMES: &str = "example.org\nwww.example.org\n";
+    const OTHERS: &str = "docs.example.org\nhelp.example.org\n";
+    const STRICT: &str = "Content-Security-Policy: default-src 'none'\r\n";
+
+    fn entries() -> Vec<E<'static>> {
+        let mut all = pages();
+        all.extend([
+            E("/contact/again/", 0, 0, 1, 0, b"again"), E("/contact/later/", 0, 0, 1, 0, b"later"), E("/contact/sent/", 0, 0, 1, 0, b"sent"),
+            E("/~other/", 0, 0, 1, 0, b"the guide"), E("/~other/404.html", 0, 0, 1, 0, b"no such chapter"), E("/~other/_astro/b.css", 0, 0, 2, 1, b"other css"),
+            E("/~other/moved", 1, 0, 0, 0, b"/start/"), E("/~other/start/", 0, 0, 1, 0, b"start here"),
+        ]);
+        all.sort_by_key(|e| e.0);
+        all
+    }
+
+    fn both() -> Vec<u8> {
+        package_two(NAMES, LINES, "text/html /blog/*\n", OTHERS, STRICT, &entries())
+    }
+
+    /// As the kernel does it: first the name, then the page server in its own process, then the answer from the kernel's own copy.
+    fn from(host: &str, path: &str) -> Got {
+        let (p, mut head, mut out) = (both(), [0; OUT], [0; SAID]);
+        let (site, request) = (open(&p).unwrap(), format!("GET {path} HTTP/1.1\r\nHost: {host}\r\n\r\n"));
+        let served = Served::from(site);
+        let a = first_name(&served, request.as_bytes(), &mut head).unwrap_or_else(|| {
+            let mut server = Server::new();
+            assert!(server.start(site.front()) && server.page(request.as_bytes(), &mut out) == Some(SAID));
+            take(&out, &served, request.as_bytes(), &mut head).expect("an answer")
+        });
+        let head = String::from_utf8(head[..a.head].to_vec()).unwrap();
+        Got { status: a.status, head, body: p[a.from..a.from + a.bytes].to_vec(), keep: a.keep, used: a.used }
+    }
+
+    fn led(g: &Got) -> Option<&str> {
+        g.head.lines().find_map(|l| l.strip_prefix("Location: "))
+    }
+
+    #[test]
+    fn each_has_its_own_pages_and_lines() {
+        for host in ["docs.example.org", "DOCS.example.org:443"] {
+            for (path, status, body) in [("/", 200, "the guide"), ("/start/", 200, "start here"), ("/_astro/b.css", 200, "other css"), ("/blog/", 404, "no such chapter"), ("/caf%C3%A9", 404, "no such chapter"),
+                ("/contact/sent/", 404, "no such chapter"), ("/404.html", 200, "no such chapter")] {
+                let g = from(host, path);
+                assert_eq!((g.status, String::from_utf8_lossy(&g.body).as_ref(), g.keep), (status, body, true), "{host}{path}");
+                assert!(g.head.contains(STRICT) && !g.head.contains("nosniff"), "{path}: {}", g.head);
+            }
+        }
+        for (path, status, body) in [("/", 200, "<front, zipped>"), ("/blog/", 200, "blog"), ("/start/", 404, "nothing here"), ("/_astro/b.css", 404, "nothing here")] {
+            let g = from("example.org", path);
+            assert_eq!((g.status, String::from_utf8_lossy(&g.body).as_ref()), (status, body), "{path}");
+            assert!(g.head.contains(LINES) && !g.head.contains("Content-Security-Policy"), "{path}: {}", g.head);
+        }
+        assert!(from("docs.example.org", "/_astro/b.css").head.contains("max-age=31536000, immutable"));
+    }
+
+    #[test]
+    fn where_it_lies_in_the_package_is_no_address() {
+        for host in ["example.org", "docs.example.org", "elsewhere.example"] {
+            for path in ["/~other/", "/~other", "/~other/start/", "/~other/start", "/%7Eother/", "/%7eother%2Fstart/", "/~other/moved", "/~other/~other/", "/~other?a=1"] {
+                let g = from(host, path);
+                assert_eq!((g.status, led(&g)), (404, None), "{host}{path}");
+            }
+        }
+        for path in ["/../", "/../blog/", "/..", "/%2e%2e/blog/", "//"] {
+            assert_eq!(from("docs.example.org", path).status, 404, "{path}");
+        }
+        // as long as a path can be, with what is put in front of it
+        let long = |n: usize| from("docs.example.org", &format!("/{}", "a".repeat(n))).status;
+        assert_eq!((long(504), long(505)), (404, 414));
+    }
+
+    #[test]
+    fn an_address_leads_to_the_same_website() {
+        for (host, path, to) in [("docs.example.org", "/start", "/start/"), ("docs.example.org", "/start?a=1", "/start/?a=1"), ("docs.example.org", "/moved", "/start/"), ("example.org", "/blog?a=1", "/blog/?a=1"),
+            ("help.example.org", "/start?a=1", "https://docs.example.org/start?a=1"), ("www.example.org", "/start", "https://example.org/start")] {
+            let g = from(host, path);
+            assert_eq!((g.status, led(&g)), (301, Some(to)), "{host}{path}");
+            assert_eq!(g.head.contains(STRICT), host.starts_with("docs") || host.starts_with("help"), "{}", g.head);
+        }
+    }
+
+    #[test]
+    fn only_the_first_one_takes_a_form() {
+        let p = both();
+        for (host, want) in [("example.org", 100), ("docs.example.org", 405), ("docs.example.org:443", 405)] {
+            let request = format!("POST /contact/send HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 3\r\n\r\na=b");
+            let (site, mut out) = (open(&p).unwrap(), [0; SAID]);
+            let mut server = Server::new();
+            assert!(server.start(site.front()) && server.page(request.as_bytes(), &mut out) == Some(SAID));
+            assert_eq!(u32::from_le_bytes(out[..4].try_into().unwrap()), want, "{host}");
+            // and not because the page server says so
+            let numbers: Vec<u8> = [100, request.len() as u32 - 3, u32::MAX, 0, 0, 3].iter().flat_map(|n: &u32| n.to_le_bytes()).collect();
+            assert_eq!(take(&numbers, &Served::from(site), request.as_bytes(), &mut [0; OUT]).is_some(), want == 100, "{host}");
+        }
+    }
+
+    /// Whatever the page server says: no page of the website that was not asked for.
+    #[test]
+    fn a_server_that_lies_shows_nothing_of_the_other_one() {
+        let p = both();
+        let site = open(&p).unwrap();
+        let mut good = [0; 2];
+        for (k, host) in ["example.org", "docs.example.org"].into_iter().enumerate() {
+            let request = format!("GET / HTTP/1.1\r\nHost: {host}\r\n\r\n");
+            for (status, n) in [200, 301, 302, 304, 404].into_iter().flat_map(|s| (0..site.len()).map(move |n| (s, n))) {
+                let numbers: Vec<u8> = [status, request.len() as u32, n as u32, 0, 0, 0].iter().flat_map(|n: &u32| n.to_le_bytes()).collect();
+                let mut out = [0; OUT];
+                let Some(a) = take(&numbers, &Served::from(site), request.as_bytes(), &mut out) else { continue };
+                let head = std::str::from_utf8(&out[..a.head]).unwrap();
+                assert!(site.page(n).unwrap().path.starts_with("/~other/") == (k == 1) && head.contains(STRICT) == (k == 1) && !head.contains("~other"), "{host} {n}: {head}");
+                good[k] += 1;
+            }
+        }
+        assert!(good[0] > 10 && good[1] > 5, "{good:?}");
+    }
+
+    #[test]
+    fn what_is_no_package_of_two() {
+        let all = entries();
+        let refused = |names: &str, others: &str, lines: &str| open(&package_two(names, LINES, "", others, lines, &all)).err();
+        assert_eq!(refused(NAMES, OTHERS, ""), None);
+        assert_eq!(open(&both()).unwrap().names().collect::<Vec<_>>(), ["example.org", "www.example.org", "docs.example.org", "help.example.org"]);
+        for (why, names, others) in [("the first one has no name", "", OTHERS), ("a name that leads to both", NAMES, "docs.example.org\nexample.org\n"), ("no names", NAMES, "docs\n"), ("no whole line", NAMES, "docs.example.org")] {
+            assert_eq!(refused(names, others, ""), Some(Refusal::Name), "{why}");
+        }
+        let many = |n: usize| (0..n).map(|i| format!("n{i}.example.net\n")).collect::<String>();
+        assert_eq!((refused(NAMES, &many(6), ""), refused(NAMES, &many(7), "")), (None, Some(Refusal::Name)));
+        assert_eq!(refused(NAMES, OTHERS, "Set-Cookie: a=b\r\n"), Some(Refusal::Line));
+        assert_eq!(refused(NAMES, "", STRICT), Some(Refusal::Line), "header lines for nobody");
+        assert_eq!(refused(NAMES, "", ""), Some(Refusal::Path), "pages for nobody");
+        // what a program brings is for the first one
+        assert!(!heqk_site::is_list("text/html /~other/*\n") && !heqk_site::is_list("text/html /~other/start/\n") && heqk_site::is_list("text/html /~others/*\n"));
+        let p = both();
+        let second = |path| package("", &[E(path, 0, 0, 1, 0, b"new")]);
+        let add = |second: &[u8]| Served::from(open(&p).unwrap()).add(&second[..front(second).unwrap()]).is_ok();
+        assert!(add(&second("/blog/new/")) && !add(&second("/~other/blog/new/")) && !add(&package_two("", "", "", OTHERS, "", &[E("/blog/new/", 0, 0, 1, 0, b"new")])));
     }
 }

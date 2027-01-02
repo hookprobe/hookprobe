@@ -237,6 +237,14 @@ def website(when):
     with reach("www.example") as t:
         for path in "/", "/picture.png?a=1":
             assert leads(t, path, "www.example") == f"https://{www}{path}", "its other name does not lead to the first one"
+    with reach("docs.example") as t:   # the other website of the same package, over one connection
+        assert ask(t, "/", "docs.example") == (200, b"<!doctype html><title>the guide</title>"), "another first page of the other website"
+        assert leads(t, "/start?a=1", "docs.example") == "/start/?a=1", "the other website leads somewhere else"
+        for path in "/picture.png", "/~other/start/":
+            assert ask(t, path, "docs.example") == (404, b"<!doctype html>no such chapter"), f"{path} under the other website's name"
+    with reach(www) as t:
+        for path in "/start/", "/~other/", "/~other/start/":
+            assert ask(t, path, www)[0] == 404, f"{path} of the other website under this one's name"
     with reach(control) as t:
         assert ask(t, "/api/health", control)[0] == 200, "no Mission Control"
     with reach(control) as t:
@@ -244,7 +252,7 @@ def website(when):
     with reach(None) as t:
         assert ask(t, "/api/health", control)[0] == 200, "no Mission Control without a name"
     reach(www, halves=True)
-    step(f"PASS {when}: the website and Mission Control, each under its own name and not under the other's")
+    step(f"PASS {when}: two websites of one package and Mission Control, each under its own name and not under another's")
 
 
 class Owner:
@@ -323,7 +331,7 @@ def update():
     made = os.path.dirname(glob.glob("build/kernel/**/out/pages/two", recursive=True)[0])
     one, two, other = (open(os.path.join(made, f), "rb").read() for f in ("one", "two", "other"))
     o = Owner("a.example.org")
-    assert o.get("/api/site")["shown"] == {"generation": 1, "names": [www, "www.example"]}, o.get("/api/site")
+    assert o.get("/api/site")["shown"] == {"generation": 1, "names": [www, "www.example", "docs.example"]}, o.get("/api/site")
     with reach("a.example.org") as t:
         assert ask(t, "/api/site", "a.example.org")[0] == 401, "what is shown, for somebody who is not signed in"
     for what, file, generation, change, want in (
@@ -361,7 +369,7 @@ def own_certificate(m):
         raise
     except OSError:
         pass
-    m.send("website certificate site.example.org www.example\n")
+    m.send("website certificate site.example.org www.example docs.example\n")
     request = m.until(r"the request for the website.*?" + REQUEST).group(1)
     text, own = sign(request, "site.crt")
     m.send(text)
