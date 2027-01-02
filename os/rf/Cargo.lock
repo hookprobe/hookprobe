@@ -108,6 +108,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "image-fetch"
+version = "0.0.26"
+
+[[package]]
 name = "iq-spectrum"
 version = "0.0.26"
 dependencies = [
