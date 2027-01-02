@@ -12,6 +12,7 @@ import { fetchJson } from './api';
  *  log is a ring, not a time window). */
 export interface SystemView {
   version: string | null; codename?: string | null; build: string | null; slot: 'A' | 'B' | null; trial: boolean | null; svn: number | null;
+  /** SHA-256 of the boot loader with its padding in the running slot. An update must carry the same bytes. */ boot_loader?: string | null;
   storage: { used: number | null; total: number | null; retention_days: number | null } | null;
 }
 
