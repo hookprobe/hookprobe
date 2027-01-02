@@ -387,6 +387,11 @@ impl<const N: usize> Intake<N> {
         true
     }
 
+    /// Would an event of this kind and device be kept now? For a writer that can wait or refuse, so that no loss comes about.
+    pub fn room(&mut self, w: &Writer, kind: Kind, device: u32) -> bool {
+        usize::from(w.source) < SOURCES && w.may(kind) && self.lanes.get_mut(kind as usize - 1).is_some_and(|l| l.len < N && !l.full((w.tenant, device), Self::SHARE))
+    }
+
     /// Take one record. `now` is the time since the device started, in milliseconds; a step back is taken as no step.
     pub fn take(&mut self, w: &Writer, record: &[u8; RECORD], now: u64) -> Taken {
         self.now = self.now.max(now);

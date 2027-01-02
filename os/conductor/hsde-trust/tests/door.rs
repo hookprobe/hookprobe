@@ -229,3 +229,27 @@ fn done(run: &mut Run, log: &Log, disk: &mut Mem, page: &mut Page) -> Answer {
         }
     }
 }
+
+/// Every tenant has its share of the lane, and together they can ask for more than it holds. What finds no room is no loss: its source is of several tenants.
+#[test]
+fn no_record_is_ever_a_loss() {
+    let mut i = Box::new(Intake::<64>::new());
+    let mut door = Door::new(Policy::standard(), DOOR, 1);
+    let mut kept = 0;
+    for tenant in 1..=8 {
+        for _ in 0..20 {
+            kept += usize::from(door.ask(&mut i, &Caller { tenant, ..ANNA }, &FLOWS, &[], &[], at(5)).is_ok());
+        }
+    }
+    assert_eq!((kept, i.waiting(), door.missed()), (64, 64, 0), "who was allowed asks again, so nothing is missed");
+    let viewer = Caller { role: Role::Viewer, tenant: 8, person: 1 };
+    assert_eq!(door.ask(&mut i, &viewer, &Asked { kinds: &[Kind::Name], ..FLOWS }, &[], &[], at(70_000)).err(), Some(No::Role));
+    assert_eq!(door.missed(), 1);
+    i.cut(70_000);
+    assert_eq!((i.losses().count(), i.many().count(), i.strays()), (0, 0, 0));
+    // a door without a source of its own
+    let mut nowhere = Door::new(Policy::standard(), 8, 1);
+    let mut i = Box::new(Intake::<64>::new());
+    assert_eq!(nowhere.ask(&mut i, &ANNA, &FLOWS, &[], &[], at(70_000)).err(), Some(No::Unrecorded));
+    assert_eq!(i.strays(), 0);
+}

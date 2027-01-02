@@ -509,6 +509,25 @@ For a home the first draft's 64 MB is too much. **Target: 16 MB,** with smaller 
 
 Whether a CM5 has this beside the model, storage and Wi-Fi is a question to the kernel session.
 
+## 6a. The parts as one service (added 2027-01-02, build host only)
+
+`hsde-serve` joins the intake, the log, the chapters, the keeper, the door and the questions, in one thread and with memory that is there from the start.
+A program around it calls `turn` again and again, and `ask` when somebody asks. It is **the library for phase 5, not phase 5:** nothing runs in heqk, and that still needs the operator's word and the kernel session.
+
+**What was left to the caller before is a rule now:**
+
+- **Saving goes before asking.** A question reads one page or one block a step. Before each step new events come in, and a save that is due is done first. In the test an alert that comes in the middle of a question over months is on the disk in the same step.
+- **Erased while a question runs:** the question begins again without the device. The same happens when chapters go or are written anew under it, at most three times; then the answer is "busy".
+- **Too many groups for the memory:** up to 16 passes, within the budget of pages. Above it the question is refused.
+- **After a failure the store rests for a second.** When nobody knows how a change of the list of chapters ended, the list is opened anew first, and until then nobody gets an answer. Failures are counted until something was written again, as opening the list only reads and would hide a disk that takes nothing.
+- **What the owner should see** is in one place: a clock in doubt, failures, an erasure that is late, refusals without a record.
+
+**A fault that only showed when the parts were joined (found and repaired the same day).** The door's records are of all tenants under one source. A loss under a source does not say whose it was, and the
+keeper does not seal what it cannot assign. So one lost record of a question, for example while the disk failed for some minutes, would have stopped the sealing for good; the log fills up, and then no event is kept.
+Now the door asks for room first (`Intake::room`), so none of its records is ever a loss. Whoever was to be allowed gets no right and asks again; a refusal without a record is counted and shown.
+
+**Open:** one question at a time; the form of the messages between the programs; the time on a CM5.
+
 ## 7. Threats (deliverable 3)
 
 | Attack or fault | Answer | Test |
@@ -590,7 +609,7 @@ Licences were read on the crates' pages; `cargo deny` decides before anything is
 | 2 | Events, newest part, saving, start after a cut, lookup | Every cut keeps whole saves only; loss is never more than the interval |
 | 3 | Segments, questions, budgets | All answers equal the plain counter; no question passes its memory |
 | 4 | Trust: rights, tenants, keys, audit | Every row of section 7 has a test that fails without its safeguard |
-| 5 | Service on heqk | Needs the operator's word and the kernel session; detection and network speed unchanged |
+| 5 | Service on heqk (its library: section 6a) | Needs the operator's word and the kernel session; detection and network speed unchanged |
 | 6 | Comparison on the CM5 | Published, also where we lose |
 | 7 | Several nodes | Own decision record first |
 
