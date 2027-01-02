@@ -64,9 +64,11 @@ const times = (n: number): string => (n === 1 ? 'once' : `${n.toLocaleString('en
 
 export const oddText = (t: Tried): string => (t.protocol === 'unread' ? `Sent ${whereText(t)}, ${times(t.count)}` : `Tried ${whereText(t)}, ${times(t.count)}`);
 export const expectedText = (t: Tried): string => `${PURPOSES[t.purpose]}: ${whereText(t)}, ${times(t.count)}`;
+/** Purposes that are always somebody's setting. Without a session it was read from the disk at a start, so nobody knows who made it. */
+const SETTINGS = ['alert', 'log', 'program'];
 /** Who made the setting behind it. Empty for a part of heqk. */
 export const setByText = (t: Tried): string =>
-  t.session ? `Set in session ${t.session}, ${t.source ? `signed in from ${t.source}` : 'from a place that is no longer known'}` : '';
+  !t.session ? (SETTINGS.includes(t.purpose) ? 'Who set it is not known, for example because the server has restarted since' : '') : `Set in session ${t.session}, ${t.source ? `signed in from ${t.source}` : 'from a place that is no longer known'}`;
 
 /** The one sentence at the top. It says that all is well only for a complete answer. */
 export function summary(v: OutgoingView): string {
