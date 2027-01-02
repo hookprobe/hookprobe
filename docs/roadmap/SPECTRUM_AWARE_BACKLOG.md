@@ -37,7 +37,7 @@ An item with V1 and V2 only is reported as "not validated on hardware".
 | E-1 | Wire sealed evidence export (ADR 0066) | Operator ratification; kernel hooks | Evidence delivered after a link outage with cumulative acknowledgement; nothing deleted | Library tests exist | QEMU with `responder-sim` | CM5 | after ratification |
 | M-1 | Two-node exchange of aggregate observations | E-1 | A peer's record enters as declared-by-peer; replays rejected; partition recovery | Unit tests + fuzz: done on the host 2026-12-28 for radio aggregates, without a channel or signature, up to two whole nodes that find what both heard on a made-up link, and what a node keeps across a restart with the records it took, in the order it has to be written, with three peers in the same places, written to no store yet (`os/rf/node-exchange`) | Two QEMU nodes | Two CM5 units | after E-1 |
 | B-1 | Receiver bench, architectures A and B | Phase 0 sign-off; evaluation boards | The seven measurements in the RF document, with setups | — | — | Bench record | after sign-off |
-| B-2 | Unit firmware skeleton (bare-metal Rust, shared `htp-noise`) | ADR draft `rf-sensing` | Handshake and record sealing on the chosen core; code and stack size recorded | Host tests | Emulated core (first result exists: see the RF document) | Evaluation board | after `rf-sensing` |
+| B-2 | Unit firmware skeleton (bare-metal Rust, shared `htp-noise`) | ADR draft `rf-sensing` | Handshake and record sealing on the chosen core; code and stack size recorded | Host tests: done 2027-01-02 | Emulated core: done 2027-01-02 on a Cortex-A9, which is not a choice of processor (see the note under this table) | Evaluation board | V3 waits for a processor and a board |
 | B-3 | Bitstream and firmware signing with recovery image | Key decision | Tampered image refused; recovery image boots; rollback refused | Verifier tests | Simulation | Evaluation board | after B-2 |
 | B-4 | Trial: heqk itself on the unit's own processor (owner's decision 2026-12-27; ADR draft `rf-sensing` D4a) | The board chosen; the architecture work in `os/kernel` (a third architecture if the board's cores are 32-bit Arm), which is the kernel owner's | heqk starts on the board's processor without another operating system, completes the `htp-noise` handshake with a node over the board's Ethernet, and sends one record `sensor-ingest` takes; image size, memory and handshake time recorded. A stated result that ends the trial either way | `os/rf` unit-side crates build for `armv7a-none-eabi` (done, build only) | Emulated board, if one models it | The board | kernel owner |
 | H-1 | Rev A schematic edits U1 to U5 | Operator; hardware lead | `validate.py` and `allocation_check.py` still pass | Design checks | — | Gate H4 | after approval |
@@ -83,8 +83,8 @@ counts only.
   the service. Off: the image has the same size as before, and only source line numbers in panic messages differ.
 
 **I-1 and I-2, 2027-01-01: V1 (host tests) and V2 (QEMU) against a simulated unit, in the bench feature `sensorsvc`; not
-validated on hardware.** The feature is not on the shipping list, and the shipping check refuses it. The draft `rf-sensing`
-is not ratified; the operator allowed this bench before that, and nothing here decides what the draft leaves open.
+validated on hardware.** The feature is not on the shipping list, and the shipping check refuses it. The operator
+allowed this bench before approving the draft `rf-sensing` (2027-01-02), and nothing here decides what the draft leaves open.
 
 - **What runs:** the simulated unit (`tools/build/htp-probe`, program `sensor-sim`, on `os/rf/sensor-unit`) opens an
   `htp-noise` channel with a TEST key and sends records over UDP. The kernel's loop puts each datagram that passed the IPS
@@ -110,6 +110,20 @@ is not ratified; the operator allowed this bench before that, and nothing here d
   `build.rs`); whether the kernel or the service ends the channel; how a unit learns that the service started again; where the
   highest boot number of a unit is kept across a restart; the limits, all made up; and the port and stream number, which are
   bench values.
+
+**B-2, 2027-01-02: V1 (host tests) and V2 (emulated core); not validated on hardware.** The operator approved ADR draft
+`rf-sensing` on that day.
+
+- **What exists:** [`unit-firmware`](../../tools/build/htp-probe/unit-firmware/README.md), a main loop that joins
+  `sensor-unit`, `evidence-time`, `htp-noise` and the new `os/rf/unit-link` (when to call the node, when a channel is lost,
+  whether the watchdog may be fed), and a bare-metal program that runs it in QEMU on a Cortex-A9 against a node on the host.
+- **Shown there:** handshake, sealed records and sealed commands; back-off without an answer; forged answers and datagrams
+  refused with the channel kept; a silent node called again; a hang and a commanded restart, each with its reason in the
+  next boot report.
+- **Recorded:** code and stack size and the cost of handshake and sealing, in section 5.1 of
+  [`RF_RECEIVER_FPGA_EXPANSION.md`](../hardware/RF_RECEIVER_FPGA_EXPANSION.md).
+- **Open:** the acceptance says "on the chosen core", and none is chosen. There is no Ethernet, receiver, hardware watchdog,
+  source of random numbers, lasting boot counter or update in it. CI does not build it.
 
 **R0-4, U-6, U-3, U-4 and U-5, 2026-12-31: V2 (QEMU) with made-up input, inside the same bench feature; not validated on
 hardware, and nothing live feeds any of them.** `el0-ridtap` runs the `os/rf` libraries and answers with counts.

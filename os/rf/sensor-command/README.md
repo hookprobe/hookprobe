@@ -52,7 +52,8 @@ conditions, and the time in the time fields of every record.
   and open.
 - **An offer names an image; it does not carry one.** How an image's bytes reach the unit is
   not defined in the contract and not here.
-- **Nothing calls this.** No service sends a command and no firmware reads one.
+- **Nothing on a device calls this.** No service sends a command, and only the
+  firmware skeleton reads one, in emulation (`tools/build/htp-probe/unit-firmware`).
 
 Seven unit tests here. The unit's side is tested in `sensor-unit`, and the reader is a fuzz
 target (`rf-fuzz`, `sensor_command`).

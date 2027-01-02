@@ -10,8 +10,10 @@ firmware skeleton. Its acceptance is the handshake and record sealing on the uni
 processor, with code and stack size recorded; the handshake has a first emulated result in
 [`RF_RECEIVER_FPGA_EXPANSION.md`](../../../docs/hardware/RF_RECEIVER_FPGA_EXPANSION.md).
 **This crate does not meet that acceptance.** It is the piece before sealing: what the unit
-sends, in which order, and what it does when it cannot send. The item is listed after
-that decision, and ADR draft `rf-sensing` is not accepted.
+sends, in which order, and what it does when it cannot send. The program that seals and
+sends these records on an emulated processor is
+[`unit-firmware`](../../../tools/build/htp-probe/unit-firmware/README.md). The operator
+approved ADR draft `rf-sensing` on 2027-01-02.
 
 Of the eight functions the operator's decision DEC-04 permits a unit, this covers bounded
 buffering and the numbering and cadence of authenticated telemetry, and nothing else.
@@ -146,12 +148,12 @@ stated bound of 0.36 s. No oscillator has been measured.
 ## Limits
 
 - **Not firmware.** No processor is chosen, and there is no start-up code, driver, channel,
-  watchdog or update verifier here. Nothing calls this.
+  watchdog or update verifier here. The skeleton `unit-firmware` calls this, in emulation.
 - **Not the secure channel.** Records come out plain for the channel to seal. `link_up` and
   `link_down` are the caller's word.
 - **Not measured on a processor.** It is checked to build for a 32-bit RISC-V target
-  (`riscv32imac-unknown-none-elf`) and has never run on one. No code size, stack bound or
-  timing is recorded. A buffer slot holds a whole message: 320 bytes on a 64-bit host, so
+  (`riscv32imac-unknown-none-elf`) and has run on an emulated Cortex-A9 as part of
+  `unit-firmware`. No code size, stack bound or timing is recorded for this crate alone. A buffer slot holds a whole message: 320 bytes on a 64-bit host, so
   a unit with a buffer of 64 is about 20 KiB there.
 - **Tested only against this workspace's own reader.** Both ends share one layout, which is
   a proposal. The tests show the two agree with each other and with the contract's rules,
