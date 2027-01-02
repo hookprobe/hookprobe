@@ -93,15 +93,17 @@ Written before the week is recorded. No log was opened for it; the programs were
 |---|---|---|
 | `lab/http_rules_v6.py` | `1c7497ce8cc0d8a7…` | the rules under test, unchanged since 2026-12-27 |
 | `lab/http_rules_v5.py` | `277227e886ed10f8…` | beside it for comparison, unchanged |
-| `lab/weblog_alerts.py` | in the commit that adds this section | puts the access log through both and writes which source each alerts on |
+| `lab/weblog_alerts.py` | `c706dfba79d58728c2732ba7e26811953faf6d5b92cab5a6eff417ce1a3a68bc` | puts the access log through both and writes which source each alerts on |
+| `tools/intel-data/blindread.py` | `fbee7b1aceae6cd771d1cac5b1bad4075f27675bd6b74a2d7be1f9403905010c` | the data session's: shows the reader the sources blind, fixes the answers, compares |
 
-v6 reads packet captures; the test has an access log. `weblog_alerts.py` changes neither rule file. It hands each source's log lines to the rules' own function as a request and the server's answer, one source at a time. Every rule counts per source, so that changes nothing. The data session writes the second program, which shows the reader the sources blind and compares afterwards.
+v6 reads packet captures; the test has an access log. `weblog_alerts.py` changes neither rule file. It hands each source's log lines to the rules' own function as a request and the server's answer, one source at a time. Every rule counts per source, so that changes nothing. Both programs read a log line by the same pattern and were run side by side on made-up logs (plain and compressed): same lines, same failures, same count per address. `weblog_alerts.py` does not print how many sources have an alert, because the person who starts it may be the reader; those counts come out only after the answers are fixed.
 
 **What a log cannot give, so that nobody reads more into the result**
 
-- No request bodies and no headers except User-Agent and Referer. So H6 (password guessing in bodies) and the header signatures of H1 cannot fire. A source they would have caught counts as missed.
+- No request bodies and no headers except User-Agent and Referer. So H6 (password guessing) fires only on passwords written in the address, not in bodies, and the header signatures of H1 only in User-Agent and Referer. A source that only a body or another header would have given away counts as missed.
+- The server writes some bytes escaped in its log (a quote as `\"` or `\x22`). The rules see the escaped form, not the byte that was sent.
 - If more than 1% of the lines do not parse as a "combined" or "common" log line, the program stops and writes nothing. The format of the new log is not known to this document.
-- If the server stands behind a proxy, the log's address may be the proxy's. Then "source" would not mean a client, and the test has no verdict. That is checked from the totals (number of sources) before anything else.
+- If the server stands behind a proxy, the log's address may be the proxy's. Then "source" would not mean a client, and the test has no verdict. As a rule: a log with fewer than 100 sources is refused (below 100, 1% is less than one source anyway). That does not prove there is no proxy, so the server's owner is asked before the week.
 
 **Rules of counting, fixed now**
 
