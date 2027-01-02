@@ -138,6 +138,8 @@ struct Home {
     now: u64,
     started: u64,
     clock: bool,
+    /// The clock says so much more, or less.
+    wrong: i64,
     /// What is in the store: (tenant, number of the source) to device and when it came. And what waits.
     kept: BTreeMap<(u16, u64), (u32, u64)>,
     waits: Vec<(u16, u64, u32, u64)>,
@@ -163,7 +165,7 @@ impl Home {
         let mut log = Log::open(&mut d, RING).unwrap();
         let c = Box::new(Cat::open(&mut d, room, known).unwrap());
         let keeper = Keeper::new(&TENANTS_HERE, &SOURCES_HERE, &mut log, &c, 0).unwrap();
-        Home { d, log, c, i: Box::new(Intake::new()), folk: Folk { power, ..Folk::default() }, keeper, m: Memories::new(events), r: Rng(seed), room, seq: 0, now: EPOCH, started: EPOCH, clock: true, kept: BTreeMap::new(), waits: vec![], went: 0, longest: 0, starts: 0, blind: None, failed: false, wrote: None, stats: [0; 6] }
+        Home { d, log, c, i: Box::new(Intake::new()), folk: Folk { power, ..Folk::default() }, keeper, m: Memories::new(events), r: Rng(seed), room, seq: 0, now: EPOCH, started: EPOCH, clock: true, wrong: 0, kept: BTreeMap::new(), waits: vec![], went: 0, longest: 0, starts: 0, blind: None, failed: false, wrote: None, stats: [0; 6] }
     }
     fn power(&self) -> Power {
         self.folk.power.clone()
@@ -263,7 +265,7 @@ impl Home {
         }
     }
     fn step(&mut self) -> Result<Did, Failure> {
-        let (up, wall) = (self.up(), self.clock.then_some(self.now));
+        let (up, wall) = (self.up(), self.clock.then(|| self.now.checked_add_signed(self.wrong).unwrap()));
         let due = self.i.due(up);
         let sealed = self.c.sealed();
         let (things, forgets) = (self.c.rows().iter().map(|r| r.thing).collect::<Vec<_>>(), self.folk.forgets);
@@ -719,12 +721,19 @@ fn without_a_clock() {
     // as it was when the catalogue was new
     assert_eq!(h.c.at(), Some(EPOCH));
     h.clock = true;
+    // more than a year after the last time that anybody knew: it has to hold first
+    for _ in 0..21 {
+        assert_eq!(h.c.at(), Some(EPOCH));
+        h.now += 3_600_000;
+        h.work().unwrap();
+    }
+    assert!(!h.keeper.doubts());
     for _ in 0..12 {
         h.now += 61_000;
         h.event(false);
         h.work().unwrap();
     }
-    assert!(h.c.at().is_some_and(|at| at + 900_000 > h.now), "as soon as the time is known: {:?} {}", h.c.at(), h.now);
+    assert!(h.c.at().is_some_and(|at| at + 2 * DAY > h.now), "as soon as the time is known: {:?} {}", h.c.at(), h.now);
     h.now += 7_200_000;
     h.work().unwrap();
     // all that was made without a clock may be older than a year, and nobody can say that it is not
@@ -749,6 +758,123 @@ fn when_a_round_begins() {
     }
     let asked = Asked { since: Some(EPOCH), began: None, open: false };
     assert!(!asked.late(EPOCH + 28 * day - 1) && asked.late(EPOCH + 28 * day) && !Asked::default().late(EPOCH));
+}
+
+/// Most of a year on one machine, and then the clock goes wrong. What a home would have without that is what it has after it.
+#[test]
+fn a_clock_that_jumps() {
+    const HOUR: u64 = 3_600_000;
+    let year = 365 * DAY as i64;
+    let mut old = Home::new(8, 90_000, 9_000);
+    old.d.under.short = false;
+    for _ in 0..330 {
+        old.now += DAY;
+        (0..3).for_each(|_| old.event(false));
+        old.work().unwrap();
+    }
+    let chapters = |h: &Home| h.c.rows().iter().map(|r| (r.thing, r.since)).collect::<Vec<_>>();
+    let hours = |h: &mut Home, n: u64| {
+        for _ in 0..n {
+            h.now += HOUR;
+            h.event(false);
+            h.work().unwrap();
+        }
+    };
+    assert!(chapters(&old).len() > 60);
+    for wrong in [2 * year, year, 40 * DAY as i64, 2 * HOUR as i64, -2 * HOUR as i64, -40 * DAY as i64, -2 * year] {
+        for start in [false, true] {
+            let mut h = copy(&old);
+            hours(&mut h, 1);
+            let (before, at) = (chapters(&h), h.c.at());
+            h.wrong = wrong;
+            if start {
+                h.start(1_000, true);
+            }
+            // near enough after a start
+            let believed = start && wrong.unsigned_abs() == 2 * HOUR;
+            hours(&mut h, 19);
+            assert_eq!(h.keeper.doubts(), !believed, "{wrong} {start}");
+            if !believed {
+                assert!(chapters(&h).starts_with(&before), "{wrong} {start}: nothing went, and nothing has the wrong time");
+                assert!(h.c.at() == at || h.c.at().is_some_and(|a| a <= h.now && a + 2 * DAY > h.now));
+            }
+            // it is right again: as if nothing had been
+            h.wrong = 0;
+            hours(&mut h, 1);
+            assert_eq!(h.keeper.doubts(), believed, "{wrong} {start}");
+            hours(&mut h, 60);
+            assert!(!h.keeper.doubts() && chapters(&h).starts_with(&before));
+            h.check();
+        }
+        // it stays, now and then without a word or right for a moment: that begins anew
+        let mut h = copy(&old);
+        hours(&mut h, 1);
+        let n = h.stats[1];
+        for pause in [None, Some(0)] {
+            h.wrong = wrong;
+            hours(&mut h, 15);
+            (h.clock, h.wrong) = (pause.is_some(), 0);
+            hours(&mut h, 1);
+            h.clock = true;
+        }
+        h.wrong = wrong;
+        hours(&mut h, 20);
+        assert!(h.keeper.doubts() && h.stats[1] == n);
+        hours(&mut h, 1);
+        assert!(!h.keeper.doubts(), "it has held");
+        assert_eq!(h.stats[1] > n, wrong >= 40 * DAY as i64, "{wrong}");
+    }
+    // switched off: a week is nothing special, and after longer it is believed a day later
+    let off = FAR - (old.now - old.c.at().unwrap());
+    for (off, doubt) in [(off - 2_000, false), (off, true)] {
+        let mut h = copy(&old);
+        h.now -= 1_000;
+        h.start(off, true);
+        h.work().unwrap();
+        assert_eq!(h.keeper.doubts(), doubt);
+        // the owner knows better
+        h.keeper.confirm(h.up(), h.now);
+        h.work().unwrap();
+        h.event(false);
+        h.now += 61_000;
+        h.work().unwrap();
+        assert!(!h.keeper.doubts() && h.c.at().unwrap() + 100_000 > h.now, "what came before is sealed after the next save");
+    }
+    // a little before the last sealing, and a little more than that
+    for (wrong, doubt) in [(HOUR, false), (HOUR + 1, true)] {
+        let mut h = copy(&old);
+        h.now = old.c.at().unwrap();
+        (h.started, h.wrong) = (h.now, -(wrong as i64));
+        h.step().unwrap();
+        assert_eq!(h.keeper.doubts(), doubt);
+    }
+    // another jump begins anew
+    let mut h = copy(&old);
+    for wrong in [2 * year, year] {
+        h.wrong = wrong;
+        hours(&mut h, 15);
+        assert!(h.keeper.doubts());
+    }
+    // much comes while nobody knows the time: it is sealed before the ring is full
+    let mut h = copy(&old);
+    h.start(30 * DAY, true);
+    let sealed = h.c.sealed();
+    while h.up() < 19 * HOUR {
+        h.now += 61_000;
+        (0..30).for_each(|_| h.event(false));
+        h.work().unwrap();
+        assert!((h.log.pages().end - h.c.sealed()) * 4 <= RING * 3);
+    }
+    assert!(h.keeper.doubts() && h.c.sealed() > sealed);
+    // what creeps away is a jump as well when it is an hour
+    let mut h = copy(&old);
+    hours(&mut h, 1);
+    h.wrong = HOUR as i64;
+    hours(&mut h, 1);
+    assert!(!h.keeper.doubts());
+    h.wrong += 1;
+    hours(&mut h, 1);
+    assert!(h.keeper.doubts());
 }
 
 /// The machine starts with a full ring, or in the middle of a round with a full ring: what waits can only be saved after something was sealed.
@@ -893,6 +1019,26 @@ fn the_time_is_known_at_last() {
         assert!(h.clock || (h.c.sealed(), h.c.at()) == (0, None));
     }
     assert!(h.c.sealed() > 0 && h.c.at().is_some());
+}
+
+/// The time is found out between the decision to seal and the sealing, while an event waits that came before the decision.
+#[test]
+fn what_waited_is_not_older_than_the_chapter_says() {
+    let mut h = Home::with(6, 90_000, 9_000, None);
+    h.clock = false;
+    h.event(false);
+    h.now += 61_000;
+    h.work().unwrap();
+    h.now = EPOCH + SEAL - 30_000;
+    let waits = h.now;
+    h.event(false);
+    h.now += 30_000;
+    h.work().unwrap();
+    assert!(h.waits.len() == 1 && h.c.sealed() == 0);
+    h.clock = true;
+    h.now += 31_000;
+    h.work().unwrap();
+    assert_eq!((h.waits.len(), h.c.at()), (0, Some(waits)));
 }
 
 /// Somebody who stays uses a place of one who goes: in an event that still waits, or as the address of a name in a chapter.

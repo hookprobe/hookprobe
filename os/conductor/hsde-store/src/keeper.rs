@@ -18,6 +18,12 @@
 //! **Two clocks:** milliseconds since the start, which always go on, and the time since 1970, only when it can be trusted. Without the second one nothing goes for its age, sealing goes
 //! by the first one, and a round begins as soon as somebody asks.
 //!
+//! **A clock that jumps is not believed at once.** The time often comes from the network, where it can be forged, and one that says "in two years" would have all chapters
+//! let go within the hour. So a clock has to go on from what was known: in one run by the time since the start, [`SLIP`] more or less; after a start it lies less than
+//! [`FAR`] after the last sealing. Any other has to hold for [`HOLDS`] first; until then the store counts on from the time it knew, or after a start has none.
+//! Nothing of that is saved, so a machine that was off for long and is never on for that time in one go waits for its owner ([`Keeper::confirm`]), and lets nothing go
+//! for its age until then. **Not covered:** whoever can keep up a wrong time for longer than that.
+//!
 //! **When a chapter is sealed, the log begins a new page first,** and the time is taken then. So all that is left in the log came later, and the age of the next chapter
 //! is never too small. It is sealed after the next save.
 
@@ -41,6 +47,12 @@ pub const LATE: u64 = 28 * DAY;
 pub const YEAR: u64 = 364 * DAY;
 /// How often the age is looked at.
 const HOUR: u64 = 3_600_000;
+/// A clock may go wrong by so much against the time since the start.
+pub const SLIP: u64 = HOUR;
+/// After a start the time is believed at once when the last sealing was not so long ago: [`SEAL`], and a week switched off.
+pub const FAR: u64 = 14 * DAY;
+/// So long a clock that jumped has to go on evenly before it is believed. Less than the day that [`YEAR`] leaves.
+pub const HOLDS: u64 = 20 * HOUR;
 /// Between two chapters that a round writes anew, so that a full year does not hold up the disk.
 pub const PAUSE: u64 = 60_000;
 /// Tenants of one machine.
@@ -187,6 +199,22 @@ struct Goal {
     up: u64,
 }
 
+/// What a clock said at a moment.
+#[derive(Clone, Copy)]
+struct Hand {
+    up: u64,
+    wall: u64,
+}
+impl Hand {
+    /// What the same clock would say now.
+    fn then(&self, up: u64) -> u64 {
+        self.wall.saturating_add(up.saturating_sub(self.up))
+    }
+    fn fits(&self, up: u64, wall: u64) -> bool {
+        self.then(up).abs_diff(wall) <= SLIP
+    }
+}
+
 /// Decides what is next.
 pub struct Keeper<'t> {
     tenants: &'t [u16],
@@ -205,6 +233,9 @@ pub struct Keeper<'t> {
     aged: Option<u64>,
     clear: bool,
     paused: Option<u64>,
+    /// The clock that is believed in this run, and one that has to hold first.
+    sure: Option<Hand>,
+    maybe: Option<Hand>,
 }
 
 impl<'t> Keeper<'t> {
@@ -217,7 +248,7 @@ impl<'t> Keeper<'t> {
             return None;
         }
         log.hold(chapters.sealed());
-        Some(Keeper { tenants, sources, going: Going::Unknown, sealing: None, goal: None, full: false, most: u64::MAX, since: up, aged: None, clear: false, paused: None })
+        Some(Keeper { tenants, sources, going: Going::Unknown, sealing: None, goal: None, full: false, most: u64::MAX, since: up, aged: None, clear: false, paused: None, sure: None, maybe: None })
     }
 
     /// Is a round under way? `None` before the first step.
@@ -229,11 +260,44 @@ impl<'t> Keeper<'t> {
         }
     }
 
-    /// The next piece of work. `up`: milliseconds since the start. `wall`: since 1970, by a clock that can be trusted.
+    /// The clock jumped, and it is not believed yet: show the owner its time, and ask.
+    pub fn doubts(&self) -> bool {
+        self.maybe.is_some()
+    }
+
+    /// The owner says that this time is right.
+    pub fn confirm(&mut self, up: u64, wall: u64) {
+        (self.sure, self.maybe) = (Some(Hand { up, wall }), None);
+    }
+
+    /// The time, if it can be believed. `at`: the last sealing.
+    fn believed(&mut self, up: u64, wall: Option<u64>, at: Option<u64>) -> Option<u64> {
+        // one that is gone for a while, or right in between, has not held
+        let maybe = self.maybe.take();
+        let now = wall?;
+        if self.sure.is_some_and(|h| h.fits(up, now)) {
+            return wall;
+        }
+        // without a last sealing there is nothing yet that could go for its age
+        if self.sure.is_none() && at.is_none_or(|at| now.saturating_add(SLIP) >= at && now.saturating_sub(at) < FAR) {
+            self.sure = Some(Hand { up, wall: now });
+            return wall;
+        }
+        let hand = maybe.filter(|h| h.fits(up, now)).unwrap_or(Hand { up, wall: now });
+        if up.saturating_sub(hand.up) >= HOLDS {
+            self.sure = Some(hand);
+            return wall;
+        }
+        self.maybe = Some(hand);
+        self.sure.map(|h| h.then(up))
+    }
+
+    /// The next piece of work. `up`: milliseconds since the start. `wall`: since 1970, when a clock says it that was set.
     pub fn step<P, K: Keys, G: People, const I: usize, const N: usize>(&mut self, up: u64, wall: Option<u64>, p: &mut Parts<P, K, G, I, N>, w: &mut Work) -> Result<Did, Failed<P, K, G>>
     where
         P: Store + Shelf<Error = <P as Store>::Error>,
     {
+        let wall = self.believed(up, wall, p.chapters.at());
         if p.intake.due(up) {
             match p.log.save(p.place, p.intake, up) {
                 Ok(0) => {}
@@ -297,6 +361,17 @@ impl<'t> Keeper<'t> {
         let much = end.saturating_sub(from).saturating_mul(3) >= log.ring().saturating_mul(2);
         if self.goal.is_none() && end > from && (old || much) {
             self.aim(up, wall, log, intake);
+        }
+        // after a start with a time in doubt: what came before it goes into chapters of its own, when it is known how late it is. Somebody who asked does not wait for that
+        let doubt = wall.is_none() && self.maybe.is_some() && !much && matches!(self.going, Going::No);
+        if doubt && self.goal.is_none() && end > from {
+            self.aim(up, wall, log, intake);
+        }
+        if let Some((g, now)) = self.goal.as_mut().zip(wall) {
+            g.wall.get_or_insert(now.saturating_sub(up.saturating_sub(g.up)));
+        }
+        if doubt && self.sealing.is_none() {
+            return false;
         }
         // the last page may still be filled
         self.full || self.goal.is_some_and(|g| g.page < end)

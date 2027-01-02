@@ -329,7 +329,7 @@ The kernel session asked what HSDE reads and what it erases at once. It reads **
   - After days switched off an event can be in the log for longer than 8 days (up to 9.6 while it was being built, 7.0 in the last run).
   - A chapter that went for its age or for want of room is no longer reachable, but its old blocks can be opened until the next round changes the keys.
   - A round covers all tenants of the machine.
-  - Chapters made without a trusted time count from the last known one. When the clock comes back and that was more than a year ago, all of them go at once.
+  - Chapters made without a trusted time count from the last known one. When the clock comes back and that was more than a year ago, all of them go as soon as it is believed (section 7).
 
 **What a year costs** (2026-12-31, `hsde-store/tests/year.rs`, on the build host). One home of the recorded size: 30 devices, 33,900 events a day, about 330 new places a day, 12.4 million events in 365 days. The events are made up, the disk is in memory, and pages are counted, not timed. The cipher's time is reckoned from the kernel's figures for a CM5.
 
@@ -513,16 +513,25 @@ Whether a CM5 has this beside the model, storage and Wi-Fi is a question to the 
 
 | Attack or fault | Answer | Test |
 |---|---|---|
-| Bad event from the network | Length, kind and ranges checked once, at the door | Fuzz target |
-| Flood of events | Bounded queue with a share for each kind; alerts have their own. **What is dropped is counted and shown** | Flood test: alerts still arrive |
-| Very many different addresses, to blow up lists | A column stops using a list above a limit | Worst-case data |
-| Expensive question | Budget, cancel | Budget test for each question |
-| One tenant reads another | Tenant from the caller's right, never from the question; own key | Every question against two tenants |
-| Damaged segment or index | Checksum and encryption tag; left out, **reported in the answer** | Every byte changed |
-| Damaged or old catalogue | HPSF's roots; counters only go up | HPSF's power-cut test |
-| Service taken over | It can falsify its own data and nothing else: no keys for signing or booting, no device, no network | Rights checked by the kernel's gate |
-| Clock jumps | Order by `received`; `occurred` carries its trust | Jumps back and forward |
-| Disk full | Oldest segments go first, by policy; otherwise new events are refused, counted and shown | Full-disk test |
+| Bad event from the network | Length, kind and ranges checked once, at the door | Fuzz target `hsde_intake`; `a_record_written_by_hand` |
+| Flood of events | Bounded queue with a share for each kind; alerts have their own. **What is dropped is counted and shown** | `a_flood_of_one_kind_takes_no_room_from_an_alert`, `a_flood_of_one_device_takes_no_room_from_the_others`, `every_number_is_accounted_for` |
+| Very many different addresses, to blow up lists | A column stops using a list above a limit | `a_list_knows_exactly_who_is_there` |
+| Expensive question | The pages are known before the start; above the budget it is refused. One page a step, and a run can be dropped at any of them | `what_does_not_fit_is_refused_or_told`, `a_question_reads_only_what_it_needs` |
+| One tenant reads another | Tenant from the caller's right, never from the question; own key | `each_tenant_gets_its_own`, `nothing_of_another_tenant_shows`, `no_page_stands_in_for_another` |
+| Damaged segment or index | Checksum and encryption tag; left out, **reported in the answer** | `every_byte_of_every_page_is_covered`, `damage_is_an_error_or_a_whole_event` |
+| Damaged or old catalogue | HPSF's roots; counters only go up | `a_damaged_catalogue`, `an_old_page_of_the_ring_put_back`, HPSF's power-cut test |
+| Service taken over | It can falsify its own data and nothing else: no keys for signing or booting, no device, no network | **Open:** the kernel's gate, when there is a service |
+| Clock jumps, or the time is forged | Order by `received`; `occurred` carries its trust. **A clock that jumped is not believed for 20 hours,** so it cannot make the year go for its age (since 2027-01-02) | `a_clock_that_goes_back_does_not`, `a_clock_that_jumps` |
+| Disk full | Oldest segments go first, by policy; otherwise new events are refused, counted and shown | `a_full_volume_is_not_the_end`, `who_makes_room`, `a_full_ring` |
+
+**A forged time could delete a year (found and closed 2027-01-02, build host only).** Whatever is older than a year goes, and "now" came from the clock without a doubt. The network can set that clock. One answer that says "in two years" would have had every chapter deleted within the hour.
+
+- In one run the time has to go on evenly, an hour more or less. After a start it must lie less than 14 days after the last sealing.
+- Any other time has to hold for 20 hours without a break. Until then the store counts on from the time it knew. After a start it has none, so nothing goes for its age.
+- After a long time switched off, what was there before gets chapters of its own, so that new events do not go too early.
+- `Keeper::doubts` says that the owner should be asked, and `Keeper::confirm` takes the answer. **A machine that was off for more than a week or two and never runs for 20 hours in one go needs that answer;** until then old events stay longer than a year.
+- Nothing about it is saved, and the layout on the disk is unchanged. Somebody who keeps up a wrong time for 20 hours still gets through.
+- Somebody who asked to be taken out does not wait for the clock.
 
 **Not covered:** somebody who controls the kernel; reading memory of a running device; what a tenant's own admin exports.
 
