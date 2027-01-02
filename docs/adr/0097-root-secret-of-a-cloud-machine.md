@@ -270,6 +270,23 @@ messages kept elsewhere could be opened by nobody once the disk is gone. The sam
 | After a loss | A new machine with a new root secret and the same database. The owner gives the file, once. What comes back is sealed anew with the new secret |
 | What the owner sees | How old the last whole copy is. Without a recovery key Mission Control says so, and goes on saying it |
 
+**What stays out of the copy:** the evidence graph, the event store, and the note of who was erased from them (ADR 0089). They promise that an erased device is gone within 28 days, and a copy in a database
+with backups of its own could break that. After a loss they begin empty.
+
+**The request** (`/api/recovery`; a machine without it shows nothing). Written down so that the page and the kernel can be built at the same time:
+
+| | |
+|---|---|
+| `GET` | `set`, `public_sha256` (64 digits, or `null`), `since` (seconds since 1970); `copy`: `state` (`none`, `waiting`, `running`, `whole`), `at` and `public_sha256` of the last whole copy, `why` it waits; `back`: `null`, or `done` and `of` in pieces while a copy is brought back, and `why` it stopped |
+| `op=set` | `public`: the 1,216 bytes in base64url without padding, 1,622 letters. `instead`: the `public_sha256` that it takes the place of, empty if there is none. Another one is refused, so that two windows do not overwrite each other |
+| `op=remove` | No copies from now on, and the ones in the database are deleted at once. Also the way for an owner whose file somebody else has: remove, then set a new one |
+| `op=back` | `secret`: the 32 bytes of the file, 64 digits. Only on a machine that has no message, no customer and no program's data. heqk opens the copy with it, wipes it, and goes on with the same public half |
+| Every `op` | Needs `owner_key` |
+
+- **The first copy begins at once** when a key is set, not in the following night. Until it is whole, the older copy stays, and the older file opens it. `copy.public_sha256` says which file that is.
+- **The owner can try the file at any time,** and the page does it alone: it makes the public half from the file and compares its SHA-256. Nothing leaves the browser.
+- **The file leaves the browser in one case only:** `op=back`, over the machine's own TLS.
+
 **What it does not do**
 
 - **Up to a day is lost,** and the sign-in of a customer whose list is newer than the copy of its note raises the alarm of D9. That is meant so: an old note must never let anybody in who was removed.
