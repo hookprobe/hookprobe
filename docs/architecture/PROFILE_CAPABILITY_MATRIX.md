@@ -3,8 +3,8 @@
 
 **Status:** proposal for review, 2026-12-24. It implements the operator's decision DEC-01 of 2026-12-24 (see
 [`adr-proposals/RATIFICATION_2026-12-24.md`](adr-proposals/RATIFICATION_2026-12-24.md)). Baseline: `main` at
-`dbe43b8`. The profile names are the operator's. The split of capabilities between them is a **proposal**; the
-lines marked "to confirm" are the ones where the existing code or decisions do not settle it.
+`dbe43b8`. The profile names are the operator's. The line between the two is
+[ADR 0102](../adr/0102-two-deployment-profiles.md) D2 (accepted 2027-01-02); where this document says more than the ADR, it is a proposal.
 
 ## 1. Definitions
 
@@ -13,7 +13,7 @@ lines marked "to confirm" are the ones where the existing code or decisions do n
 - **`heqk-only`:** HookProbe OS with no HookProbe service plane: the microkernel, its drivers, its EL0 platform
   servers, networking, storage, secure update, self-healing and a management interface. A complete operating
   environment that boots, runs, heals and updates alone, and on which an operator can run signed workloads of
-  their own.
+  their own (not possible yet: only HookProbe signs programs, ADR 0095 D7).
 - **`hookprobe-full`:** everything in `heqk-only`, plus the HookProbe service planes: detection, evidence graph,
   score, explanation, radio and RF sensing, mesh intelligence, and the security-operations workspaces.
 - Both are the same source tree, the same build pipeline and the same release number.
@@ -36,14 +36,14 @@ The proposed hardware differences are in
 [`../hardware/HARDWARE_MODELS_BUSINESS_AND_MILITARY.md`](../hardware/HARDWARE_MODELS_BUSINESS_AND_MILITARY.md).
 
 What `heqk-only` gives either customer: a small, signed, inspectable operating base that needs no vendor service,
-runs air-gapped, and can host the customer's own signed workloads.
+runs air-gapped, and is meant to host the customer's own signed
+workloads, which needs a decision of its own first (ADR 0095 D7: today only HookProbe signs).
 
 Limits that apply to both: a commercial licence (ADR 0086 lists businesses and governments); no certification or
 military-standard claim exists or is implied; export-control classification is not assessed (counsel); RF sensing
 is receive-only on both models, and the hardware split adds no transmit or countermeasure function.
 
-**Not stated by the operator:** who `hookprobe-full` is addressed to. The first version of this section guessed
-"businesses" for it; that guess is withdrawn.
+**`hookprobe-full`** is the default, for homes and businesses, and no customer group is shut out of either profile (operator, 2027-01-02, ADR 0102 D6).
 
 ## 3. Capability matrix
 
@@ -66,15 +66,15 @@ is receive-only on both models, and the hardware split adds no transmit or count
 | Wasm host for signed modules | Yes | Yes | QEMU | `wasmhost`, `el0-wasmhost` |
 | Signed workload store | Yes | Yes | QEMU and bench | `kr2` |
 | Time: clock, SNTP | Yes | Yes | ships | kernel |
-| Packet filter by owner policy and the allow-list floor | Yes (to confirm) | Yes | ships | `verdict.rs`, `packet.rs` |
-| Malformed-frame and flood protection of the device itself | Yes (to confirm) | Yes | ships | `verdict.rs` (ADR 0023 D2, D3) |
+| Packet filter by owner policy and the allow-list floor | Yes (ADR 0102 D2) | Yes | ships | `verdict.rs`, `packet.rs` |
+| Malformed-frame and flood protection of the device itself | Yes (ADR 0102 D2) | Yes | ships | `verdict.rs` (ADR 0023 D2, D3) |
 | Intrusion detection rules, incidents, QSecBit score | No | Yes | ships, **compiled into the kernel, not separable today** | kernel |
 | Neuro data plane and local explanation | No | Yes | ships (`neuro`) | `neuro-dp`, `el0-neuro` |
-| Conductor: model engine and signed-model load path | **Disputed, to decide.** First proposal here: no. The Conductor session's view (2026-12-24, its view, not a decision): yes, gated by capability such as RAM, not by profile name, since nothing in it needs anything but heqk | Yes | bench | `os/conductor`, `planner` features |
+| Conductor: model engine and signed-model load path | **Decided by ADR 0102 D2:** a signed package for both profiles where the memory is enough, built into neither. Before that: first proposal here: no. The Conductor session's view (2026-12-24, its view, not a decision): yes, gated by capability such as RAM, not by profile name, since nothing in it needs anything but heqk | Yes | bench | `os/conductor`, `planner` features |
 | Conductor: harness, ledger, HP-EXEC | To sort from `os/conductor/STATUS.md` with its owner | Yes | bench / tested libraries | `os/conductor` |
 | Evidence graph server | No | Yes | QEMU (`graphsrv`) | `neuro-core`, ADR 0089 |
 | HTTP lens, service-dependency probes | No | Yes | QEMU (`httplens`, `svcdeps`) | EL0 servers |
-| Adaptive radio intelligence | No (to confirm) | Yes | ships (`ari`) | ADR 0073 |
+| Adaptive radio intelligence | Yes (ADR 0102 D2) | Yes | ships (`ari`) | ADR 0073 |
 | Storage service (encrypted volume, HSP) | Optional in both, gated by capability (a disk); the Conductor session holds the same view | Optional | QEMU and bench (`storsvc`) | ADR 0075 to 0078 |
 | RF sensing: Remote ID on existing radios | No | Yes | none | proposal R0 |
 | RF sensing: Ethernet sensor ingest | No | Yes | none | proposal R2 |
@@ -96,13 +96,13 @@ Computed from `os/kernel/kernel/Cargo.toml` at the baseline by following each fe
 | `appersist` | `apmc`, `p15-write`, `securechannel` | `chacha20poly1305`, `ml-kem`, `x25519-dalek` | both |
 | `wpa3` | `wifi-pmkid-fix` | `sae` | both |
 | `neuro` | `mcserve`, `mctls`, `netsvc` | `neuro-dp` | `hookprobe-full` |
-| `ari` | `apmode` | — | `hookprobe-full` (to confirm) |
+| `ari` | `apmode` | — | both (ADR 0102 D2) |
 
 | Optional crate | Linked by | In `heqk-only`? |
 |---|---|---|
 | `smoltcp`, `chacha20poly1305`, `ml-kem`, `x25519-dalek`, `sae` | networking, channel, WPA3 | Yes |
 | `neuro-dp`, `neuro-core`, `neuro-contract`, `neuro-hnx` | `neuro`, `graphsrv`, `planner` features | No |
-| `conductor-core`, `conductor-worker`, `conductor-engine-entry` | `kr3`, `planner` features | Open (decision 5) |
+| `conductor-core`, `conductor-worker`, `conductor-engine-entry` | `kr3`, `planner` features | Not built in; as a signed package (ADR 0102 D2) |
 | `hsp-link`, `hsp-wire`, `htp-wire` | `storsvc`, `htplive` | Only with the storage option |
 
 Supervised components (`hal::superv::TABLE`, eight rows): `el0-wifi`, `el0-wpa`, `el0-tlshost`, `el0-lansvc`,
@@ -116,22 +116,22 @@ needs.
 |---|---|---|---|
 | G1 | `hsh` and `apmc` depend on `mcserve`, which embeds the whole Mission Control bundle | `heqk-only` cannot have a management interface without carrying the HookProbe workspaces | kernel and Mission Control owners |
 | G2 | Detection rules, incidents and the score are compiled into the kernel with no feature gate | The line between "HEQK" and "HookProbe services" does not exist in the build; `heqk-only` would still contain them | kernel owner; needs an operator decision on where the line is |
-| G3 | No deployment-profile manifest exists; optional parts are chosen at build time only | DEC-01 asks for signed, versioned capability manifests | draft `two-profiles` |
-| G4 | The shipping image has about 34 KiB of room in HBoot's window | One image carrying every optional plane may not fit | measure; kernel owner |
+| G3 | No deployment-profile manifest exists; optional parts are chosen at build time only | DEC-01 asks for signed, versioned capability manifests | ADR 0102 D3: built into the signed image; not built yet |
+| G4 | The shipping image had 167,256 B of room in HBoot's window on 2026-12-29, with the evidence graph in it (about 34 KiB at the baseline) | One image carrying every optional plane may not fit | measure; kernel owner |
 | G5 | Narrowed 2027-01-01: the shipped-flavour step of `build-heqk.yml` builds, checks and boots the `heqk-only` list in QEMU (section 8.1). No metal gate does | On a CM5 the isolation is not shown | verification |
 | G6 | `/api/capabilities` reports grants from build and run-time facts, not from a signed profile | The interface cannot yet say "not in this profile" with a reason | kernel owner |
 
-## 6. The manifest (proposal; details in draft `two-profiles`)
+## 6. The manifest (ADR 0102 D3: part of the signed image)
 
 | Field | Content |
 |---|---|
 | `schema` | Integer |
 | `deployment_profile` | `heqk-only` or `hookprobe-full` |
-| `manifest_version` | Counter that only increases |
+| `manifest_version` | The format and content version; the image's security version stops an older one |
 | `release` | The release and image digest it applies to |
 | `planes` | The optional planes allowed to start, each with its memory and CPU budget and what it requires |
 | `rules` | The RF and other rule sets authorised in this profile |
-| Signature | Same hybrid scheme as images |
+| Signature | The image's own two; no separate file or key |
 
 Rules: a missing, invalid or older manifest gives `heqk-only`, never a failed boot. A plane starts only if the
 manifest names it **and** the hardware grant of ADR 0003 holds. A plane not in the manifest is reported by
@@ -239,7 +239,9 @@ What the figures do not show:
   machine it fails for that reason alone: 11 of 36 debug and 1 of 36 release boots with six at once, none of 30 release
   boots one after the other. The check does not repeat a failed boot.
 
-## 9. Open decisions
+## 9. Decisions that were open
+
+All five were answered by [ADR 0102](../adr/0102-two-deployment-profiles.md) on 2027-01-02. The questions stay here as they were asked.
 
 1. Who `hookprobe-full` is addressed to (section 2). The addressing of `heqk-only` is settled.
 2. Where the line of G2 is: are the packet filter and self-protection part of heqk (proposed) and detection a

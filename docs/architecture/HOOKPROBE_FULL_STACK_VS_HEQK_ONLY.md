@@ -28,7 +28,7 @@ correlation, on-device inference, mesh) get added without the base depending on 
 
 The project guide says "one system" and "capabilities, not branches". "Two operating modes" can be read as two
 products. This document proposes **two named profiles of the same image family**, expressed with the mechanisms
-that already exist, and flags the wording for the operator to settle (ADR draft `two-profiles`).
+that already exist, and flags the wording for the operator to settle (since settled: ADR 0102).
 
 | Term in the request | Proposed meaning | Existing mechanism |
 |---|---|---|
@@ -71,7 +71,7 @@ Both profiles share stages 1 to 3. They differ only in the supervisor's table (s
 | Device identity, sealing, attestation | Yes | Yes | `os/device-identity`, `seal.rs` | P3 |
 | Routing, NAT, IPv6 firewall, DHCP, DNS sinkhole | Yes | Yes | Kernel | P3 |
 | Rule plane (BPF verifier and JIT), `decide()` | Yes | Yes | Kernel | P3 |
-| Detectors: TLS fingerprint, DGA, IOC, beacon, lateral | Yes | Yes | Kernel and EL0 parsers | P3 (see parity register) |
+| Detectors: TLS fingerprint, DGA, IOC, beacon, lateral | No (ADR 0102 D2, 2027-01-02; until they can be taken out they are in both) | Yes | Kernel and EL0 parsers | P3 (see parity register) |
 | Wi-Fi access point | Yes, where a radio is granted | Yes | `cyw43.rs`, `el0-wifi`, `el0-wpa` | P3 |
 | Supervisor, recovery journal, watchdog | Yes | Yes | `superv.rs`, `rtwdog.rs` | P3 (1,000 injected faults, 0 unrecovered) |
 | Sealed evidence log, owner journal | Yes | Yes | `evlog.rs`, `ownerjournal.rs` | P3 |
