@@ -17,6 +17,8 @@ export interface AnchorView {
   /** 32 hex: binds a configuration bundle to this device (HQCFG1 flags bit0 + device_id). */
   /** null when the device has no identity (no SRK: QEMU, or OTP not available). */
   device_id?: string | null;
+  /** What a change of the key is signed over: begins with "HQROT2" where an order can name the device (keyChange.ts). */
+  rotate_message?: string;
   config_protected?: boolean; state?: 'protected' | 'CONFIG UNPROTECTED' | string;
   /** wan / wifi as {current, floor}; policy as one number (its floor) on current images. */
   floors?: Partial<Record<'wan' | 'wifi' | 'policy', { current: number; floor: number } | number>>;
