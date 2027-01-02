@@ -1,0 +1,33 @@
+name: tmp-shp
+on: { push: { branches: ["tmp/shp"] } }
+env: { CARGO_TERM_COLOR: never }
+permissions: { contents: read }
+jobs:
+  ship:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with: { toolchain: nightly-2026-07-20, components: "rust-src, llvm-tools", targets: "aarch64-unknown-none-softfloat, aarch64-unknown-uefi, wasm32-wasip1" }
+      - run: |
+          mkdir -p /tmp/dist && echo '<!doctype html><title>x</title>' > /tmp/dist/index.html
+          export HEQK_UI_DIST=/tmp/dist SOURCE_DATE_EPOCH=1798761600 HEQK_BUILD_ID=same
+          O=$(find $(rustc --print sysroot) -name llvm-objcopy -type f | head -1)
+          F=$(grep -v "^#" tools/ci/shipping-features.txt | tr -d "[:space:]")
+          for c in BASE HEAD; do
+            [ $c = BASE ] && r=$(git merge-base $GITHUB_SHA origin/main) || r=$GITHUB_SHA
+            git checkout -q -f $r
+            tools/ci/stage-firmware.sh >/dev/null || true
+            mkdir -p os/kernel/firmware/brcm
+            for f in cyw43455-sdio.bin cyw43455-sdio.clm_blob cyw43455-sdio-cm5.nvram.txt; do [ -e os/kernel/firmware/brcm/$f ] || echo CI-PLACEHOLDER-NOT-FIRMWARE > os/kernel/firmware/brcm/$f; done
+            (cd os/kernel && cargo build -q -p kernel --features "$F" --release 2>/tmp/err) || { tail -40 /tmp/err; exit 1; }
+            E=os/kernel/target/aarch64-unknown-none-softfloat/release/kernel; $O -O binary $E /tmp/k.bin
+            cp /tmp/k.bin /tmp/k.$c; cp $E /tmp/e.$c; $(dirname $O)/llvm-nm -S --defined-only $E | cut -d" " -f2- | sed -E "s/17h[0-9a-f]{16}E//" | sort > /tmp/nm.$c; strings -n 12 /tmp/k.bin | sort > /tmp/st.$c
+            echo "SHIP $c $(git rev-parse --short HEAD) $(sha256sum /tmp/k.bin | cut -c1-64) $(stat -c %s /tmp/k.bin)"
+          done
+          echo "DIFF bytes $(cmp -l /tmp/k.BASE /tmp/k.HEAD | wc -l)"
+          cmp -l /tmp/k.BASE /tmp/k.HEAD | head -60 | sed 's/^/DIFF /'
+          diff /tmp/nm.BASE /tmp/nm.HEAD | head -60 | sed 's/^/DIFF nm /' || true
+          diff /tmp/st.BASE /tmp/st.HEAD | cut -c1-200 | head -30 | sed 's/^/DIFF text /' || true
