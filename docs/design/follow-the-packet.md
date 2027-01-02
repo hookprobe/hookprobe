@@ -1,6 +1,6 @@
 # Follow the packet: audit, gaps and proposal
 
-- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: twenty-three passes are in `main` (#3312, #3316, #3325, #3337, #3346, #3351, #3354, #3357, #3362, #3369, #3375, #3378, #3388, #3401, #3404, #3418, #3422, #3433, #3443, #3452, #3463, #3485, #3496), and the twenty-fourth is a small one of 2027-01-01, after the kernel side's first run on a CM5: the live specs no longer take a notice about the device for sample data. Nothing in `os/kernel` or `os/neuro` is changed.
+- **Status:** Proposal, with stage P0 implemented in `os/mission-control`: twenty-four passes are in `main` (#3312, #3316, #3325, #3337, #3346, #3351, #3354, #3357, #3362, #3369, #3375, #3378, #3388, #3401, #3404, #3418, #3422, #3433, #3443, #3452, #3463, #3485, #3496, #3518). The twenty-fourth is a small one of 2027-01-01, after the kernel side's first run on a CM5: the live specs no longer take a notice about the device for sample data. Nothing in `os/kernel` or `os/neuro` is changed.
 - **Date:** 2026-12-29. Written against `main` at `e76ad0221`.
 - **Governs:** the "Follow the packet" page (`/investigate/trace`). It extends [ADR 0089](../adr/0089-evidence-graph-and-service-contracts.md) and does not replace any part of it.
 - **Kernel work:** asked for separately in [follow-the-packet-kernel-request.md](follow-the-packet-kernel-request.md).
@@ -221,7 +221,7 @@ embedded page.
 |---|---|---|
 | P0 | Page, contract, demo journeys, entry points, linked evidence from the shipping route | Nothing. Done |
 | P1 | Who else used this address or name, with first and last time | `CMD_USERS` is built on the host (K-NIR), and the graph server is in the image. The route is built (K7, #3441), and the kernel side put a button for it under each address of the network history card (#3449). It shows how often and the last time, not the first |
-| P2 | Interface, translation, decision and failed send per connection | Kernel request K1 to K5. K2 is built on the kernel side and not in `main` yet; K1 and K4 are agreed. K3 and K5 are answered: a row does not mean "allowed", and a row is not one connection, so both need marks on the row. All four come with one speed test on the CM5, with no date |
+| P2 | Interface, translation, decision and failed send per connection | Kernel request K1 to K5. K2 is in `main` (#3441) and the page reads it (#3452); K1 and K4 are agreed. K3 and K5 are answered: a row does not mean "allowed", and a row is not one connection, so both need marks on the row. All four come with one speed test on the CM5, with no date |
 | P3 | The same traffic at two points | A second observation point and a match rule |
 
 ## 5. Report on stage P0
@@ -666,6 +666,12 @@ counted apart ("4 not on this device" in QEMU) and never as passed. In a run wit
 uses on the CM5, it fails, so a run on hardware without clients cannot be taken for a proof.
 
 One line of the twenty-second pass passed without having looked: a connection that ended between two readings. It is gone.
+The join is now looked for up to three times, and when it is not found the part is not on this device.
+
+What the page shows without a part is still checked, in lines of their own. With no matching connection listed, the newest
+detection that names a protocol and a source port is opened, and the page must join none. With no name to give, the card
+of a detection starts with its address. With no connection or no refusal listed by the device, the page's list shows none.
+Only the live spec changed; no page code.
 
 **Twenty-fourth pass, 2027-01-01: after the first run on a CM5, by the kernel side.** The kernel side ran the live spec
 from `main` on its test CM5 with two Wi-Fi clients and `UI_NEEDS_ALL=1`. Its own machines made the traffic: the attack on
@@ -684,15 +690,11 @@ share it (`notOwnData`); the device spec had the same fault for each of its 28 r
 the rule (`own-data-notices.mjs`): a device that shows all three notices, the same device with a demo journey asked for,
 and no device.
 
-The same pull request has one word for the Wi-Fi channel card, which is not part of this page. The kernel side will keep
-a channel that the owner chose, with the reason `owner_channel`, and asked for the word: "you chose this channel". `main`
-does not send that reason yet, so the word is not shown until it does.
-The join is now looked for up to three times, and when it is not found the part is not on this device.
-
-What the page shows without a part is still checked, in lines of their own. With no matching connection listed, the newest
-detection that names a protocol and a source port is opened, and the page must join none. With no name to give, the card
-of a detection starts with its address. With no connection or no refusal listed by the device, the page's list shows none.
-Only the live spec changed; no page code.
+The same pull request has one word for the Wi-Fi channel card, which is not part of this page. The kernel side keeps a
+channel that the owner chose, with the reason `owner_channel`, and asked for the word: "you chose this channel". The
+kernel sends that reason since #3521, of the same evening; by the kernel side's note it is tested on the host and was
+not provoked on a device. Two Wi-Fi forms of Mission Control had signed the channel of the moment as the owner's choice.
+Since #3523 they start from Auto, so the word is said only of a channel that the owner chose.
 
 **Changed outside the new files:** `obsLive.refetch` takes an optional row limit (default as before) and
 `detectLive` exports its read. Since the thirteenth pass `detectLive` reads the list for the stream only when the stream names something
@@ -795,7 +797,8 @@ Twenty-fourth pass, on the build host before its pull request: 1,229 browser che
 package that is missing there and run in CI. 186 unit tests passed. The embedded page grows by 17 bytes, compressed: the
 one word. The live spec's first check ran against a made-up device that is reached by an address not on its certificate:
 it passes as mended, and fails with the rule as it was. The new spec passes 9 of 9, and 2 of its checks fail with the rule
-as it was. The live specs themselves run against heqk in CI, and on a CM5 by the kernel side.
+as it was. The live specs themselves run against heqk in CI, and on a CM5 by the kernel side. In CI (#3518) 1,241 browser
+checks passed, and the live specs printed 30 passed and 4 not on this device.
 
 The live spec passes, 10 of 10, on a stand-in that answers and speaks like the kernel source; CI runs it against heqk on a pull request. No check here or in
 CI has a graph that holds a connection or a question: QEMU feeds it none. So the rows of the sixth, seventh and eighth pass, and the reading of
