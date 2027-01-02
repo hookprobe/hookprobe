@@ -16,7 +16,7 @@ export interface WanForm {
   /** mgmt_floor: the management-access floor (admins' network that can always reach the device), e.g. 10.0.99.0/24. */
   mgmtFloor: string;
 }
-export interface WifiForm { ssid: string; psk: string; security: 'wpa2' | 'wpa3' | 'wpa3-transition'; channel: string; maxClients: string;
+export interface WifiForm { ssid: string; psk: string; /** '' = not chosen: the device decides (WPA3 with WPA2 in an image of today) */ security: '' | 'wpa2' | 'wpa3' | 'wpa3-transition'; channel: string; maxClients: string;
   /** ISO 3166-1 alpha-2 regulatory country (ADR 0073 G50); '' = the device's default. */ country?: string;
   /** Local time for the Wi-Fi calibration window, ±HH:MM (ADR 0073 G54); '' = UTC. */ utcOffset?: string }
 
@@ -129,9 +129,9 @@ export function wanNow(keys: Keys, n: Parameters<typeof wanFormNow>[0], form: Wa
   const news = new Set(buildWan(form).split('\n').map((l) => l.split('=')[0]));
   return { text, unsaid: never.filter((k) => news.has(k)) };
 }
-/** The Wi-Fi form from the keys in force; `psk` starts empty (never served). */
+/** The Wi-Fi form from the keys in force, or from what the owner chose; `psk` starts empty (never served). */
 export function wifiFormFrom(f: Keys): WifiForm {
-  return { ssid: kv(f, 'ssid'), psk: '', security: (kv(f, 'security') || 'wpa2') as WifiForm['security'], channel: kv(f, 'channel') || 'auto', maxClients: kv(f, 'max_clients'), country: kv(f, 'country'), utcOffset: kv(f, 'utc_offset') };
+  return { ssid: kv(f, 'ssid'), psk: '', security: kv(f, 'security') as WifiForm['security'], channel: kv(f, 'channel') || 'auto', maxClients: kv(f, 'max_clients'), country: kv(f, 'country'), utcOffset: kv(f, 'utc_offset') };
 }
 
 /** Keys the editors carry. A key the device reports outside these would be dropped by a bundle (it is the whole
@@ -147,7 +147,7 @@ export function checkWifi(f: WifiForm): string[] {
   if (/[\x00-\x1f\x7f]/.test(f.ssid)) e.push('Wi-Fi name cannot contain control characters.');
   const hex64 = /^[0-9a-fA-F]{64}$/.test(f.psk);
   if (!hex64 && !(f.psk.length >= 8 && f.psk.length <= 63 && /^[\x20-\x7e]+$/.test(f.psk))) e.push('Password: 8–63 printable characters (or a 64-digit hex key).');
-  if (hex64 && f.security !== 'wpa2') e.push('A 64-digit hex key works with WPA2 only (WPA3 needs the passphrase).');
+  if (hex64 && f.security.startsWith('wpa3')) e.push('A 64-digit hex key works with WPA2 only (WPA3 needs the passphrase).');
   if (f.channel !== 'auto' && !(/^\d+$/.test(f.channel) && ((+f.channel >= 1 && +f.channel <= 13) || [36, 40, 44, 48].includes(+f.channel)))) e.push('Channel: auto, 1–13 or 36/40/44/48.');
   if (f.maxClients.trim() && !(/^\d+$/.test(f.maxClients.trim()) && +f.maxClients >= 1 && +f.maxClients <= 64)) e.push('Maximum devices: 1–64.');
   const cc = (f.country ?? '').trim();
@@ -164,7 +164,8 @@ export function checkWifi(f: WifiForm): string[] {
 export function buildWifi(f: WifiForm): string {
   const l = [`ssid=${f.ssid}`, `psk=${f.psk}`];
   if (f.channel !== 'auto') l.push(`channel=${f.channel}`);
-  if (f.security !== 'wpa2') l.push(`security=${f.security}`);
+  // WPA2 too: without the line the device takes its own default, so an owner who picked WPA2 went on with WPA3 and WPA2
+  if (f.security) l.push(`security=${f.security}`);
   if (f.maxClients.trim()) l.push(`max_clients=${f.maxClients.trim()}`);
   if ((f.country ?? '').trim()) l.push(`country=${(f.country ?? '').trim()}`);
   if ((f.utcOffset ?? '').trim()) l.push(`utc_offset=${(f.utcOffset ?? '').trim()}`);
