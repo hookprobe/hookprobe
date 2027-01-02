@@ -1046,7 +1046,9 @@ has to change first, or whoever is answered would get in as a start. The kernel 
   the cloud's own network (flow logs) stands outside the machine and does.
 - **Data that leaves inside an answer to a visitor is not seen.** The machine did not begin that connection.
 - **Somebody who uses only permitted places is not odd:** the session behind the setting is all there is to see.
-- **Behind a proxy a sign-in comes from the proxy's address.** Then "from where" says little, until the kernel believes the proxy's header (ADR 0097 A2).
+- **Behind a proxy a sign-in comes from the proxy's address,** and "from where" says little. The line in which the proxy names the visitor's address does not mend that: a program of any other customer of the same
+  proxy can write it (ADR 0097 A2, measured 2027-01-02). It is good enough to count senders of a form, and it is **no evidence of who signed in.** So the record keeps the address that the connection came from. If the other one is ever
+  shown, then beside it and as "the proxy said", never as the source. An owner who wants to know more reaches Mission Control without the proxy.
 - **Mission Control has to say "tried to connect".** A start is no proof that anybody answered.
 - It is in memory only and begins empty after a restart. Keeping it in HSDE falls under A6.4 and its conditions.
 
