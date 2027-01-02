@@ -236,7 +236,8 @@ const AdministrationApp: Component = () => {
                 <div class="l0-card-foot">
                   <button class="hp-btn hp-btn--primary" disabled={sample() || !file() || (step() !== null && step() !== 'done')} onClick={() => void upload()}>Upload and verify</button>
                 </div>
-                <Show when={upMsg()}><p class={upMsg()!.ok ? 'l0-card-sub' : 'plan-diff-warn'} role="status" style={{ margin: 0 }}>{upMsg()!.text}</p></Show>
+                <Show when={upMsg()}><p class={upMsg()!.ok ? 'l0-card-sub' : 'plan-diff-warn'} role="status" style={{ margin: 0, 'scroll-margin-bottom': 'calc(64px + env(safe-area-inset-bottom) + var(--hp-space-16))' }}
+                  ref={(el) => { requestAnimationFrame(() => el.scrollIntoView({ block: 'nearest' })); /* it opens under the button: on a phone below the edge, or under the tabs */ }}>{upMsg()!.text}</p></Show>
                 <Show when={sample()}><p class="gate-reason">Preview: on a device this uploads, verifies and activates the pack (device password once; activation is signed with your signing key).</p></Show>
               </div>
             </Show>

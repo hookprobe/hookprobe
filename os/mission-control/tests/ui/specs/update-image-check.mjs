@@ -30,15 +30,18 @@ export default async function (t) {
     await page.click('button:has-text("Upload and verify")'); await page.waitForTimeout(500);
   };
   const asked = async () => await vis(page.locator('text=Update this device now?'));
-  const inView = async (l) => await l.evaluate((e) => { const b = e.getBoundingClientRect(); return b.top >= 0 && b.bottom <= innerHeight; });
+  /** Every line of it can be read: on the screen, and not under the bar at its bottom or top. */
+  const inView = async (l) => await l.evaluate((e) => { const b = e.getBoundingClientRect(); return [b.top + 2, b.bottom - 2].every((y) => e.contains(document.elementFromPoint(b.left + 4, y))); });
   const said = page.locator('[role="status"]', { hasText: 'Nothing was sent.' });
 
   await choose(image(8));
   ok(await seen(said.locator('text=This update has a different boot loader')) && !(await asked()) && !posts.length, 'another boot loader: said before the password is asked, and nothing is sent');
   ok(await page.locator('button:has-text("Upload and verify")').isEnabled(), 'another file can be chosen at once');
-  await page.setViewportSize({ width: 390, height: 800 });
-  await choose(image(8));
-  ok(await seen(said) && await inView(said), 'on a phone: the reason is on the screen, without scrolling');
+  for (const height of [800, 700, 560]) {
+    await page.setViewportSize({ width: 390, height });
+    await choose(image(8));
+    ok(await seen(said) && await inView(said), `on a phone of ${height} pixels: the reason is on the screen, without scrolling`);
+  }
   ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'on a phone: nothing to scroll sideways');
   await page.setViewportSize({ width: 1280, height: 900 });
 
