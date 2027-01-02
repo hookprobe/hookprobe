@@ -152,10 +152,11 @@ It is an ordinary signed program, so it has its own memory, its own budget and n
 7. **Taking the program away** ends sign-in with accounts, closed and not open. The owner's own key goes on working.
 8. The watch over the machine's own connections is told about this one, so that it reports every other.
 
-**What is missing before a program can run on a cloud machine** *(kernel session, 2027-01-02)*: nothing starts programs there, they have no place on its data disk, and the
-limits for one call are the emulator's (2 s). The limits have to be measured on such a machine first, with the longest step of a TLS handshake: 6.8 million instructions in one call, and 22,752 bytes of stack,
-measured on an emulated Cortex-A76. Nothing of `apps` has
-run on a real cloud machine yet.
+**Programs on a cloud machine** *(2027-01-02; built, and tested in the emulator of that machine only)*: they start with the machine. Their packages and what they keep lie on its data
+disk (`hal::pagestore::place`, ADR 0097 A1), so a new system disk takes nothing away; what they keep is closed with a key from the machine's root secret. One call has 20 ms, one request 40 ms, and all calls of a
+second 100 ms, as on a CM5. The page server and the form reader, which come with the image, keep their own limits. **The values are not measured on such a machine.** They have to be, with the longest step of a TLS
+handshake: 6.8 million instructions in one call, and 22,752 bytes of stack, measured on an emulated Cortex-A76. **No image has `apps` yet**, so nothing of this has run on a real cloud machine.
+**Open:** a package for a cloud machine names the target `qemu-virt`, because there is no target of its own (ADR 0074). It gets one before an image has `apps`.
 
 **Gates:** the program cannot reach another address; the line opens without time or random numbers in no case; each rule above has a test; the CM5's image is the same, byte for byte.
 
