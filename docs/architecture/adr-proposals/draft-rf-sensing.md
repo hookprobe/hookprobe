@@ -1,9 +1,10 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # ADR draft `rf-sensing` — Receive-only RF sensing, network-attached first
 
-**Status:** 🟡 **Draft for the operator (revised 2026-12-24 after the operator's decisions DEC-03 and DEC-04;
-D4a added 2026-12-27 on the operator's decision of that day).**
-In force only when the operator merges an ADR carrying it.
+**Status:** 🟢 **Approved by the operator on 2027-01-02; not yet an ADR.** (Revised 2026-12-24 after the operator's
+decisions DEC-03 and DEC-04; D4a added 2026-12-27 on the operator's decision of that day.)
+In force only when the operator merges an ADR carrying it. The approval starts the work that waited for this draft
+(backlog B-2); it settles none of the open items at the end, and counsel's view on D1 and D6 is still to come.
 **Deciders:** operator; os-architect; security; counsel for D1 and D6.
 **Relates to:** ADR 0042 (retired: the CM5 radio cannot monitor), ADR 0064 (hardware program), ADR 0073 (ARI),
 ADR 0084 D5, ADR 0089.

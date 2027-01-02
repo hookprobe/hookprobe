@@ -15,6 +15,8 @@ edition = "2021"
 publish = false  # first-party: never published to crates.io (ADR 0063 G4)
 
 [workspace]
+# the skeleton of a sensor unit's firmware (backlog B-2), which src/bin/unit-node plays the node for
+members = ["unit-firmware"]
 
 [dependencies]
 hsp-link = { path = "../../../os/conductor/hsp-link", default-features = false, features = ["pairing"] }
@@ -29,6 +31,11 @@ getrandom = "0.2"
 hal = { path = "../../../os/kernel/hal", features = ["ridtap"] }
 sensor-ingest = { path = "../../../os/rf/sensor-ingest" }
 sensor-unit = { path = "../../../os/rf/sensor-unit" }
+# unit-node (src/bin/unit-node): a node for the unit's firmware
+sensor-command = { path = "../../../os/rf/sensor-command" }
+unit-firmware = { path = "unit-firmware" }
+unit-link = { path = "../../../os/rf/unit-link" }
+evidence-time = { path = "../../../os/rf/evidence-time" }
 
 [profile.release]
 opt-level = 3

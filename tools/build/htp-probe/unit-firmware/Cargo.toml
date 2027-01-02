@@ -1,0 +1,33 @@
+# unit-firmware: the skeleton of a sensor unit's firmware (backlog B-2): the main loop that joins the unit's telemetry
+# (os/rf/sensor-unit), its clock, its link supervision and heqk's secure channel, and a bench program that runs it on an
+# EMULATED Cortex-A9. No processor is chosen and no unit exists. Build and run: README.md.
+#
+# It is a member of this workspace, and not of os/rf, because it links htp-noise and its published packages; os/rf has none.
+[package]
+name = "unit-firmware"
+version = "0.0.26"
+license = "LicenseRef-HookProbe-HRL-1.0"
+edition = "2021"
+publish = false  # first-party: never published to crates.io (ADR 0063 G4)
+
+[features]
+# The emulated program. It carries TEST keys and made-up random numbers, so nothing builds it without asking for it.
+zynq-bench = ["dep:ed25519-compact"]
+
+[dependencies]
+htp-noise = { path = "../../../../os/kernel/htp-noise", default-features = false, features = ["noise"] }
+evidence-time = { path = "../../../../os/rf/evidence-time" }
+sensor-ingest = { path = "../../../../os/rf/sensor-ingest" }
+sensor-unit = { path = "../../../../os/rf/sensor-unit" }
+unit-link = { path = "../../../../os/rf/unit-link" }
+boot-abi = { path = "../../../../os/kernel/boot-abi" }
+ed25519-compact = { version = "2", default-features = false, optional = true }
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "unit-zynq"
+path = "src/zynq/main.rs"
+required-features = ["zynq-bench"]
+test = false
