@@ -233,8 +233,9 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
 - **Cores without SDOT (Cortex-A72, A53: the Pi 4 and both NanoPi profiles) have a kernel set of their own since 2027-01-01.**
   The same answer bytes; on the build Mac the whole job takes 27.8 s against 130.9 s with the scalar set those cores ran before,
   and 22.1 s with SDOT. Proven on emulated A72 and A53 with no operating system. On a real A72 (Raspberry Pi 4,
-  2027-01-02) a job takes 659.9 s on one core, 1,398.8 s with the scalar set. The kernel's side (KR-17) is built by HomePods (#3529). Open: why
-  the gain is smaller there than on the Mac, and a time on an A53. An x86 set for the N100 does not exist: that processor runs the scalar one.
+  2027-01-02) a job takes 585.8 s on one core, 1,398.8 s with the scalar set; the cheaper product has loops of its own for these cores,
+  because an A72 has one vector multiplier where the Mac has four (README). The kernel's side (KR-17) is built by HomePods (#3529).
+  Open: a time on an A53. An x86 set for the N100 does not exist: that processor runs the scalar one.
 
 ### 7.5 Decisions that wait for the operator, added since section 5
 

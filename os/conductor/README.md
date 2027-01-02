@@ -63,8 +63,9 @@ So the same signed model gives the same bytes on the build host (Apple M-series,
 
 That run was slow because the engine had two kernel sets: scalar, and NEON with the dot-product extension (SDOT). Cortex-A72 and
 A53 have NEON without SDOT: the Pi 4, and both NanoPi boards in `appliance/`. They now have a set of their own, `Simd::neon()`,
-path 1 of a job. The vector code is written once and built twice; only the multiply-and-add differs (`neuro-kernels/src/dot.rs`):
-SMULL, SMLAL and SADALP in place of SDOT. `conductor_engine_entry::path::for_core` picks the set from the core's own two ID
+path 1 of a job. Most of the vector code is written once and built twice; only the multiply-and-add differs (`neuro-kernels/src/dot.rs`):
+SMULL, SMLAL and SADALP in place of SDOT. The cheaper product's loops, where nearly all the time goes, are written for these cores by
+themselves since 2027-01-02 (`neuro-kernels/src/kqf_plain.rs`, below). `conductor_engine_entry::path::for_core` picks the set from the core's own two ID
 registers, never from the name of a board.
 
 The explainer's file with the cheaper product (packed on the spot with a throwaway key), one window of 515 tokens, 178 answer
@@ -80,17 +81,33 @@ tokens, one core of the build Mac, which has SDOT and can run all three sets:
 - **Measured on a Cortex-A72 (Raspberry Pi 4, 1.5 GHz, 2027-01-02, commit `536726076`, one core, `nice 19`, under Linux):** the job of
   the run above, with the same model file, and again 586 bytes equal to the golden answer.
 
-  | | Scalar (2026-12-08) | NEON without SDOT |
-  |---|---|---|
-  | Prompt, 1,115 tokens | 1,141.6 s | 546.8 s |
-  | An answer token, median | 1,347 ms | 588 ms |
-  | Whole job | 1,398.8 s | 659.9 s |
+  | | Scalar (2026-12-08) | NEON without SDOT, first form | NEON without SDOT, own loops |
+  |---|---|---|---|
+  | Prompt, 1,115 tokens | 1,141.6 s | 546.8 s | 482.3 s |
+  | An answer token, median | 1,347 ms | 588 ms | 525 ms |
+  | Whole job | 1,398.8 s | 659.9 s | 585.8 s |
 
-  So 2.1 times as fast there, not the 4.7 times of the Mac. Eleven minutes on one core is still too slow for an answer that somebody waits
-  for. The scalar time is of the engine of that day. The cause of the smaller gain is not known. An A53 has not been measured.
+  So 2.4 times as fast there, not the 4.7 times of the Mac. Ten minutes on one core is still too slow for an answer that somebody waits
+  for. The scalar time is of the engine of that day; the last column is one run, with the stage clock on. An A53 has not been measured.
+- **Why the gain is smaller on an A72** (single instructions timed on the Pi 4, 2027-01-02). It has one unit that multiplies vectors, so at
+  most 8 products of bytes a cycle; the Mac has four. The first form got 2.4 to 2.8: its loop had 115 instructions a round, with 32-bit
+  products and shifts that take two slots each. The own loops keep the sums in 16 bits and take the scale and the step in one widening
+  multiply. In the kernels alone, one core, 2,048 rows, products a nanosecond:
+
+  | | First form | Own loops |
+  |---|---|---|
+  | 4-bit, one column (answer) | 4.38 | 4.96 |
+  | 4-bit, 16 columns (prompt) | 3.66 | 4.17 |
+  | 6-bit, one column | 1.71 | 2.51 |
+  | 6-bit, 16 columns | 3.01 | 3.18 |
+
+  A replay of the compiled 4-bit round with all its data in the first cache takes 55 cycles for 256 products, 4.7 a cycle; the kernel gets
+  about 3. Where the rest goes is not known. The matrices still take 84 % of a prompt pass.
+- On the build Mac the own loops are no faster and no slower than the first form, within the noise (two alternating runs each).
 - `neon-proof` passes with no operating system on an emulated Cortex-A76, A72 and A53; the last two stop at the first SDOT they meet.
 - The path with SDOT is unchanged in what it computes, and no slower on the Mac within the noise of four alternating runs.
-- The engine program grows by 20,480 bytes, 353,464 to 373,944, because it carries both sets.
+- The engine program grows by 20,480 bytes, 353,464 to 373,944, because it carries both sets. The own loops
+  did not make it larger.
 - **On heqk this waits for the kernel's side** (KR-17 in `KERNEL_REQUESTS.md`): its engine worker accepts scalar and SDOT only.
 
 ## On the device (CM5, as of 2026-12-04)
