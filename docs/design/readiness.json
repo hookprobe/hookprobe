@@ -1,10 +1,10 @@
 {
- "changed": "2026-12-27",
- "exact": 76.21,
+ "changed": "2027-01-02",
+ "exact": 77.38,
  "fingerprint": {
   "areas": {
    "detect": 100,
-   "kernel": 80,
+   "kernel": 83,
    "ops": 38,
    "security": 86
   },
@@ -29,7 +29,7 @@
    "REL-05": 0.5,
    "REL-06": 1.0,
    "REL-07": 0.0,
-   "REL-08a": 0.5,
+   "REL-08a": 1.0,
    "REL-08b": 0.0,
    "REL-09": 1.0,
    "SEC-01": 1.0,
@@ -53,7 +53,7 @@
    "X-PROVISION": 1.0,
    "X-QEMU": 1.0
   },
-  "score": 76
+  "score": 77
  },
  "schema": 1,
  "states": {
@@ -77,7 +77,7 @@
   "REL-05": "MISSING",
   "REL-06": "PASS",
   "REL-07": "BLOCKED",
-  "REL-08a": "BLOCKED",
+  "REL-08a": "PASS",
   "REL-08b": "BLOCKED",
   "REL-09": "PASS",
   "SEC-01": "PASS",
