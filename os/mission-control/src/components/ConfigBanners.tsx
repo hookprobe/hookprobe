@@ -1,5 +1,6 @@
 /**
  * ConfigBanners — the device-wide states every screen must show (ADR 0059):
+ *   red   the device is locked (LockedNotice).
  *   red   owner settings were lost at the last start, or amber: the signed device list was refused
  *          (GET /api/new-devices).
  *   amber  this address is not on the device certificate (GET /api/health tls.request_host_covered = false).
@@ -13,6 +14,7 @@ import { type Component, Show, createSignal, onCleanup, onMount } from 'solid-js
 import { anchorView, refreshAnchor } from '../store/anchor';
 import { configView, refreshConfig, secondsLeft, confirmConfig, rollbackConfig } from '../store/configState';
 import { deviceCert } from '../store/deviceCert';
+import LockedNotice from './LockedNotice';
 import { newDevices, refreshNewDevices } from '../store/newDevices';
 
 const settingsLost = () => newDevices()?.journal_damaged === true || newDevices()?.journal_rollback === true;
@@ -33,6 +35,7 @@ const ConfigBanners: Component = () => {
 
   return (
     <>
+      <LockedNotice />
       <Show when={anchorView()?.state === 'CONFIG UNPROTECTED'}>
         <div class="hp-banner hp-banner--danger" role="alert">
           <strong>Configuration unprotected</strong> This device accepts internet, Wi-Fi and firewall files that nobody signed, so anyone with its boot card can change them.{' '}

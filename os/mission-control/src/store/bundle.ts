@@ -4,7 +4,7 @@
  * so a change re-sends every section in force (kernel #1055 serves them; secrets only as `<key>_set`).
  */
 import { configView } from './configState';
-import { anchorView } from './anchor';
+import { anchorView, lockedWhy } from './anchor';
 import { uploadView, uploadPack, type UploadResult, type UploadStep } from './packUpload';
 import { ownerKey, signBundle, ownerKeyId } from './signing';
 import { buildBundle, fromLegacy } from './hqcfg';
@@ -32,6 +32,7 @@ export function nextGeneration(type: 'wan' | 'wifi'): number {
 /** Why a home user cannot change the Wi-Fi from the simple sheet right now ('' = they can). */
 export function wifiBlock(): string {
   const a = anchorView(), k = ownerKey();
+  if (lockedWhy() !== null) return 'This device is locked and takes no changes now. Restart it first.';
   if (!takesBundles()) return 'This device does not take signed settings over the network yet.';
   if (bundleInForce() && !configView()?.sections) return 'This device does not report its settings in force, so the change has to be made in the advanced editor.';
   if (unreported().length) return `This device did not send its ${unreported().join(' and ')} settings, so a change from here would remove them. Change the Wi-Fi with a signed file made offline instead.`;

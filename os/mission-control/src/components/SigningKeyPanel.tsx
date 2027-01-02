@@ -15,7 +15,7 @@ import { type Component, For, Show, createSignal, onMount } from 'solid-js';
 import { backupOk, verifyBackup, limitedBrowser, ownerKey, loadOwnerKey, checkSigning, signingSupported, generateOwnerKey, importOwnerKeyPem, exportOwnerKeyBackup, deleteOwnerKey, download, enrollProof, prepareRotation, MIN_PASSPHRASE } from '../store/signing';
 import { isEncryptedPem } from '../store/keyBackup';
 import { orderDevice } from '../store/keyChange';
-import { anchorView, anchorState, refreshAnchor, enroll, rotate, trusts } from '../store/anchor';
+import { anchorView, anchorState, lockedWhy, refreshAnchor, enroll, rotate, trusts } from '../store/anchor';
 import { NoAnswer } from '../store/actions';
 import { networkView } from '../store/networkLive';
 import { approve, askOwnerKey } from '../store/approve';
@@ -45,6 +45,7 @@ const SigningKeyPanel: Component<{ compact?: boolean; /** compact, but this key 
     const me = ownerKey()?.pubHex;
     if (!me) return null;
     const a = anchorView();
+    if (lockedWhy() !== null) return { ok: false, text: 'This device is locked and takes no key now. Restart it first.' };
     if (a) {
       if (a.owner_key) return a.owner_key === me
         ? { ok: true, text: 'The device trusts this signing key: it signs your internet, Wi-Fi and firewall settings.' }

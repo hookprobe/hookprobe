@@ -16,7 +16,7 @@ import RestartButton from './RestartButton';
 import { substrate } from '../store/mock';
 import { healthChecked } from '../store/health';
 import { configView, refreshConfig, restNote, type ConfigView } from '../store/configState';
-import { anchorView, refreshAnchor, type AnchorView } from '../store/anchor';
+import { anchorView, lockedWhy, refreshAnchor, type AnchorView } from '../store/anchor';
 import { uploadView, refreshUploads, rollbackPack } from '../store/packUpload';
 import { approve } from '../store/approve';
 import { deviceCert } from '../store/deviceCert';
@@ -104,8 +104,8 @@ const ConfigurationApp: Component = () => {
 
             <div class="pcard" aria-label="Who can change it">
               <p class="l0-label">Who can change it</p>
-              <span class="cfg-big">{a()?.state === 'CONFIG UNPROTECTED' ? 'Not protected' : a()?.owner_enrolled ? 'Only your signing key' : a() ? 'The image key' : 'Not reported'}</span>
-              <span class="prow"><span>Signing key it trusts (internet, Wi-Fi, firewall)</span><span>{a()?.owner_enrolled ? `${fp(a()!.owner_key)} · generation ${a()!.owner_generation}` : 'none yet'}</span></span>
+              <span class="cfg-big">{lockedWhy() !== null ? 'Nobody: it is locked' : a()?.state === 'CONFIG UNPROTECTED' ? 'Not protected' : a()?.owner_enrolled ? 'Only your signing key' : a() ? 'The image key' : 'Not reported'}</span>
+              <span class="prow"><span>Signing key it trusts (internet, Wi-Fi, firewall)</span><span>{a()?.owner_enrolled ? `${fp(a()!.owner_key)} · generation ${a()!.owner_generation}` : lockedWhy() !== null ? 'not read' : 'none yet'}</span></span>
               <span class="prow"><span>Image key (block lists, threat intel)</span><span>{fp(a()?.vendor_key)}</span></span>
               <span class="prow"><span>This device's id</span><span>{devId()}</span></span>
               <div class="l0-card-foot"><a class="hp-btn" href="/admin/identity">Manage your signing key</a></div>

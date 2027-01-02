@@ -2,7 +2,7 @@
  * anchor — who the device trusts for signed configuration (GET /api/anchor; ADR 0058 D3).
  *   vendor_key   the image's compiled operator key (verifies the factory boot files)
  *   owner_key    the owner's enrolled key: once set, WAN / WIFI / POLICY uploads must be signed by it
- *   can          "enroll" (no owner key yet) | "rotate"
+ *   can          "enroll" (no owner key yet) | "rotate" | "nothing" (locked)
  * Enroll and rotate are permanent: owner key re-authentication, plus a proof by the new key.
  */
 import { createSignal } from 'solid-js';
@@ -19,11 +19,15 @@ export interface AnchorView {
   device_id?: string | null;
   /** What a change of the key is signed over: begins with "HQROT2" where an order can name the device (keyChange.ts). */
   rotate_message?: string;
-  config_protected?: boolean; state?: 'protected' | 'CONFIG UNPROTECTED' | string;
+  config_protected?: boolean; state?: 'protected' | 'CONFIG UNPROTECTED' | 'locked' | string;
+  /** How the record of the trusted keys is kept. `locked`: it could not be read at this start, so the device takes nothing new. */
+  trust_record?: { state: 'protected' | 'not protected' | 'locked' | string; why: string };
   /** wan / wifi as {current, floor}; policy as one number (its floor) on current images. */
   floors?: Partial<Record<'wan' | 'wifi' | 'policy', { current: number; floor: number } | number>>;
 }
 export const [anchorView, setAnchorView] = createSignal<AnchorView | null>(null);
+/** Why the device is locked until it has restarted, in its own words, or null when it is not. */
+export const lockedWhy = (): string | null => { const t = anchorView()?.trust_record; return t?.state === 'locked' ? t.why : null; };
 /** 'absent' = this device does not serve /api/anchor (older image). */
 export const [anchorState, setAnchorState] = createSignal<'unknown' | 'ok' | 'absent'>('unknown');
 
