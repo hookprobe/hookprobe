@@ -45,12 +45,16 @@ pub mod place {
     pub const NOTES: u64 = END;
     pub const NOTES_ROOM: u64 = 64 * MIB;
     pub const NOTES_END: u64 = NOTES + NOTES_ROOM;
+    /// What the installed programs keep ([`crate::appdata`]), with room to grow. An end of its own again.
+    pub const KEPT: u64 = NOTES_END;
+    pub const KEPT_ROOM: u64 = 512 * MIB;
+    pub const KEPT_END: u64 = KEPT + KEPT_ROOM;
     #[cfg(test)]
     const _: () = assert!(crate::idnotes::SECTORS <= NOTES_ROOM && NOTES_END <= crate::gpt::PROGRAMS_MIB * MIB);
     #[cfg(any(test, feature = "apps"))]
-    const _: () = assert!(crate::appstore::SECTORS <= PROGRAMS_ROOM);
+    const _: () = assert!(crate::appstore::SECTORS <= PROGRAMS_ROOM && crate::appdata::SECTORS <= KEPT_ROOM);
     #[cfg(any(test, feature = "scsi"))]
-    const _: () = assert!(END <= crate::gpt::PROGRAMS_MIB * MIB);
+    const _: () = assert!(END <= crate::gpt::PROGRAMS_MIB * MIB && KEPT_END <= crate::gpt::PROGRAMS_MIB * MIB);
 }
 
 /// Sectors before the first half.

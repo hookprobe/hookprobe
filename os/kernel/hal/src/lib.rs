@@ -1188,6 +1188,9 @@ pub mod pagestore;
 pub mod appweb;
 #[cfg(any(test, feature = "programs"))]
 pub mod appdata;
+/// ADR 0097 A1: what the two stores of installed programs write sector by sector, in large pieces (`cloud`).
+#[cfg(any(test, all(feature = "programs", feature = "pagestore")))]
+pub mod gather;
 /// ADR 0061 M3/D3 (gap PS-27): the runtime frame pool's free bitmap. Behind the `framemap` feature (the kernel's bench
 /// `framefree`); the host tests always build it.
 #[cfg(any(test, feature = "framemap"))]
