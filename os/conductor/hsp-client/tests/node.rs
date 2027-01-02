@@ -319,6 +319,50 @@ fn an_upload_is_taken_up_again_after_a_restart() {
     assert!(Upload::resume(client, 7, 0, WINDOW, b"m", &mut hashes, transfer, &[0; 33]).is_none());
 }
 
+/// The client is gone after the last chunk and before the commit. The next one finds every chunk at the node: it is
+/// told that the commit is next before it asks for it, and a commit without a manifest is not sent.
+#[test]
+fn an_upload_with_only_the_commit_missing_gets_its_manifest() {
+    for chunks in 1..4u16 {
+        let mut n = node();
+        let mut src = Chunks((0..chunks).map(|i| chunk(20, i as u8 + 1)).collect());
+        let (mut msg, mut bulk) = (vec![0u8; 4096], vec![0u8; WINDOW as usize * BLOCK]);
+        let (transfer, token, client) = {
+            let mut hashes = vec![[0u8; 32]; chunks as usize];
+            let mut u = Upload::new(Client::new(1), 7, 0, WINDOW, b"", &mut hashes);
+            while !u.at_commit() {
+                let s = u.next(&mut src, &mut msg, &mut bulk).unwrap();
+                let (answer, _) = n.call(&msg[..s.msg], &bulk[..s.bulk]);
+                assert_eq!(u.answer(&answer), Ok(Sent::More));
+            }
+            assert_eq!(u.next(&mut src, &mut msg, &mut bulk), Err(Error::NoManifest));
+            let (t, k) = u.transfer().unwrap();
+            (t, k.to_vec(), u.client())
+        };
+        for passes in [true, false] {
+            let mut hashes = vec![[0u8; 32]; chunks as usize];
+            let mut u = Upload::resume(client, 7, 0, WINDOW, b"", &mut hashes, transfer, &token).unwrap();
+            u.pass_held(&mut src, &mut bulk).unwrap();
+            assert!(!u.at_commit(), "the node was not asked yet");
+            let s = u.next(&mut src, &mut msg, &mut bulk).unwrap();
+            let (answer, _) = n.call(&msg[..s.msg], &bulk[..s.bulk]);
+            assert_eq!(u.answer(&answer), Ok(Sent::More));
+            if passes {
+                u.pass_held(&mut src, &mut bulk).unwrap();
+                assert!(u.at_commit());
+            } else {
+                // A caller that forgot it: the commit is not sent, and it can still set the manifest.
+                assert_eq!(u.next(&mut src, &mut msg, &mut bulk), Err(Error::NoManifest));
+                assert!(u.at_commit());
+                u.set_manifest(b"the record");
+                assert_eq!(finish(&mut n, &mut u, &mut src), (Ok(1), 1));
+                let (_, manifest, back) = down(&mut n, u.client(), 7, |_| false).unwrap();
+                assert!(manifest == b"the record" && back == src.0);
+            }
+        }
+    }
+}
+
 #[test]
 fn a_transfer_with_many_gaps_is_taken_up_in_several_questions() {
     use hsp_wire::Writer;

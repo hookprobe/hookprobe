@@ -149,6 +149,16 @@ fn keys(state: &Path) -> Result<BTreeMap<u32, Key>, String> {
     Ok(held)
 }
 
+/// The namespace key a stored record is sealed under, or why this device cannot open it.
+fn key_for<'k>(epochs: &'k BTreeMap<u32, Key>, stored: &[u8]) -> Result<&'k Key, &'static str> {
+    match hsp_client::seal::epoch_of(stored) {
+        Ok(epoch) => epochs.get(&epoch).ok_or("it is sealed under a key epoch this device does not hold"),
+        // Before 2027-01-02 an upload that was cut between its last chunk and its commit could be stored so.
+        Err(_) if stored.is_empty() => Err("it was stored without its record, so nobody can open it. If a device still has the file, `remove` it there by its name and `push`"),
+        Err(_) => Err("its record is not one this shell knows"),
+    }
+}
+
 /// The key new objects are sealed under: the newest epoch's.
 fn newest_key(state: &Path) -> Result<(u32, Key), String> {
     keys(state)?.pop_last().ok_or_else(|| "no key".into())
@@ -1387,6 +1397,10 @@ pub fn push(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, folder: &Path, entropy:
             };
             let (mut tries, mut gave_up, mut kept) = (0, false, resumed);
             let result = loop {
+                // Chunks the node has from an earlier run are read here. After the last of them comes the commit.
+                if let Err(e) = upload.pass_held(&mut source, &mut bulk) {
+                    break Err((!gave_up).then_some(e));
+                }
                 if upload.at_commit() && sealed.get().is_none() && !gave_up {
                     // The last moment to give it up: a file written since the first pass is not committed. Its
                     // transfer is aborted at the node, and the next run stores the file as it then is.
@@ -1575,7 +1589,10 @@ fn chunks_of(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Client, e
             Ok(Got::Info { generation, chunks, manifest }) => {
                 let mut stored = manifest.to_vec();
                 let place = Place { namespace: cfg.namespace, object, generation };
-                let Some(namespace_key) = hsp_client::seal::epoch_of(&stored).ok().and_then(|epoch| epochs.get(&epoch)) else { break Err("it is sealed under a key epoch this device does not hold".into()) };
+                let namespace_key = match key_for(epochs, &stored) {
+                    Ok(k) => k,
+                    Err(e) => break Err(e.into()),
+                };
                 let Ok((opening, m)) = Opening::new(namespace_key, &place, &mut stored) else { break Err("its manifest does not open with this key: not stored by a holder of it, or changed since".into()) };
                 let Some((len, name, _)) = manifest_read(m) else { break Err("its manifest is not one of this shell's".into()) };
                 // The count beside the record is the node's word; the one in it is the owner's.
@@ -1926,7 +1943,10 @@ pub fn pull(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, to: &Path) -> Result<Pu
                     Ok(Got::Info { generation, manifest, .. }) => {
                         let mut stored = manifest.to_vec();
                         let place = Place { namespace: cfg.namespace, object, generation };
-                        let Some(namespace_key) = hsp_client::seal::epoch_of(&stored).ok().and_then(|epoch| epochs.get(&epoch)) else { break Err("it is sealed under a key epoch this device does not hold".into()) };
+                        let namespace_key = match key_for(&epochs, &stored) {
+                            Ok(k) => k,
+                            Err(e) => break Err(e.into()),
+                        };
                         let Ok((mut opening, m)) = Opening::new(namespace_key, &place, &mut stored) else { break Err("its manifest does not open with this key: not stored by a holder of it, or changed since".into()) };
                         let Some((len, name, date)) = manifest_read(m) else { break Err("its manifest is not one of this shell's".into()) };
                         // Numbers are not used again, so of two objects with one name the higher was stored
@@ -2132,9 +2152,9 @@ fn snapshot_listing(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, client: &mut Cl
                 for e in page.filter(|e| e.object < members::RESERVED) {
                     let mut sealed = e.manifest.to_vec();
                     let place = Place { namespace: cfg.namespace, object: e.object, generation: e.generation };
-                    let record = match hsp_client::seal::epoch_of(&sealed).ok().and_then(|epoch| epochs.get(&epoch)) {
-                        None => Err("it is sealed under a key epoch this device does not hold".to_string()),
-                        Some(key) => match Opening::new(key, &place, &mut sealed) {
+                    let record = match key_for(&epochs, &sealed) {
+                        Err(e) => Err(e.to_string()),
+                        Ok(key) => match Opening::new(key, &place, &mut sealed) {
                             Err(_) => Err("its manifest does not open with this key: not stored by a holder of it, or changed".to_string()),
                             Ok((_, m)) => manifest_read(m).map(|(len, n, _)| (n.to_string(), len)).ok_or_else(|| "its manifest is not one of this shell's".to_string()),
                         },
@@ -2259,7 +2279,10 @@ fn from_snapshot(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, number: u8, only: 
                 Ok(Got::Info { generation, manifest, .. }) => {
                     let mut stored = manifest.to_vec();
                     let place = Place { namespace: cfg.namespace, object, generation };
-                    let Some(namespace_key) = hsp_client::seal::epoch_of(&stored).ok().and_then(|epoch| epochs.get(&epoch)) else { break Err("it is sealed under a key epoch this device does not hold".into()) };
+                    let namespace_key = match key_for(&epochs, &stored) {
+                        Ok(k) => k,
+                        Err(e) => break Err(e.into()),
+                    };
                     let Ok((opening, m)) = Opening::new(namespace_key, &place, &mut stored) else { break Err("its manifest does not open with this key: not stored by a holder of it, or changed".into()) };
                     let Some((len, name, date)) = manifest_read(m) else { break Err("its manifest is not one of this shell's".into()) };
                     if let Some(p) = &partial {
@@ -2503,7 +2526,10 @@ pub fn verify(shell: &mut Shell<'_, '_>, cfg: &Config<'_>, only: Option<&str>, s
                 Ok(Got::Info { generation, manifest, .. }) => {
                     let mut sealed = manifest.to_vec();
                     let place = Place { namespace: cfg.namespace, object, generation };
-                    let Some(namespace_key) = hsp_client::seal::epoch_of(&sealed).ok().and_then(|epoch| epochs.get(&epoch)) else { break Err("it is sealed under a key epoch this device does not hold".into()) };
+                    let namespace_key = match key_for(&epochs, &sealed) {
+                        Ok(k) => k,
+                        Err(e) => break Err(e.into()),
+                    };
                     let Ok((opening, m)) = Opening::new(namespace_key, &place, &mut sealed) else { break Err("its manifest does not open with this key: not stored by a holder of it, or changed since".into()) };
                     let Some((len, name, _)) = manifest_read(m) else { break Err("its manifest is not one of this shell's".into()) };
                     state = Some((opening, name.to_string(), generation, len));
