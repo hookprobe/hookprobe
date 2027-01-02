@@ -5,6 +5,7 @@
 use hal::iamabi::*;
 use heqk_idsrv::Srv;
 use heqk_idstore::{PageBuilder, Reply, Request, MAX_REPLY};
+use std::collections::BTreeMap;
 
 #[path = "../../iam/tests/software/mod.rs"]
 mod software;
@@ -20,6 +21,10 @@ struct Dev {
     n: u32,
     note: Vec<u8>,
     db: Vec<Vec<u8>>,
+    names: BTreeMap<u64, Vec<u8>>,
+    log: Vec<(u64, Vec<u8>)>,
+    /// The database does not answer.
+    down: bool,
     events: Vec<Ev>,
     /// The signature of the last touch that enrolled somebody.
     touch: Vec<u8>,
@@ -35,7 +40,7 @@ fn browser(n: u8) -> ([u8; 16], [u8; 16]) {
 
 impl Dev {
     fn new() -> Self {
-        Dev { s: Box::new(Srv::new()), up: 10, n: 0, note: vec![], db: vec![], events: vec![], touch: vec![], day: vec![] }
+        Dev { s: Box::new(Srv::new()), up: 10, n: 0, note: vec![], db: vec![], names: BTreeMap::new(), log: vec![], down: false, events: vec![], touch: vec![], day: vec![] }
     }
     fn call(&mut self, who: u8, cmd: u32, f: impl FnOnce(&mut W)) -> (u32, Vec<u8>) {
         let (mut i, mut o) = (vec![0u8; IN_MAX], vec![0u8; OUT_MAX]);
@@ -47,6 +52,7 @@ impl Dev {
         i.truncate(n);
         let (st, n) = self.s.run(cmd, &i, &mut o);
         o.truncate(n);
+        assert!(answer_len(cmd & !BY_ITSELF, st, n), "the kernel takes no answer of {n} bytes to command {cmd}, status {st}");
         self.day.push((cmd, i, st, o.clone()));
         (st, o)
     }
@@ -65,7 +71,7 @@ impl Dev {
         sha(&self.n.to_be_bytes())
     }
     fn begin(&mut self, kind: u8) -> u32 {
-        let note = if kind == START_KEPT { self.note.clone() } else { vec![] };
+        let note = if kind & !START_RECORDS == START_KEPT { self.note.clone() } else { vec![] };
         let owner = *ed(1).pk;
         self.call(0, CMD_START, |w| {
             w.raw(&T).raw(&owner).raw(&sha(b"hookprobe.example")).raw(&[7; 32]).u8(kind).raw(&[9; 32]).var(ORIGIN.as_bytes()).var(&note);
@@ -88,7 +94,22 @@ impl Dev {
                 }
                 p.finish()
             }
-            _ => panic!(),
+            Request::SetName { person, name, .. } => {
+                self.names.insert(person, name.to_vec());
+                Reply::Kept.encode(&mut buf).unwrap()
+            }
+            Request::DropName { person, .. } => {
+                self.names.remove(&person);
+                Reply::Kept.encode(&mut buf).unwrap()
+            }
+            Request::Log { number, entry, .. } => {
+                assert_eq!(number, self.log.last().map_or(0, |e| e.0) + 1);
+                self.log.push((number, entry.to_vec()));
+                Reply::Kept.encode(&mut buf).unwrap()
+            }
+            Request::Names { from, .. } => page(&mut buf, self.names.iter().filter(|(n, _)| **n >= from).map(|(n, e)| (*n, e))),
+            Request::Logged { from, .. } => page(&mut buf, self.log.iter().filter(|e| e.0 >= from).map(|(n, e)| (*n, e))),
+            Request::LastLogged { .. } => page(&mut buf, self.log.last().map(|(n, e)| (*n, e)).into_iter()),
         };
         buf.truncate(n);
         buf
@@ -112,6 +133,10 @@ impl Dev {
                     self.ok(0, CMD_KEPT, |w| {
                         w.u64(job);
                     });
+                }
+                _ if self.down => {
+                    self.ok(0, CMD_REPLIED, |w| { w.u64(job).u8(0).var(&[]); });
+                    break;
                 }
                 _ => {
                     let r = self.store(&bytes);
@@ -180,6 +205,16 @@ impl Dev {
         });
         self.run();
     }
+}
+/// As many as fit, each with its number.
+fn page<'a>(buf: &mut [u8], items: impl Iterator<Item = (u64, &'a Vec<u8>)>) -> usize {
+    let mut p = PageBuilder::new(buf).unwrap();
+    for (n, e) in items {
+        if !p.add(&[&n.to_be_bytes()[..], e].concat()) {
+            break;
+        }
+    }
+    p.finish()
 }
 fn put(w: &mut W, a: &Answer) {
     w.var(&a.id).var(&a.client).var(&a.auth).var(&a.sig);
@@ -406,21 +441,240 @@ fn lists_of_passkeys_and_people() {
     assert_eq!(last(&d), Some((WHAT_OWNER_KEPT, F_ALERT)));
 }
 
-/// There is no command for a second admin yet, so a change that takes one is dropped and holds nobody up.
+impl Dev {
+    /// Two admins, 1 and 3, and a viewer, 5, each with a session.
+    fn three_people(kind: u8) -> (Dev, [[u8; 32]; 3]) {
+        let mut d = Dev::new();
+        d.begin(kind);
+        d.run();
+        let people = [(1, 4, 11), (3, 4, 13), (5, 1, 15)];
+        for (user, role, key) in people {
+            d.invite(role, 90 + key);
+            d.enrol(user, 90 + key, &pk(key));
+        }
+        let t = people.map(|(.., key)| d.sign_in(key, &pk(key), None).2);
+        d.run();
+        (d, t)
+    }
+    /// This admin approves it, and it waits for another one.
+    fn propose(&mut self, who: u8, token: &[u8; 32], op: impl FnOnce(&mut W)) {
+        let c = self.ok(who, CMD_ASK_CHANGE, |w| {
+            w.raw(token);
+            op(w);
+        });
+        let a = pk(who).get(&c);
+        let o = self.ok(who, CMD_APPROVE, |w| {
+            w.u8(PROOF_TOUCH);
+            put(w, &a);
+        });
+        assert_eq!(o, [&[1][..], &[0; 32]].concat());
+        self.run();
+    }
+    fn names(&mut self, token: &[u8; 32], from: u64) -> Vec<Vec<u8>> {
+        let q = self.ok(11, CMD_ASK_NAMES, |w| { w.raw(token).u64(from); });
+        let page = self.store(&q);
+        self.items(CMD_NAME, token, from, &page)
+    }
+    fn record(&mut self, token: &[u8; 32], from: u64) -> Vec<Vec<u8>> {
+        let q = self.ok(11, CMD_ASK_RECORD, |w| { w.raw(token).u64(from); });
+        let page = self.store(&q);
+        self.items(CMD_ENTRY, token, from, &page)
+    }
+    /// Every item of a page, and what is said behind the last one.
+    fn items(&mut self, cmd: u32, token: &[u8; 32], from: u64, page: &[u8]) -> Vec<Vec<u8>> {
+        let mut all = vec![];
+        for at in 0u16.. {
+            all.push(self.ok(11, cmd, |w| { w.raw(token).u64(from).raw(&at.to_le_bytes()).var(page); }));
+            if matches!(all.last().unwrap()[0], ITEM_NONE | ITEM_NO_PAGE) {
+                break;
+            }
+        }
+        all
+    }
+    fn flaws(&mut self) -> Vec<u8> {
+        std::iter::from_fn(|| self.ok(0, CMD_FLAW, |_| {}).first().copied()).collect()
+    }
+}
+
+/// A change that takes two admins: shown whole to the second one, approved by them, or taken back.
 #[test]
-fn nothing_waits_for_a_second_admin() {
-    let mut d = Dev::new();
-    d.begin(START_FIRST);
+fn a_second_admin() {
+    let (mut d, [ana, eva, bob]) = Dev::three_people(START_FIRST);
+    let waits = |d: &mut Dev, who: u8, token: &[u8; 32]| d.call(who, CMD_WAITS | BY_ITSELF, |w| { w.raw(token); });
+    assert_eq!(No::read(&waits(&mut d, 13, &eva).1).unwrap().why, 6); // nothing waits
+    d.propose(11, &ana, |w| { w.u8(OP_ROLE).u64(5).u8(4); });
+    assert_eq!(d.events.last().map(|e| (e.kind, e.by)), Some((EV_PROPOSED, 1)));
+    let (st, o) = waits(&mut d, 13, &eva);
+    let shown: [u8; 32] = o[..32].try_into().unwrap();
+    // by person 1; the account was opened by the owner key, when it was invited
+    let want = [&1u64.to_le_bytes()[..], &[1], &0u64.to_le_bytes(), &(T0 + 10).to_le_bytes(), &[OP_ROLE], &5u64.to_le_bytes(), &[4]].concat();
+    assert_eq!((st, &o[32..]), (ST_OK, &want[..]));
+    // not for a viewer, not by the same admin, and not something else than what was shown
+    assert_eq!(No::read(&waits(&mut d, 15, &bob).1).unwrap().why, 5);
+    assert_eq!(d.no(15, CMD_ASK_SECOND, |w| { w.raw(&bob).raw(&shown); }).why, 5);
+    assert_eq!(d.no(11, CMD_ASK_SECOND, |w| { w.raw(&ana).raw(&shown); }).why, 24);
+    assert_eq!(d.no(13, CMD_ASK_SECOND, |w| { w.raw(&eva).raw(&[1; 32]); }).why, 6);
+    assert_eq!(d.ok(15, CMD_WHO, |w| { w.raw(&bob); }), person(5, 1));
+    let c = d.ok(13, CMD_ASK_SECOND, |w| { w.raw(&eva).raw(&shown); });
+    let a = pk(13).get(&c);
+    let o = d.ok(13, CMD_APPROVE_SECOND, |w| put(w, &a));
+    assert_eq!(o[0], 0);
     d.run();
-    for (user, key) in [(1, 11), (3, 13)] {
-        d.invite(4, 90 + key);
-        d.enrol(user, 90 + key, &pk(key));
-    }
-    let ((.., ana), (.., eva)) = (d.sign_in(11, &pk(11), None), d.sign_in(13, &pk(13), None));
-    for (who, token) in [(11, &ana), (13, &eva), (11, &ana)] {
-        d.change(who, token, &pk(who), |w| { w.u8(OP_ASK_OWNER).raw(&*ed(2).pk); });
-    }
+    assert_eq!(d.ok(13, CMD_WRITTEN, |w| { w.raw(&o[1..]); }), [3]);
+    assert_eq!(d.ok(15, CMD_WHO, |w| { w.raw(&bob); }), person(5, 4));
+    assert_eq!(No::read(&waits(&mut d, 13, &eva).1).unwrap().why, 6);
+    // taken back: only by who proposed it
+    d.up += 5;
+    d.propose(11, &ana, |w| { w.u8(OP_ASK_OWNER).raw(&*ed(2).pk); });
+    assert_eq!(waits(&mut d, 13, &eva).1[57..], [&[OP_ASK_OWNER][..], &ed(2).pk[..]].concat());
+    assert_eq!(d.no(13, CMD_TAKE_BACK, |w| { w.raw(&eva); }).why, 6);
+    d.ok(11, CMD_TAKE_BACK, |w| { w.raw(&ana); });
+    assert_eq!(No::read(&waits(&mut d, 13, &eva).1).unwrap().why, 6);
     assert!(d.ok(11, CMD_OWNER_ASKED, |w| { w.raw(&ana); }).is_empty());
+}
+
+#[test]
+fn names_of_people() {
+    let (mut d, [ana, _, bob]) = Dev::three_people(START_FIRST);
+    let set = |d: &mut Dev, who: u8, token: &[u8; 32], name: &str| {
+        let q = d.ok(who, CMD_SET_NAME, |w| { w.raw(token).var(name.as_bytes()); });
+        assert!(!q.windows(3).any(|w| w == &name.as_bytes()[..3]), "the store sees no name");
+        assert_eq!(Reply::decode(&d.store(&q)), Some(Reply::Kept));
+    };
+    set(&mut d, 11, &ana, "Ana");
+    set(&mut d, 15, &bob, "Bob \u{160}\u{e1}r <b@example.com>");
+    let line = |user: u64, name: &str| [&[ITEM_GOOD][..], &user.to_le_bytes(), name.as_bytes()].concat();
+    assert_eq!(d.names(&ana, 0), [line(1, "Ana"), line(5, "Bob \u{160}\u{e1}r <b@example.com>"), vec![ITEM_NONE]]);
+    assert_eq!(d.names(&ana, 2).len(), 2);
+    for bad in ["", "  ", "a\nb", "a\u{202E}b", "a\0"] {
+        assert_eq!(d.call(15, CMD_SET_NAME, |w| { w.raw(&bob).var(bad.as_bytes()); }).0, ST_BAD_INPUT, "{bad:?}");
+    }
+    assert_eq!(d.call(15, CMD_SET_NAME, |w| { w.raw(&bob).var(&[0xFF, 0xFE]); }).0, ST_BAD_INPUT);
+    assert_eq!(d.no(15, CMD_SET_NAME, |w| { w.raw(&bob).var(&[b'x'; 600]); }).why, 26);
+    // others' names are for admins only, also the opening of an answer that somebody got hold of
+    assert_eq!(d.no(15, CMD_ASK_NAMES, |w| { w.raw(&bob).u64(0); }).why, 5);
+    assert_eq!(d.no(15, CMD_NAME, |w| { w.raw(&bob).u64(0).raw(&[0; 2]).var(&[]); }).why, 5);
+    assert_eq!(d.no(15, CMD_DROP_NAME, |w| { w.raw(&bob).u64(1); }).why, 5);
+    // the store gives one person the name of another, or no page
+    let ana_s = d.names[&1].clone();
+    d.names.insert(5, ana_s);
+    assert_eq!(d.names(&ana, 0), [line(1, "Ana"), vec![ITEM_FOREIGN], vec![ITEM_NONE]]);
+    assert_eq!(d.items(CMD_NAME, &ana, 0, &[]), [[ITEM_NO_PAGE]]);
+    let q = d.ok(11, CMD_DROP_NAME, |w| { w.raw(&ana).u64(5); });
+    d.store(&q);
+    d.run();
+    assert_eq!(d.names(&ana, 0).len(), 2);
+    let told: Vec<_> = d.events.iter().filter(|e| matches!(e.kind, EV_NAMED | EV_NAME_DROPPED)).map(|e| (e.kind, e.by, e.whom)).collect();
+    assert_eq!(told, [(EV_NAMED, 1, 0), (EV_NAMED, 5, 0), (EV_NAME_DROPPED, 1, 5)]);
+}
+
+/// With the record in the store: two admins at work, and the admin's session.
+fn a_day_on_record() -> (Dev, [[u8; 32]; 3]) {
+    let (mut d, t) = Dev::three_people(START_FIRST | START_RECORDS);
+    d.propose(11, &t[0], |w| { w.u8(OP_ROLE).u64(5).u8(4); });
+    d.ok(11, CMD_TAKE_BACK, |w| { w.raw(&t[0]); });
+    d.up += 5;
+    d.change(11, &t[0], &pk(11), |w| { w.u8(OP_ROLE).u64(5).u8(2); });
+    (d, t)
+}
+
+fn number(b: &[u8]) -> u64 {
+    u64::from_le_bytes(b.try_into().unwrap())
+}
+
+#[test]
+fn the_record_in_the_store() {
+    let (mut d, [ana, _, bob]) = a_day_on_record();
+    // each change is there, and each is an entry at once: 2 for each of 3 people, and the role
+    assert_eq!((d.db.len(), d.log.len()), (7, 7));
+    let all = d.record(&ana, 0);
+    let (end, entries) = all.split_last().unwrap();
+    assert_eq!((entries.len(), &end[..]), (7, &[ITEM_NONE, 1][..]));
+    for (i, e) in entries.iter().enumerate() {
+        let n = i as u64 + 1;
+        assert_eq!((e[0], e[1], number(&e[2..10]), e[10]), (ITEM_GOOD, (n == 7) as u8, n, 0));
+        // that many changes there were, and the last event of it is this change
+        assert_eq!((&e[11..27], number(&e[27..35])), (&[0; 16][..], n));
+        let last = Ev::read(&e[e.len() - EV_LEN..]).unwrap();
+        assert_eq!((last.kind, last.number), (EV_CHANGED, n));
+    }
+    // the last one holds what people did before it as well
+    let kinds: Vec<u8> = entries[6][ENTRY_HEAD..].chunks(ENTRY_EVENT).map(|e| Ev::read(&e[8..]).unwrap().kind).collect();
+    assert_eq!(kinds, [EV_SIGNED_IN, EV_SIGNED_IN, EV_SIGNED_IN, EV_PROPOSED, EV_CHANGED]);
+    assert_eq!(number(&entries[6][35..43]), T0 + d.up);
+    assert!(d.flaws().is_empty());
+    // what is not urgent waits for a minute
+    d.ok(15, CMD_SIGN_OUT, |w| { w.raw(&bob); });
+    d.run();
+    assert_eq!(d.log.len(), 7);
+    d.up += 61;
+    d.run();
+    assert_eq!(d.log.len(), 8);
+    // only for an admin, also the opening
+    let eva = d.sign_in(15, &pk(15), None).2;
+    assert_eq!(d.no(15, CMD_ASK_RECORD, |w| { w.raw(&eva).u64(0); }).why, 5);
+    assert_eq!(d.no(15, CMD_ENTRY, |w| { w.raw(&eva).u64(0).raw(&[0; 2]).var(&[]); }).why, 5);
+    // from the middle; one that is taken out; one that somebody else wrote; the end cut off; no page
+    assert_eq!(d.record(&ana, 8).iter().map(|e| (e[0], e[1])).collect::<Vec<_>>(), [(ITEM_GOOD, 1), (ITEM_NONE, 1)]);
+    let whole = d.log.clone();
+    d.log.remove(3);
+    assert_eq!(d.record(&ana, 0).iter().map(|e| e[0]).collect::<Vec<_>>(), [1, 1, 1, ITEM_AFTER_A_GAP, 1, 1, 1, ITEM_NONE]);
+    d.log = whole.clone();
+    d.log[2].1 = whole[1].1.clone();
+    assert_eq!(d.record(&ana, 0)[2], [ITEM_FOREIGN, 0]);
+    d.log = whole[..7].to_vec();
+    assert_eq!(d.record(&ana, 0).last().unwrap()[..], [ITEM_NONE, 0]);
+    assert_eq!(d.items(CMD_ENTRY, &ana, 0, &[]), [[ITEM_NO_PAGE, 0]]);
+}
+
+#[test]
+fn a_record_that_is_not_kept() {
+    let (mut d, [ana, ..]) = a_day_on_record();
+    d.up += 5;
+    // the store takes the change and then goes away: it is in force, and not called done
+    let c = d.ok(11, CMD_ASK_CHANGE, |w| { w.raw(&ana).u8(OP_ROLE).u64(5).u8(1); });
+    let a = pk(11).get(&c);
+    d.ok(11, CMD_APPROVE, |w| { w.u8(PROOF_TOUCH); put(w, &a); });
+    while d.db.len() == 7 {
+        let o = d.ok(0, CMD_NEED, |_| {});
+        let (job, bytes) = (number(&o[1..9]), o[9..].to_vec());
+        match o[0] {
+            NEED_KEEP => { d.ok(0, CMD_KEPT, |w| { w.u64(job); }); }
+            NEED_SEND => {
+                let r = d.store(&bytes);
+                while d.ok(0, CMD_REPLIED, |w| { w.u64(job).u8(1).var(&r); }) == [1] {}
+            }
+            what => panic!("{what}"),
+        }
+    }
+    d.down = true;
+    d.run();
+    assert_eq!(d.ok(11, CMD_WRITTEN, |w| { w.raw(&c); }), [2]);
+    assert!(d.flaws().is_empty());
+    d.up += 301;
+    d.run();
+    assert_eq!((d.flaws(), d.flaws()), (vec![FLAW_LATE], vec![]));
+    d.down = false;
+    d.up += 5;
+    d.run();
+    assert_eq!(d.ok(11, CMD_WRITTEN, |w| { w.raw(&c); }), [3]);
+    // the change, and behind it that the record came late
+    let all = d.record(&ana, 8);
+    assert_eq!(all.iter().map(|e| (e[0], e.get(10).copied())).collect::<Vec<_>>(), [(ITEM_GOOD, Some(0)), (ITEM_GOOD, Some(FLAW_LATE)), (ITEM_NONE, None)]);
+    // a restart goes on with the next number; one that finds a change cut off the end says so
+    for cut in [0, 2] {
+        let log = d.log[..d.log.len() - cut].to_vec();
+        let mut n = Dev { note: d.note.clone(), db: d.db.clone(), log, up: d.up, ..Dev::new() };
+        assert_eq!(n.begin(START_KEPT | START_RECORDS), ST_OK);
+        n.run();
+        assert_eq!(n.flaws(), if cut == 0 { vec![] } else { vec![FLAW_CUT] });
+        n.sign_in(11, &pk(11), None);
+        n.run(); // the minute begins when the event is taken
+        n.up += 61;
+        n.run();
+        // that the end was cut is an entry as well
+        assert_eq!(n.log.last().unwrap().0, if cut == 0 { 10 } else { 9 });
+    }
 }
 
 /// Not a part of the day either: in with the touch that enrolled, and another owner key.
@@ -472,7 +726,11 @@ fn after_a_restart() {
 /// Every input of the day, cut at every length and with a byte too many: refused, and nothing else happens.
 #[test]
 fn half_an_input_does_nothing() {
-    let d = a_day();
+    cut(&a_day());
+    cut(&a_day_on_record().0);
+}
+
+fn cut(d: &Dev) {
     let mut o = vec![0; OUT_MAX];
     let mut s = Box::new(Srv::new());
     for (cmd, input, st, answer) in &d.day {
