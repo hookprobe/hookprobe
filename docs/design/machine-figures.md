@@ -64,7 +64,30 @@ got a data disk and a certificate as an owner gives them, and the six requests w
 So a cloud machine says how full heqk's own stores are, and not how much memory or how many cores it has. Whether the clock is
 set is in the answer already: `clock` in `GET /api/health`, "unsynced" on the model.
 
-Not shown by this: a real cloud machine, the image as it ships (without `vmgate`), and any figure under load.
+### The same machine under load, 2 January 2027
+
+Two runs on the model, each read by the signed-in owner in between: 500 requests on one connection, 100 new connections one
+after the other, 12 more sign-ins, then 560 new connections in 2, 4 and 8 lanes side by side. Every request was answered, no
+frame was dropped and nothing crashed.
+
+| Figure | What it did |
+|---|---|
+| `machine.memory.used_bytes` | **Nothing.** Heap, frames and pressure were the same number in every one of 66 readings |
+| `machine.cpu.part_us` | The only one that moved. The part that serves HTTPS went from 2 to 3 thousandths of a second at rest to between 24 and 160, mostly 70 to 100, with 213 once, of the 500 it may use. It was never held back |
+| `signin.sessions_now` | Rose to 8 and stayed there. The ninth sign-in put the oldest session out. The count of sign-ins went on to 13 in each run, and no count says that five were put out |
+| `machine.frames`, `machine.restarts` | Frames went up, none dropped, no crash |
+
+What this says for a recommendation, and what it does not:
+
+- **Memory in use is no sign of load of this kind.** It may still be a sign of something that was not tried here.
+- **More lanes brought no more connections:** about 9 new connections in a second with 2, 4 and 8 lanes alike, while the part
+  that serves HTTPS used a fifth of its time at most. So the time went somewhere that no figure shows. This is what
+  `machine.cpu.busy_share` under Missing is for. The 9 is the speed of an emulated processor on a Mac and says nothing about
+  a real machine.
+- **A full table of sessions looks like a calm one.** Whoever reads `signin.sessions_now` has to know that 8 is the most.
+
+Not shown by this: a real cloud machine, the image as it ships (without `vmgate`), a public website with visitors, the
+tunnel, and load that lasts longer than two minutes.
 
 ## Missing
 
