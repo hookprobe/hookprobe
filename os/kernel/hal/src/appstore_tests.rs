@@ -274,12 +274,56 @@ fn a_table_reads_back_and_no_changed_bit_does() {
         assert_eq!(Table::read(&x), None, "bit {i}");
     }
     // a right hash over a table that cannot be
-    for (at, v) in [(16 + 48, 3), (16 + 48, 2), (16 + 49, 1), (16 + 50, 3), (16 + 51, 2)] {
+    for (at, v) in [(16 + 48, 3), (16 + 48, 2), (16 + 49, 1), (16 + 50, 3)] {
         let mut x = s;
         x[at] = v;
         let h = sha256::digest(&x[..480]);
         x[480..].copy_from_slice(&h);
         assert_eq!(Table::read(&x), None, "byte {at} = {v}");
+    }
+}
+
+/// The bytes that an older kernel finds after a newer one: a program with a yes that the older one does not know.
+fn from_a_newer_kernel(d: &mut Disk, n: &str, bit: u8) {
+    let t = table(d, AT).unwrap();
+    let mut s = t.write();
+    s[16 + t.place(&name(n)).unwrap() * ENTRY + 51] |= bit;
+    let h = sha256::digest(&s[..480]);
+    s[480..].copy_from_slice(&h);
+    d.s.insert(AT + (t.number & 1), s);
+}
+
+#[test]
+fn what_a_newer_kernel_agreed_to_is_kept_and_does_not_run() {
+    for bit in [2, 0x80] {
+        let mut d = with("pages", 3, &SMALL);
+        bring(&mut d, "clock", 9, &SMALL).unwrap();
+        agree(&mut d, "clock");
+        bring(&mut d, "clock", 10, &LARGE).unwrap();
+        from_a_newer_kernel(&mut d, "clock", bit);
+        let (clock, h) = (name("clock"), waiting(&d, "clock").unwrap());
+        let before = table(&d, AT).unwrap().programs[1];
+
+        // it is there, it does not run, and nothing changes it
+        assert_eq!((runs(&d, "pages"), runs(&d, "clock"), before.installed()), (Some(3), None, true));
+        let n = d.writes;
+        assert_eq!(bring(&mut d, "clock", 11, &SMALL), Err(Refusal::Newer));
+        assert_eq!(accept(&mut d, AT, &clock, &h), Err(Refusal::Newer));
+        assert_eq!(worked(&mut d, AT, &clock), Err(Refusal::Newer));
+        assert_eq!(failed(&mut d, AT, &clock), Err(Refusal::Newer));
+        assert_eq!(switch(&mut d, AT, &clock, true), Err(Refusal::Newer));
+        assert_eq!(load(&d, AT, &clock, &mut std::vec![0; wl::MAX_PACKAGE]), Err(Refusal::Newer));
+        assert_eq!(d.writes, n);
+
+        // the others go on, and what they write keeps it as it was, the unknown yes too
+        assert_eq!((bring(&mut d, "pages", 4, &SMALL), runs(&d, "pages")), (Ok(Put::Runs), Some(4)));
+        let t = table(&d, AT).unwrap();
+        assert_eq!((t.programs[1], t.write()[16 + ENTRY + 51]), (before, bit));
+
+        // the owner may take it away, and bring it anew
+        remove(&mut d, AT, &clock).unwrap();
+        assert_eq!(table(&d, AT).unwrap().programs[1], Entry { name: clock, floor: before.floor, ..Entry::FREE });
+        assert_eq!(bring(&mut d, "clock", 11, &SMALL), Ok(Put::Waits));
     }
 }
 
