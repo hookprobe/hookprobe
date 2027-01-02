@@ -12,6 +12,8 @@ RELEASE = "os/kernel/boot-abi/src/release_root.rs"
 VERIFY = "os/kernel/boot-abi/src/verify.rs"
 ATTEST = "os/kernel/hboot/src/attest_keys.rs"
 PACKAGES = "os/kernel/kernel/src/trustkeys.rs"
+PAGES = "os/kernel/kernel/src/sitepages.rs"
+SETTINGS = "os/build/heqk-release-policy-pubkey.txt"
 
 
 def const(name, data, kind="pub const"):
@@ -37,8 +39,9 @@ class BootKeyCheck(unittest.TestCase):
             shutil.copy(os.path.join(ROOT, f), os.path.join(self.dir, f))
         self.ed, self.slh, self.ak_pk = os.urandom(32), os.urandom(32), os.urandom(32)
         self.write("os/build/heqk-dev-key-fingerprints.txt", "")
-        self.parts = [os.urandom(32) for _ in range(4)]
-        self.packages(pair("WORKLOAD", *self.parts[:2]) + pair("MODEL", *self.parts[2:]))
+        self.parts = [os.urandom(32) for _ in range(6)]
+        self.write(PAGES, pair("KEY", *self.parts[4:]))
+        self.packages(pair("WORKLOAD", *self.parts[:2]) + pair("MODEL", *self.parts[2:4]))
         self.allow(self.ed, self.slh)
         self.root()
 
@@ -109,12 +112,12 @@ class BootKeyCheck(unittest.TestCase):
         self.assert_refused("cannot read", "debug")
 
     def test_the_keys_of_signed_packages(self):
-        w, m = pair("WORKLOAD", *self.parts[:2]), pair("MODEL", *self.parts[2:])
+        w, m = pair("WORKLOAD", *self.parts[:2]), pair("MODEL", *self.parts[2:4])
         # one changed key, either half of either use
         for i, name in enumerate(("WORKLOAD.ed", "WORKLOAD.slh", "MODEL.ed", "MODEL.slh")):
             other = list(self.parts)
             other[i] = os.urandom(32)
-            self.packages(pair("WORKLOAD", *other[:2]) + pair("MODEL", *other[2:]))
+            self.packages(pair("WORKLOAD", *other[:2]) + pair("MODEL", *other[2:4]))
             self.assert_refused(f"NOT a production key: {name}")
         # an empty slot falls back to the boot root: fine for a bench image, not for a release
         self.packages(w + "pub const MODEL: Option<Pair> = None;\n")
@@ -130,6 +133,35 @@ class BootKeyCheck(unittest.TestCase):
             self.assert_refused("cannot read (write them as a list of bytes): MODEL")
         os.remove(os.path.join(self.dir, PACKAGES))
         self.assert_refused("WORKLOAD (trustkeys.rs)")
+
+    def test_the_key_of_a_website(self):
+        mine = self.parts[4:]
+        for i, name in enumerate(("PAGES.ed", "PAGES.slh")):
+            other = list(mine)
+            other[i] = os.urandom(32)
+            self.write(PAGES, pair("KEY", *other))
+            self.assert_refused(f"NOT a production key: {name}")
+        # it is a key of its own: not the boot pair, not that of programs, not that of the settings files
+        for other, whose in (((self.ed, self.slh), "RELEASE_ED25519_PUBKEY"), (self.parts[:2], "WORKLOAD.ed")):
+            self.write(PAGES, pair("KEY", *other))
+            self.assert_refused(f"ONE KEY FOR TWO USES: PAGES.ed is also {whose}")
+        self.write(PAGES, pair("KEY", *mine))
+        self.write(SETTINGS, f"# a comment\n{mine[0].hex()}\n")
+        self.assert_refused("ONE KEY FOR TWO USES: PAGES.ed is also the settings key")
+        self.write(SETTINGS, os.urandom(32).hex() + "\n")
+        self.write("os/build/heqk-dev-key-fingerprints.txt", hashlib.sha256(mine[1]).hexdigest() + "  # dev\n")
+        self.assert_refused("DEV-KEY MATCH: PAGES.slh")
+        self.write("os/build/heqk-dev-key-fingerprints.txt", "")
+        # none: no website is shown, and that is no reason to refuse a release
+        self.write(PAGES, "pub const KEY: Option<Pair> = None;\n")
+        p = self.run_gate()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("shows no website", p.stdout)
+        for text in ("", "pub const KEY: Option<Pair> = Some(OTHER);\n", pair("KEY", *mine) * 2):
+            self.write(PAGES, text)
+            self.assert_refused("cannot read (write them as a list of bytes): PAGES")
+        os.remove(os.path.join(self.dir, PAGES))
+        self.assert_refused("PAGES (sitepages.rs)")
 
 
 if __name__ == "__main__":
