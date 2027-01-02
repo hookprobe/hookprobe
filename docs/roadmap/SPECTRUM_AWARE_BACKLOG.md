@@ -124,6 +124,8 @@ allowed this bench before accepting ADR 0099 (2027-01-02), and nothing here deci
   [`RF_RECEIVER_FPGA_EXPANSION.md`](../hardware/RF_RECEIVER_FPGA_EXPANSION.md).
 - **Open:** the acceptance says "on the chosen core", and none is chosen. There is no Ethernet, receiver, hardware watchdog,
   source of random numbers, lasting boot counter or update in it. CI does not build it.
+- **For B-3, measured the same day on the same emulated core:** heqk's signature check, with TEST keys. SLH-DSA is
+  affordable there, and hashing the image costs more from about 330 KiB on. B-3 itself waits for the key decision.
 
 **R0-4, U-6, U-3, U-4 and U-5, 2026-12-31: V2 (QEMU) with made-up input, inside the same bench feature; not validated on
 hardware, and nothing live feeds any of them.** `el0-ridtap` runs the `os/rf` libraries and answers with counts.

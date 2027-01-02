@@ -69,8 +69,9 @@ Out of scope for version 0: side channels on the cryptography, and emissions sec
 
 1. One signed image holds the firmware and the FPGA bitstream. Neither is accepted alone.
 2. The signature scheme matches heqk's image signing: a classical and a post-quantum signature, both required
-   (heqk uses Ed25519 with SLH-DSA-SHA2-128s). **Unmeasured:** the time and stack that SLH-DSA verification needs
-   on the unit's processor. It must be measured before the scheme is fixed.
+   (heqk uses Ed25519 with SLH-DSA-SHA2-128s). The time and stack that SLH-DSA verification needs are
+   measured on an emulated core only (section 9). They must be measured on the unit's processor before the scheme is
+   fixed.
 3. The unit verifies the image itself, before execution, in an immutable first stage. heqk carries the image; heqk
    is not trusted to approve it.
 4. A version counter that cannot decrease prevents downgrade.
@@ -164,11 +165,14 @@ Emulation and static analysis may support these and never replace them (ADR 0084
 From [`RF_RECEIVER_FPGA_EXPANSION.md`](RF_RECEIVER_FPGA_EXPANSION.md), section 5: heqk's handshake code built
 for a 32-bit RISC-V core with multiply needs about 175 KiB of code and 17.4 million instructions per handshake,
 with about 88 KiB of stack, in QEMU. Without a hardware multiplier it needs over 20 times more instructions. These
-are not hardware results and say nothing about SLH-DSA verification, which was not built.
+are not hardware results.
 
 The unit's side alone, as a whole program on an emulated Cortex-A9 (2027-01-02): 171 KiB of code and constants, 32 KiB of
 fixed state, 73 KiB of stack while running and 107 KiB while starting, and 13.3 million instructions for a handshake. The
 table and its limits are in the same section.
+
+heqk's signature check on that core: 20 to 22 million instructions and 24 KiB of stack for SLH-DSA-SHA2-128s, 1.8 million
+for Ed25519, in the small build. Hashing an image costs more than that from about 330 KiB on. Same section.
 
 ## 10. Status of DEC-04's conditions
 
@@ -176,7 +180,7 @@ table and its limits are in the same section.
 |---|---|
 | Documented threat model | Version 0, this document, unreviewed |
 | Memory and DMA constraints | Stated; no heap, and a stack figure from emulation; not measured on hardware |
-| Update-signature requirements | Stated; signing identity undecided; SLH-DSA cost unmeasured |
+| Update-signature requirements | Stated; signing identity undecided; cost of the check measured in emulation only |
 | Telemetry contract | Version 0; limits unset |
 | Recovery behaviour | Stated; hang, lost node and forged datagrams tried in emulation; otherwise untested |
 | Physical hardware validation | **Not done. No hardware.** |
@@ -187,4 +191,5 @@ table and its limits are in the same section.
    separate microcontroller). It decides whether memory protection exists.
 2. Signing identity for sensor firmware, and where its private key is kept.
 3. How a sensor is enrolled and re-enrolled (physical presence, a one-time code, or the owner's key).
-4. Whether SLH-DSA verification on the unit is affordable; if not, what the operator accepts instead.
+4. Whether SLH-DSA verification on the unit is affordable; if not, what the operator accepts instead. In emulation it is
+   (section 9); the chosen processor has to confirm it.

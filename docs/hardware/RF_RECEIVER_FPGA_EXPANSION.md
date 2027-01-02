@@ -135,6 +135,28 @@ supervision, a buffer of 64 observations and the bench's own prints. That core w
   the cryptography, and building the state in place would avoid it.
 - The timer counts tens of instructions, and a figure includes reading it twice. The stack figures are from painting it.
 
+**heqk's hybrid signature check on the same emulated core (2027-01-02, emulation only).** The libraries, the signed message
+and the context of `boot_abi::verify`, on four made-up images signed with TEST keys whose private halves were not kept
+(`unit-firmware/bench-sign.sh`). Each genuine pair was taken, and the signatures of one image on another were refused.
+
+| Optimisation | SLH-DSA-SHA2-128s, one check | Its stack | Ed25519, one check | Its stack | SHA-256 over 64 KiB |
+|---|---|---|---|---|---|
+| size (`z`) | 20.0 to 22.1 M instructions | 24 KiB | 1.8 M | 8.4 KiB | 4.1 M |
+| `s` | 16.7 to 18.5 M | 19 KiB | 1.5 M | 5.7 KiB | 3.9 M |
+| speed (`2`) | 12.0 to 13.3 M | 19 KiB | 1.5 M | 6.1 KiB | 3.8 M |
+
+- **SLH-DSA is not what a 32-bit core of this class cannot afford.** In the small build a check costs about 1.6 times the
+  unit's side of a handshake and a third of its stack, once at each start and each update. As an illustration only, with
+  the assumption used above (50 MHz, two cycles per instruction): 22 M instructions are about 0.9 s.
+- **Hashing the image costs more than checking it** once the image is larger than about 330 KiB (63 instructions a byte in
+  the small build). One MiB is about 66 M instructions. A bitstream is part of the signed image, so its size matters more
+  for the start-up time than the choice of signature.
+- In the small build SLH-DSA adds about 11 KiB of code and a signature is 7,856 bytes. Ed25519 adds 67 KiB, part of which the
+  channel's own Ed25519 would share; how much was not measured.
+- The cost of an SLH-DSA check varies with the message: the range is over eight checks, four of them refusals, and is not
+  a bound.
+- Not measured: any real core, reading the image from flash, a RISC-V core, and a hash unit in hardware.
+
 ### 5.2 Logic fit: a representative receive channel
 
 Method: one channel = numerically controlled oscillator, complex mixer, four-stage decimating filter and a power

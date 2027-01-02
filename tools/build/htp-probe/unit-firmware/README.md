@@ -39,7 +39,14 @@ cargo test --release --locked --manifest-path tools/build/htp-probe/Cargo.toml -
 
 ## What was measured
 
-The figures are in section 5.1 of
+The signature check has a program of its own, `sign-zynq`, which checks made-up images signed with TEST keys
+(`src/zynq/signed.rs`). The firmware has no verifier, and which key signs a unit's firmware is not decided.
+
+```bash
+tools/build/htp-probe/unit-firmware/bench-sign.sh z
+```
+
+The figures of both are in section 5.1 of
 [`RF_RECEIVER_FPGA_EXPANSION.md`](../../../../docs/hardware/RF_RECEIVER_FPGA_EXPANSION.md).
 
 ## Limits

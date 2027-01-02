@@ -163,7 +163,9 @@ damaged: nothing was offered into that slot, so it carries no mark.
 - **Not a verifier.** Whether an image is signed, by whom and with which schemes is the
   caller's answer. In the tests it is a stand-in that says what the test tells it to. The
   signing identity for sensor firmware is not decided, and the cost of the post-quantum
-  signature check on a unit's processor is not measured.
+  signature check is measured on an emulated core only
+  ([`RF_RECEIVER_FPGA_EXPANSION.md`](../../../docs/hardware/RF_RECEIVER_FPGA_EXPANSION.md),
+  section 5.1).
 - **Not a first stage, and not firmware.** No processor is chosen. Nothing calls this.
 - **What is stored must survive a restart and be written whole or not at all.** `store`
   does that on the conditions above, on arrays in a test. No flash, EEPROM or FRAM part

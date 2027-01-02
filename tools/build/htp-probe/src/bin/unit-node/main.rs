@@ -5,6 +5,8 @@
 //! ```text
 //! unit-node key FILE                     writes the TEST node's public keys, which the emulated firmware carries
 //! unit-node run FIRMWARE CONSOLE [QEMU]  runs the firmware in QEMU, plays the scenes, prints what it measured
+//! unit-node sign FILE                    signs made-up images with new TEST keys, for the program `sign-zynq`
+//! unit-node measure PROGRAM CONSOLE      runs `sign-zynq` in QEMU and prints what the signature check costs
 //! ```
 //!
 //! The scenes: the first call gets no answer; the second does; forged datagrams arrive; the node goes deaf and is called
@@ -278,6 +280,49 @@ fn run(firmware: &str, console: &str, qemu: &str) -> Result<(), String> {
     node.check()
 }
 
+#[path = "../../../unit-firmware/src/zynq/signed.rs"]
+#[cfg_attr(not(test), allow(dead_code))]
+mod signed;
+
+fn sign(file: &str) -> Result<(), String> {
+    use fips205::traits::{SerDes, Signer};
+    let ed = ed25519_compact::KeyPair::from_seed(ed25519_compact::Seed::new(OsEntropy.fill_32().map_err(|_| "no random numbers")?));
+    let (slh_public, slh) = fips205::slh_dsa_sha2_128s::try_keygen()?;
+    let mut out = [&ed.pk[..], &slh_public.into_bytes()].concat();
+    for i in 0..signed::IMAGES {
+        let message = signed::message(i);
+        out.extend_from_slice(&ed.sk.sign(message, None)[..]);
+        out.extend_from_slice(&slh.try_sign(&message, boot_abi::SIG_CTX, false)?);
+    }
+    std::fs::write(file, out).map_err(|e| format!("{file}: {e}"))
+}
+
+fn measure(program: &str, console: &str) -> Result<(), String> {
+    let _ = std::fs::remove_file(console);
+    let mut vm = Command::new("qemu-system-arm")
+        .args(["-M", "xilinx-zynq-a9", "-m", "64M", "-display", "none", "-monitor", "none", "-icount", "shift=0"])
+        .args(["-serial", "null", "-serial", &format!("file:{console}"), "-kernel", program])
+        .stdin(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("qemu-system-arm: {e}"))?;
+    let began = Instant::now();
+    let mut said = String::new();
+    while !said.contains("done 1") && began.elapsed() < Duration::from_secs(60) {
+        std::thread::sleep(Duration::from_millis(50));
+        said = std::fs::read_to_string(console).unwrap_or_default();
+    }
+    let _ = vm.kill();
+    let _ = vm.wait();
+    print!("{said}");
+    let value = |name: &str| said.lines().find_map(|l| l.strip_prefix(name)?.trim().parse::<u64>().ok());
+    let expected = value("expected ").ok_or("the program did not end")?;
+    if value("accepted ") == Some(expected) && value("refused ") == Some(expected) {
+        Ok(())
+    } else {
+        Err("a genuine signature refused, or one for another image taken".into())
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -285,7 +330,9 @@ fn main() -> ExitCode {
         ["key", file] => std::fs::write(file, public()).map_err(|e| format!("{file}: {e}")),
         ["run", firmware, console] => run(firmware, console, "qemu-system-arm"),
         ["run", firmware, console, qemu] => run(firmware, console, qemu),
-        _ => Err("unit-node key FILE | unit-node run FIRMWARE CONSOLE [QEMU]".into()),
+        ["sign", file] => sign(file),
+        ["measure", program, console] => measure(program, console),
+        _ => Err("unit-node key FILE | run FIRMWARE CONSOLE [QEMU] | sign FILE | measure PROGRAM CONSOLE".into()),
     };
     match done {
         Ok(()) => {

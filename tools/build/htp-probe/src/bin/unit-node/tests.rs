@@ -169,3 +169,20 @@ fn no_call_is_made_without_random_numbers() {
     // observations went on into the buffer all the while
     assert!(m.unit().buffered() == 64 && m.unit().stats().dropped > 0);
 }
+
+#[test]
+fn the_signed_images_are_taken_and_anything_changed_is_not() {
+    use super::signed::*;
+    for i in 0..IMAGES {
+        let m = message(i);
+        assert!(ed25519(SIGNED, i, &m) && slhdsa(SIGNED, i, &m), "write it again: unit-node sign FILE");
+        assert!(!ed25519(SIGNED, i, &message(i + 1)) && !slhdsa(SIGNED, i, &message(i + 1)));
+        // one bit of each signature, and of each key
+        let sig = 64 + i * EACH;
+        for (at, ed_holds, slh_holds) in [(sig + 5, false, true), (sig + 64, true, false), (sig + EACH - 1, true, false), (3, false, true), (40, true, false)] {
+            let mut s = *SIGNED;
+            s[at] ^= 1;
+            assert_eq!((ed25519(&s, i, &m), slhdsa(&s, i, &m)), (ed_holds, slh_holds), "byte {at}");
+        }
+    }
+}
