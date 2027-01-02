@@ -338,8 +338,8 @@ pub fn plan(item: &Item<'_>, form: Form, mut sink: impl FnMut(Write)) -> usize {
 /// - A rule firing keeps the aggregates it fired on, each by its edge to its sensor, and
 ///   writes nothing else.
 /// - What a hypothesis rests on is written only where it is in the graph. **One that rests
-///   on detections alone causes no write and so cannot be held.** A9.3 does not say what
-///   holds it; [`rests_on_observation`] is one answer, to count with.
+///   on detections alone causes no write here.** What holds it is
+///   [`rests_on_observation`] (operator, 2027-01-02).
 pub fn plan_a9(item: &Item<'_>, mut sink: impl FnMut(Write)) -> usize {
     let mut n = 0usize;
     plan(item, Form::OnUse, |w| {
@@ -352,7 +352,8 @@ pub fn plan_a9(item: &Item<'_>, mut sink: impl FnMut(Write)) -> usize {
 }
 
 /// The edge of a hypothesis to an aggregate that a detection it rests on fired on, in
-/// place of the edge to the detection. Not decided: see [`plan_a9`].
+/// place of the edge to the detection. Write it only for an aggregate the graph holds: a
+/// guess must not bring in a measurement that was refused there.
 pub fn rests_on_observation(hypothesis: u64, w: Window) -> Write {
     Write { kind: EdgeKind::RestsOn, from: NodeRef::explanation(hypothesis), to: NodeRef::observation(w) }
 }

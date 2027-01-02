@@ -123,7 +123,9 @@ that it can hold for them, and it does not allow them.
 ## A1. The right `Line`: one connection to one address (2027-01-02)
 
 **Status:** the operator has decided that a program may have one connection to the outside, to the address that the owner enters, and to no other. How, below, is
-the software factory's proposal with the kernel session's rules; **nothing of it is built.** The number is taken here so that nobody takes it twice: **right 7,
+the software factory's proposal with the kernel session's rules. **Built as a library (2027-01-02):** the right in the manifest, what kernel and program write to each other, when
+the connection opens and ends, the questions and the time limits (`hal/src/appline.rs`, `appwire.rs`), with a program that lies and another side that fails in the tests. **Not built:** the network connection
+itself, the owner's page for address and password, rules 7 and 8. **No kernel gives the right yet.** The number is taken here so that nobody takes it twice: **right 7,
 commands 7 and 8.** (`Pages`, handing pages to a website, is a separate proposal and is meant to get right 8.)
 
 **What for:** the sign-in of ADR 0092 on a cloud machine keeps its list of changes in an external database. The program that speaks to the database gets this right.

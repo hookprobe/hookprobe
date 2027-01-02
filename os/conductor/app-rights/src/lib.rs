@@ -25,7 +25,7 @@
 pub const OFFSET: usize = 72;
 /// The area's bytes.
 pub const LEN: usize = HEAD + MOST * ONE;
-/// The most rights the area has room for. Format 1 knows six kinds.
+/// The most rights the area has room for. Format 1 knows seven kinds.
 pub const MOST: usize = 8;
 const HEAD: usize = 8;
 const ONE: usize = 16;
@@ -63,10 +63,13 @@ pub enum Kind {
     Timer = 5,
     /// Working memory beside the program, up to so many KiB: zero at each start, never executable, gone when it ends.
     Memory = 6,
+    /// One connection to the outside, to the address that the owner enters and to no other. The kernel opens it; the program is not
+    /// told the address (amendment A1).
+    Line = 7,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 6] = [Kind::Io, Kind::Front, Kind::Web, Kind::Store, Kind::Timer, Kind::Memory];
+    pub const ALL: [Kind; 7] = [Kind::Io, Kind::Front, Kind::Web, Kind::Store, Kind::Timer, Kind::Memory, Kind::Line];
 
     /// The smallest and the largest amount of this kind.
     pub const fn limits(self) -> (u32, u32) {
@@ -77,6 +80,7 @@ impl Kind {
             Kind::Store => (1, 16 * 1024),
             Kind::Timer => (10, 86_400),
             Kind::Memory => (64, 2048),
+            Kind::Line => (1, 1),
         }
     }
 }
@@ -90,11 +94,12 @@ pub struct Rights {
     pub store_kib: u32,
     pub timer_s: u32,
     pub memory_kib: u32,
+    pub line: u32,
 }
 
 impl Rights {
     /// No rights at all.
-    pub const NONE: Rights = Rights { io_pages: 0, front_kib: 0, web_kib: 0, store_kib: 0, timer_s: 0, memory_kib: 0 };
+    pub const NONE: Rights = Rights { io_pages: 0, front_kib: 0, web_kib: 0, store_kib: 0, timer_s: 0, memory_kib: 0, line: 0 };
 
     pub const fn get(&self, k: Kind) -> u32 {
         match k {
@@ -104,6 +109,7 @@ impl Rights {
             Kind::Store => self.store_kib,
             Kind::Timer => self.timer_s,
             Kind::Memory => self.memory_kib,
+            Kind::Line => self.line,
         }
     }
 
@@ -115,6 +121,7 @@ impl Rights {
             Kind::Store => &mut self.store_kib,
             Kind::Timer => &mut self.timer_s,
             Kind::Memory => &mut self.memory_kib,
+            Kind::Line => &mut self.line,
         } = amount;
     }
 

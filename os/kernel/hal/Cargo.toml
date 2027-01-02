@@ -13,6 +13,8 @@ workload = []
 apps = ["programs"]
 # What a program is and how the kernel talks to one, without anything for installing it: the page server of a cloud machine is part of the image.
 programs = ["workload", "dep:app-rights"]
+# ADR 0095 A1 (bench only): hal::appline, the one connection of an installed program to the outside. Off = the shipping hal is unchanged.
+appline = ["programs", "iamsrv"]
 # ADR 0061 M3/D3 (PS-27): the frame pool's free bitmap (hal::framemap). Enabled only by the kernel's BENCH feature
 # `framefree` (via arch-aarch64); the host tests always build it.
 framemap = []

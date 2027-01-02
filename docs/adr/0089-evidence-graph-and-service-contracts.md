@@ -1163,6 +1163,7 @@ Names are provisional, to be reconciled with the graph tables.
 | about | the sensor, and for OP-12 the observation, that an operational alert is about | Observed |
 | supported by / contradicted by | what speaks for and against | the writer's (D2 rule 1) |
 | assessed by | the assessment of a detection or hypothesis | `Declared` when the owner made it. Made by a rule, it is a join in the kernel and no edge (A9.1 rule 3) |
+| rests on (exists, D1) | the observations and senders a hypothesis rests on (A9.3 point 7) | Inferred, always |
 | correlated with | two records that may belong together | Inferred, always |
 
 ### A9.3 · How the kinds fit the graph's tables (accepted by the operator 2027-01-02)
@@ -1180,33 +1181,30 @@ in the draft. They are settled like this:
 5. **An aggregate becomes a node only when something refers to it.** Otherwise it refreshes one standing *observed by* edge from its
    band to its sensor. One node for each window does not fit: four bands at one minute are 40,320 nodes a week, and the table
    has 16,384. The measured value of a window that nothing referred to is then not in the graph.
-6. **The quota is one device's share (4,096 edges and 4,096 nodes) for each sensor, with Remote ID senders charged apart,** so that
+6. **The quota is one device's share (4,096 edges and 4,096 nodes) for all radio sensors together** (changed the same day, below)**, with Remote ID senders charged apart,** so that
    made-up senders cannot push out measurements. In the model the undivided share held a quiet scene at one-minute
    windows and a busy one at five. Against made-up senders it was split: 3,072 of each for the sensor and 1,024 of each for the senders.
+7. **A hypothesis rests on the observations that its detections fired on** *(operator, 2027-01-02, added after the first six)*. Its detections are
+   in the kernel (point 2), so an edge to them cannot hold it. *Rests on* stays `Inferred`, and is written only to an observation the graph
+   holds already: a guess brings no measurement into the graph. It is still no support for an assessment (A9.1 rule 3).
 
 **The quota is a starting figure.** The model's scenes are stated, not observed, and nothing was measured on a device. Rule 5 of A9.1
-stands: it is measured before the kinds ship. The model also counted detections as nodes, which point 2 takes out of the graph
-server, so its figures have to be taken again without them.
+stands: it is measured before the kinds ship. The figures in point 6 counted detections as nodes.
+**Taken again without them on 2027-01-02:** the busy scene holds 7,272 nodes and 7,273 edges at one-minute windows (7,610 and 14,370 before), and
+14,032 edges with point 7. With the split it fits three-minute windows, and the quiet scene one-minute windows. In an undivided share an hour of made-up
+senders now keeps new measurements out for a week; with the split, none.
 
-**Point 6 with more than one sensor** (K-NIR, 2027-01-02, in the host model:
-[`several_sensors.rs`](../../os/rf/rf-graph-cost/tests/several_sensors.rs)). The table holds the home's normal week (about 5,400 nodes), one misbehaving device with
-its 4,096 (A2.4), and busy sensors. It begins to refuse nodes at about 13,000, not at 16,384. Writes lost in ten days, with a hypothesis as below:
+**One share for all radio sensors together** *(operator, 2027-01-02; it takes the place of "for each sensor" in point 6)*. The split stays: 3,072 of each for what sensors measured and 1,024 of each
+for senders, for all sensors together. More sensors need longer windows; the home does not pay for them. Measured twice in the host model, by `os/rf`
+([`a9_scenes.rs`](../../os/rf/rf-graph-cost/src/a9_scenes.rs)) and by K-NIR beside a home ([`several_sensors.rs`](../../os/rf/rf-graph-cost/tests/several_sensors.rs)):
 
-| Sensors, windows | A share for each: home / sensors | One share for all: home / sensors |
-|---|---|---|
-| 1, three minutes | 0 / 0 | 0 / 0 |
-| 2, three minutes | **44** / 519 | 1 / 1,967 |
-| 3, three minutes | **501** / 2,375 | 1 / 4,569 |
-| 2, five minutes | 0 / 11 | 0 / 11 |
-| 2, ten minutes | 0 / 0 | 0 / 0 |
+- **The home.** In the table: its normal week (about 5,400 nodes), one misbehaving device with its 4,096 (A2.4), and busy sensors at three-minute windows. With a share for each sensor the home lost 44 writes in ten days with two
+  sensors and 501 with three. With one share for all: 1. The table begins to refuse nodes at about 13,000, not at 16,384.
+- **The sensors.** One share holds the quiet scene at one-minute windows with one to four sensors. The busy scene needs 3, 7.5, 10 and 30 minutes with one, two, three and four.
+- **A guess that makes its own sighting.** Without the condition in point 7, one busy sensor at one-minute windows left 2,213 observations in the graph that no sensor had observed. With it: none.
 
-**Proposed: one share for all radio sensors together,** and longer windows with more sensors. Then the sensors pay for their number and not the home. To be settled, with the measurement on a
-device, before a second sensor writes.
-
-**What holds a hypothesis that rests on detections alone** (the question of `os/rf`, 2027-01-02; the operator decides). Its proposal fits the graph: the hypothesis rests on the observations that the detections fired on, `Inferred` as
-before. **One condition: only on an observation that the graph already holds. This write never makes one.** Without it, when the sensor's share is full, the hypothesis brings in the observation that was just refused. In the model (one
-sensor, one-minute windows) 2,213 observations then stood in the graph that no sensor had observed, past the sensor's share, and the home lost 137 writes. With the condition: none, and 0. A hypothesis with
-nothing to rest on is then not in the graph, which is right. Two detections on the same observation stay one source: they are not two independent supports.
+**Still to be settled, with the measurement on a device:** a part for each sensor inside the share (proposed by `os/rf`: a faulty sensor left a healthy one 21 of 595 observations without it, and all with it), and the edges, which go up to 5,244 in
+the busy scene, above one device's 4,096.
 
 ## State of the work against D10's gates (2026-12-20)
 

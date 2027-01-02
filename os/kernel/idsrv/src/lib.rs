@@ -18,7 +18,7 @@ use hal::iamabi::*;
 use heqk_iam::{Ended, Refusal, Time, Visitor, Why};
 use heqk_idhost::record::{Check, Flaw, Record, MAX_PLAIN};
 use heqk_idhost::{watch::Finding, Accepted, Alarm, Event, Health, Host, Job, Need, What, Written, MAX_NOTE};
-use heqk_idlog::{Op, Proof, Role, Site, Touch, OWNER};
+use heqk_idlog::{Op, Proof, Refused, Role, Site, Touch, MAX_CHANGE, OWNER};
 use heqk_idstore::{CustomerKey, Reply, MAX_NAME};
 
 /// 16 people with 32 passkeys, 16 open questions, 64 sessions.
@@ -110,7 +110,9 @@ fn read(h: &mut Customer, cmd: u32, r: &mut R, w: &mut W, v: Visitor, time: Time
             let p = h.waits(&token, v, time)?;
             let (by, at) = p.opened.unwrap_or((0, 0));
             w.raw(&p.digest).u64(p.change.author).u8(p.opened.is_some() as u8).u64(by).u64(at);
-            write_operation(&p.change.op, w);
+            let mut bytes = [0; MAX_CHANGE];
+            let n = heqk_idlog::encode(&p.change, &mut bytes).ok_or(Out::Input)?;
+            w.raw(bytes.get(..n).unwrap_or_default());
         }
         _ => return Err(Out::Command),
     }
@@ -317,6 +319,12 @@ impl Srv {
                 let op = has(operation(&mut r))?;
                 has(r.end())?;
                 w.raw(&h.ask_change(&token, v, op, time)?);
+            }
+            CMD_LIST => {
+                has(r.end())?;
+                if let Some(only) = h.hardware_only() {
+                    w.u64(h.changes()).u8(only as u8);
+                }
             }
             CMD_ASKED => {
                 has(r.end())?;
@@ -538,28 +546,10 @@ fn operation<'b>(r: &mut R<'b>) -> Option<Op<'b>> {
     })
 }
 
-/// As [`operation`] reads it. A passkey is never what waits for a second admin.
-fn write_operation(op: &Op, w: &mut W) {
-    match *op {
-        Op::Invite { role, ref key, until } => w.u8(OP_INVITE).u8(role as u8).raw(key).u64(until),
-        Op::RemoveKey { user, id } => w.u8(OP_REMOVE_KEY).u64(user).var(id),
-        Op::SetRole { user, role } => w.u8(OP_ROLE).u64(user).u8(role as u8),
-        Op::Lend { user, role, until } => w.u8(OP_LEND).u64(user).u8(role as u8).u64(until),
-        Op::Recover { user, ref key, until } => w.u8(OP_RECOVER).u64(user).raw(key).u64(until),
-        Op::RemoveUser { user } => w.u8(OP_REMOVE).u64(user),
-        Op::Review => w.u8(OP_REVIEW),
-        Op::HardwareOnly => w.u8(OP_HARDWARE_ONLY),
-        Op::NewOwner { ref key } => w.u8(OP_NEW_OWNER).raw(key),
-        Op::AskOwner { ref key } => w.u8(OP_ASK_OWNER).raw(key),
-        Op::KeepOwner => w.u8(OP_KEEP_OWNER),
-        Op::Enrol { .. } | Op::AddKey { .. } => w.u8(0),
-    };
-}
-
 /// `No::why` when the server cannot start with what it was given: another customer's note, or it runs already.
 pub const NO_START: u8 = 9;
 
-fn ended_of(e: &Ended) -> u8 {
+const fn ended_of(e: &Ended) -> u8 {
     match e {
         Ended::Person => 1,
         Ended::Key => 2,
@@ -569,7 +559,7 @@ fn ended_of(e: &Ended) -> u8 {
     }
 }
 
-fn why_of(w: &Why) -> (u8, u8) {
+const fn why_of(w: &Why) -> (u8, u8) {
     match w {
         Why::NoClock => (16, 0),
         Why::TooMany => (17, 0),
@@ -585,8 +575,17 @@ fn why_of(w: &Why) -> (u8, u8) {
     }
 }
 
+// what `hal::iamabi` has names for
+const _: () = {
+    assert!(no_of(heqk_idhost::No::NotLoaded).why == WHY_NOT_LOADED && no_of(heqk_idhost::No::Busy).why == WHY_BUSY);
+    assert!(no_of(heqk_idhost::No::NotSignedIn).why == WHY_NOT_SIGNED_IN && no_of(heqk_idhost::No::AnotherWaits).why == WHY_ANOTHER_WAITS);
+    assert!(no_of(heqk_idhost::No::Ended(Ended::Idle)).why == WHY_ENDED && why_of(&Why::Writing).0 == WHY_WRITING);
+    let (why, detail) = why_of(&Why::Change(Refused::OwnerKey));
+    assert!(why == WHY_CHANGE && detail == DETAIL_OWNER_KEY);
+};
+
 /// The numbers of `hal::iamabi::No`.
-fn no_of(n: heqk_idhost::No) -> No {
+const fn no_of(n: heqk_idhost::No) -> No {
     use heqk_idhost::No as N;
     let (why, detail, user) = match n {
         N::NotLoaded => (1, 0, 0),
@@ -597,7 +596,7 @@ fn no_of(n: heqk_idhost::No) -> No {
         N::NothingWaits => (6, 0, 0),
         N::Ended(e) => (7, ended_of(&e), 0),
         N::AnotherWaits => (8, 0, 0),
-        N::Refused(Refusal { why, user }) => (why_of(&why).0, why_of(&why).1, user.unwrap_or(0)),
+        N::Refused(Refusal { why, user }) => (why_of(&why).0, why_of(&why).1, if let Some(user) = user { user } else { 0 }),
     };
     No { why, detail, user }
 }

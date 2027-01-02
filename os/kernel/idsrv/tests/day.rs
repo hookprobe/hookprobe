@@ -507,8 +507,12 @@ fn a_second_admin() {
     let (st, o) = waits(&mut d, 13, &eva);
     let shown: [u8; 32] = o[..32].try_into().unwrap();
     // by person 1; the account was opened by the owner key, when it was invited
-    let want = [&1u64.to_le_bytes()[..], &[1], &0u64.to_le_bytes(), &(T0 + 10).to_le_bytes(), &[OP_ROLE], &5u64.to_le_bytes(), &[4]].concat();
-    assert_eq!((st, &o[32..]), (ST_OK, &want[..]));
+    let want = [&1u64.to_le_bytes()[..], &[1], &0u64.to_le_bytes(), &(T0 + 10).to_le_bytes()].concat();
+    assert_eq!((st, &o[32..57]), (ST_OK, &want[..]));
+    // what they are shown are the bytes that they approve
+    let change = heqk_idlog::decode(&o[57..]).unwrap();
+    assert_eq!((change.author, change.op, sha(&o[57..])), (1, heqk_idlog::Op::SetRole { user: 5, role: heqk_idlog::Role::Admin }, shown));
+    assert_eq!(d.ok(0, CMD_LIST, |_| {}), [&6u64.to_le_bytes()[..], &[0]].concat());
     // not for a viewer, not by the same admin, and not something else than what was shown
     assert_eq!(No::read(&waits(&mut d, 15, &bob).1).unwrap().why, 5);
     assert_eq!(d.no(15, CMD_ASK_SECOND, |w| { w.raw(&bob).raw(&shown); }).why, 5);
@@ -526,7 +530,7 @@ fn a_second_admin() {
     // taken back: only by who proposed it
     d.up += 5;
     d.propose(11, &ana, |w| { w.u8(OP_ASK_OWNER).raw(&*ed(2).pk); });
-    assert_eq!(waits(&mut d, 13, &eva).1[57..], [&[OP_ASK_OWNER][..], &ed(2).pk[..]].concat());
+    assert_eq!(heqk_idlog::decode(&waits(&mut d, 13, &eva).1[57..]).unwrap().op, heqk_idlog::Op::AskOwner { key: *ed(2).pk });
     assert_eq!(d.no(13, CMD_TAKE_BACK, |w| { w.raw(&eva); }).why, 6);
     d.ok(11, CMD_TAKE_BACK, |w| { w.raw(&ana); });
     assert_eq!(No::read(&waits(&mut d, 13, &eva).1).unwrap().why, 6);

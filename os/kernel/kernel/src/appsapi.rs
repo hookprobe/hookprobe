@@ -148,11 +148,14 @@ pub fn beat(now_ms: u64) {
     }
 }
 
+const NEWER: &str = "it was allowed something under a newer version of HookProbe OS: update the device, or remove the program";
+
 /// Why a program does not run, for people.
 fn why(n: NotIn) -> &'static str {
     match n {
         NotIn::Store(st::Refusal::Damaged) => "its package on the disk is damaged",
         NotIn::Store(st::Refusal::Old) => "it is older than a version that already worked here",
+        NotIn::Store(st::Refusal::Newer) => NEWER,
         NotIn::Store(st::Refusal::Full) => "all places are taken: remove a program first",
         NotIn::Store(_) => DISK,
         NotIn::Program(Why::Package(Refusal::NotYet(_) | Refusal::TooMuch(_))) => "it asks for a right that this device cannot give",
@@ -191,7 +194,7 @@ fn package(w: &mut JsonBuf, p: Option<&Shown>, hash: bool) {
         w.raw("\"");
     }
     let r = &p.rights;
-    let all = [("io_pages", r.io_pages), ("front_kib", r.front_kib), ("web_kib", r.web_kib), ("store_kib", r.store_kib), ("timer_s", r.timer_s), ("memory_kib", r.memory_kib)];
+    let all = [("io_pages", r.io_pages), ("front_kib", r.front_kib), ("web_kib", r.web_kib), ("store_kib", r.store_kib), ("timer_s", r.timer_s), ("memory_kib", r.memory_kib), ("line", r.line)];
     w.raw(",\"rights\":{");
     for (i, (name, amount)) in all.into_iter().filter(|a| a.1 != 0).enumerate() {
         let _ = write!(w, "{}\"{}\":{}", if i == 0 { "" } else { "," }, name, amount);
@@ -235,6 +238,7 @@ fn refused(r: st::Refusal) -> &'static str {
     match r {
         st::Refusal::Unknown => "unknown program",
         st::Refusal::Damaged => "its package on the disk is damaged",
+        st::Refusal::Newer => NEWER,
         _ => DISK,
     }
 }
