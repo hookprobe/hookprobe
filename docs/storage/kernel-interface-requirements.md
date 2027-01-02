@@ -28,6 +28,9 @@ drive in its own slot, which was measured under Linux (`docs/design/heqk-nanopi-
 boot chain, its PCIe controller, and then the NVMe driver that runs in QEMU today. By ADR 0064 A1 that port waits for H0, which is the operator's to change. The drive holds a Linux partition, so nothing
 writes to it without the operator's word. An 8 GB CM5 is needed only for K1 on a CM5.
 
+**Decided by the operator, 2027-01-02: an NVMe drive on the CM5 is not a viable option, because of its cost.** So no gate may wait for one. K2 on the CM5 is not pursued, and K3 on
+a real drive belongs to a board that has a slot of its own. H0 (ADR 0064) never asked for NVMe and is unchanged. What the CM5 stores on, its eMMC or a USB disk (K4), is open.
+
 ## 2. Block interface (K6), stated as behaviour
 
 Illustrative only; the form (rings, pages, synchronous or not) is yours.
