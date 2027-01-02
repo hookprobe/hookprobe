@@ -607,6 +607,10 @@ fn cut_off_anywhere() {
                             h.open_chapters();
                             opened.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         }
+                        if !power {
+                            // the same moment again, and the disk takes everything now: what failed is done, nobody has to wait for the next save
+                            h.work().unwrap_or_else(|e| panic!("place {at}, last {last}: still {e:?}"));
+                        }
                     });
                     assert!(cuts > 0);
                     at_the_end(&mut h);

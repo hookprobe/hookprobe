@@ -298,7 +298,8 @@ impl<'t> Keeper<'t> {
         P: Store + Shelf<Error = <P as Store>::Error>,
     {
         let wall = self.believed(up, wall, p.chapters.at());
-        if p.intake.due(up) {
+        // a save that failed is done again at once, due or not: a clearing and a round wait for it
+        if p.intake.due(up) || p.log.failed() {
             match p.log.save(p.place, p.intake, up) {
                 Ok(0) => {}
                 Ok(n) => return Ok(Did::Saved(n)),

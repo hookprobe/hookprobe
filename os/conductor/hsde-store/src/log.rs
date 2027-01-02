@@ -305,6 +305,11 @@ impl Log {
         self.at.opened
     }
 
+    /// The last save failed and has to be done again: until then no page is turned and nothing is cleared.
+    pub fn failed(&self) -> bool {
+        self.stale
+    }
+
     /// Never write over `page` or a later one: they are not kept anywhere else yet. Until the first call nothing is held.
     pub fn hold(&mut self, page: u64) {
         self.hold = page;
