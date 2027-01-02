@@ -31,6 +31,11 @@ writes to it without the operator's word. An 8 GB CM5 is needed only for K1 on a
 **Decided by the operator, 2027-01-02: an NVMe drive on the CM5 is not a viable option, because of its cost.** So no gate may wait for one. K2 on the CM5 is not pursued, and K3 on
 a real drive belongs to a board that has a slot of its own. H0 (ADR 0064) never asked for NVMe and is unchanged. What the CM5 stores on, its eMMC or a USB disk (K4), is open.
 
+**The operator, 2027-01-02: "m5 is the way forward for now."** So HPSF meets its first real NVMe drive on the NanoPi M5. `os/conductor/disk-proof` is the program for it: no
+operating system, the kernel's own NVMe driver, started by U-Boot. It reads only, unless someone types `ERASE` at its console. It passes in QEMU (reading, 1,000 commits, the
+emulator stopped at four moments, each followed by a whole volume; no write was lost there, so that is no power cut). **It has not run on the board.** It is not a port of heqk: what ADR 0064 A1 says about H0 and
+the RK3576 drivers stands until the operator changes it.
+
 ## 2. Block interface (K6), stated as behaviour
 
 Illustrative only; the form (rings, pages, synchronous or not) is yours.
