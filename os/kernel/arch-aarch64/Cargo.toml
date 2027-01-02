@@ -77,6 +77,7 @@ wifi-pmkid-noexpire = []
 wifi-pmkid-fix = []
 # BENCH ONLY: does this firmware run a second BSS (guest SSID)? mbss read-back/set + bsscfg:ssid create, logged.
 guestprobe = []
+m5 = [] # RESEARCH, never merged: NanoPi M5 (RK3576) console and GIC addresses, no virtio, PSCI by smc
 cm5 = [] # BCM2712 (Pi CM5) peripheral addresses instead of QEMU virt
 # BENCH only (kernel feature `cleanroom-drivers`): the rng200 leaf rewritten from permissively licensed references
 # (src/rng200_clean.rs). Without it `rng200` is the existing module and the image is byte-identical.

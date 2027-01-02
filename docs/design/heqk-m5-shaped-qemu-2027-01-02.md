@@ -46,3 +46,16 @@ It has the addresses of QEMU, and they are fixed in the source:
 | 1 to 7 | M5 shape, 4 × Cortex-A53 | to the end, 322 rows pass, 0 fail |
 | 1 to 8 | M5 shape, 8 × Cortex-A72 | to the end, 324 rows pass, 0 fail |
 | 1 to 8 | plain `virt`, 4 × Cortex-A72, entered at EL1 | to the end, 324 rows pass, 0 fail |
+
+## The M5's own addresses (kernel feature `m5`)
+
+`--features …,m5` takes the console at `0x2ad4_0000` (DW-APB 16550, 32-bit accesses, the settings of U-Boot kept), the GIC-400 at `0x2a70_1000` / `0x2a70_2000`, looks for no virtio device, leaves the bottom 2 MiB of RAM unmapped, and ends by PSCI `SYSTEM_RESET` over `smc`. Without the feature nothing changes.
+
+**How it was checked without a board.** QEMU's `virt` has its PCI window there: a read gives all ones, a write goes nowhere, and both can be logged (`-trace 'memory_region_ops_*'`). The text was put together from the log.
+
+- The text comes out whole, in 32-bit writes to the data register only, each after a read of the line status.
+- Found this way: the kernel asks QEMU's host for a test argument right after the MMU is on. That instruction is an illegal one on hardware, so **the M5 would have stopped there**. Left out under `m5`.
+- The firmware's reset works: with that fault the machine started again and again.
+- All eight cores come up and answer. Then `[P-smp-el0]` fails. Most likely because no GIC answers at that address, so no core can be interrupted. Only the board can show the rest.
+
+**Not shown:** the real UART and its clock, the real GIC, TF-A, U-Boot. Nothing ran on the board.

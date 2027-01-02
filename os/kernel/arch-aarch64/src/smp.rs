@@ -1450,10 +1450,14 @@ use heqk_worker::ring::{Consumer, Producer, Ring};
 /// The SGI used as the worker doorbell.
 pub const SGI_DOORBELL: u32 = 1;
 /// QEMU `virt` GICv2 bases (`smpboot` is refused with `cm5`; CM5 gets its own in S0b/S1 metal).
-#[cfg(not(feature = "cm5"))]
+#[cfg(not(any(feature = "cm5", feature = "m5")))]
 const GICD: usize = 0x0800_0000; // QEMU virt
-#[cfg(not(feature = "cm5"))]
+#[cfg(feature = "m5")]
+const GICD: usize = 0x2a70_1000; // RK3576 GIC-400
+#[cfg(not(any(feature = "cm5", feature = "m5")))]
 const GICC: usize = 0x0801_0000;
+#[cfg(feature = "m5")]
+const GICC: usize = 0x2a70_2000; // RK3576 GIC-400
 #[cfg(feature = "cm5")]
 const GICD: usize = 0x10_7FFF_9000; // BCM2712 GIC-400 (GICv2, same layout; see gic.rs)
 #[cfg(feature = "cm5")]

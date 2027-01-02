@@ -296,6 +296,13 @@ impl hal::Mmu for Mmu {
             write_volatile(l1.add(0), block_desc(0, ATTR_DEVICE, 0, AP_RW_EL1) | PXN | UXN);
         }
         self.build_wx_ram(RAM_BASE, 1); // GB1 (L1 slot 1) = W^X RAM
+        // The bottom 2 MiB are the firmware's: not mapped, so that no speculative read goes there.
+        #[cfg(feature = "m5")]
+        // SAFETY: slot 1 was just set to the L2 table built above, and translation is still off.
+        unsafe {
+            let l2 = (read_volatile(l1.add(1)) & 0x0000_FFFF_FFFF_F000) as *mut u64;
+            write_volatile(l2, 0);
+        }
     }
 
     fn enable(&self) {

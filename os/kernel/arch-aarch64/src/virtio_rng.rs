@@ -16,7 +16,7 @@ use core::sync::atomic::{fence, Ordering};
 
 const MMIO_BASE: usize = 0x0a00_0000;
 const MMIO_STRIDE: usize = 0x200;
-const MMIO_COUNT: usize = 32;
+const MMIO_COUNT: usize = if cfg!(feature = "m5") { 0 } else { 32 };
 const MAGIC: usize = 0x000;
 const DEVICE_ID: usize = 0x008;
 const DEV_FEAT: usize = 0x010;

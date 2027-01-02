@@ -23,8 +23,18 @@ pub fn exit(code: u32) -> ! {
     }
 }
 
+/// NanoPi M5: nobody takes a semihosting call there. Say the code and reset through the firmware.
+#[cfg(feature = "m5")]
+pub fn exit(code: u32) -> ! {
+    crate::_print(format_args!("\n[heqk-exit] code={}\n", code));
+    // SAFETY: PSCI SYSTEM_RESET; if it is refused, wait for good.
+    unsafe {
+        core::arch::asm!("msr daifset, #0xf", "smc #0", "1: wfe", "b 1b", in("x0") 0x8400_0009u64, options(noreturn, nostack));
+    }
+}
+
 /// Terminate the QEMU `virt` guest, surfacing `code` as the process exit status.
-#[cfg(not(feature = "smccc"))]
+#[cfg(not(any(feature = "smccc", feature = "m5")))]
 pub fn exit(code: u32) -> ! {
     // A64 semihosting call: op in x0, parameter block pointer in x1.
     let block = [ADP_STOPPED_APPLICATION_EXIT, code as u64];
@@ -42,6 +52,9 @@ pub fn exit(code: u32) -> ! {
 /// (`-semihosting-config enable=on,arg=...`). Used by a gate for a boot that must end in a crash.
 #[cfg(not(any(feature = "smccc", feature = "cm5")))]
 pub fn asked(want: &[u8]) -> bool {
+    if cfg!(feature = "m5") {
+        return false; // no debugger there: the instruction would be an illegal one
+    }
     let mut b = [0u8; 64];
     let block = [b.as_mut_ptr() as u64, b.len() as u64];
     let r: i64;

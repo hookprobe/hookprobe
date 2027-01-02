@@ -17,7 +17,7 @@ use hal::{BlockDev, BlockErr};
 
 const MMIO_BASE: usize = 0x0a00_0000;
 const MMIO_STRIDE: usize = 0x200;
-const MMIO_COUNT: usize = 32;
+const MMIO_COUNT: usize = if cfg!(feature = "m5") { 0 } else { 32 };
 
 // virtio-mmio registers (same layout as the net driver).
 const MAGIC: usize = 0x000;

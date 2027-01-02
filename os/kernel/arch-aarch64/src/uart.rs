@@ -19,8 +19,10 @@ use core::fmt;
 ///    The CM5 build prints every byte to BOTH.
 pub struct Pl011;
 
-#[cfg(not(feature = "cm5"))]
+#[cfg(not(any(feature = "cm5", feature = "m5")))]
 const UART0_BASE: usize = 0x0900_0000;
+#[cfg(feature = "m5")]
+const UART0_BASE: usize = 0x2ad4_0000; // RK3576 UART0, a DW-APB 16550; U-Boot has set it up
 #[cfg(feature = "cm5")]
 const UART0_BASE: usize = 0x1C_0003_0000; // RP1 UART0 — GPIO14/15 header (the FTDI)
 #[cfg(feature = "cm5")]
@@ -45,19 +47,42 @@ const FR_TXFF: u32 = 1 << 5; // transmit FIFO full
 #[cfg(feature = "cm5")]
 const FR_BUSY: u32 = 1 << 3; // UART busy transmitting
 
+/// Does the port take a byte now?
+#[cfg(not(feature = "m5"))]
+#[inline]
+unsafe fn room(base: usize) -> bool {
+    crate::mmio::r32(base + R_FR) & FR_TXFF == 0
+}
+#[cfg(not(feature = "m5"))]
+#[inline]
+unsafe fn send(base: usize, byte: u8) {
+    crate::mmio::w8(base + R_DR, byte);
+}
+// DW-APB: registers four bytes apart, 32-bit accesses only. LSR bit 5: the transmit holding register is empty.
+#[cfg(feature = "m5")]
+#[inline]
+unsafe fn room(base: usize) -> bool {
+    crate::mmio::r32(base + 0x14) & 1 << 5 != 0
+}
+#[cfg(feature = "m5")]
+#[inline]
+unsafe fn send(base: usize, byte: u8) {
+    crate::mmio::w32(base, byte as u32);
+}
+
 #[inline]
 fn put_base(base: usize, byte: u8) {
     unsafe {
         // Bounded spin: a dead UART reads FR as 0xFFFFFFFF forever — drop the
         // byte rather than hang the kernel.
         let mut spins = 0u32;
-        while crate::mmio::r32(base + R_FR) & FR_TXFF != 0 {
+        while !room(base) {
             spins += 1;
             if spins > 100_000 {
                 return;
             }
         }
-        crate::mmio::w8(base + R_DR, byte);
+        send(base, byte);
     }
 }
 
@@ -124,7 +149,7 @@ impl fmt::Write for Pl011 {
 ///
 /// Core 0 only. Every ring access runs with IRQs masked, so a print from an interrupt handler cannot tear it.
 pub mod defer {
-    use super::{put_base, FR_TXFF, R_DR, R_FR, UART0_BASE};
+    use super::{put_base, room, send, UART0_BASE};
 
     const N: usize = 16 * 1024;
     static mut RING: [u8; N] = [0; N];
@@ -174,8 +199,8 @@ pub mod defer {
             let mut n = 0;
             // SAFETY: core 0, IRQs masked; the UART is the console's (mapped device memory).
             unsafe {
-                while n < max && HEAD != TAIL && crate::mmio::r32(UART0_BASE + R_FR) & FR_TXFF == 0 {
-                    crate::mmio::w8(UART0_BASE + R_DR, RING[TAIL % N]);
+                while n < max && HEAD != TAIL && room(UART0_BASE) {
+                    send(UART0_BASE, RING[TAIL % N]);
                     TAIL = TAIL.wrapping_add(1);
                     n += 1;
                 }

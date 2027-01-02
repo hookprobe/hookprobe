@@ -266,6 +266,8 @@ stajoin = ["cm5"]
 # Build for real hardware (Raspberry Pi CM5 / BCM2712): switches peripheral
 # addresses + linker load address, and boots a minimal serial "hello" first.
 cm5 = ["arch-aarch64/cm5"]
+# RESEARCH, never merged: the NanoPi M5's addresses instead of QEMU virt's
+m5 = ["arch-aarch64/m5"]
 # ADR 0067 L0.1: read the CYW43455 vendor files from the boot partition (SHA-256 pinned, kernel::fwfiles)
 # instead of linking them into the image. Not in the shipping flavour until metal batch B1 passes.
 fwfiles = ["arch-aarch64/fwfiles"]

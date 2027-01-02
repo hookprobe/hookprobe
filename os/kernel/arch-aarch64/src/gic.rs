@@ -5,10 +5,14 @@
 
 use core::ptr::{read_volatile, write_volatile};
 
-#[cfg(not(feature = "cm5"))]
+#[cfg(not(any(feature = "cm5", feature = "m5")))]
 const GICD: usize = 0x0800_0000; // QEMU virt Distributor
-#[cfg(not(feature = "cm5"))]
+#[cfg(feature = "m5")]
+const GICD: usize = 0x2a70_1000; // RK3576 GIC-400
+#[cfg(not(any(feature = "cm5", feature = "m5")))]
 const GICC: usize = 0x0801_0000; // QEMU virt CPU interface
+#[cfg(feature = "m5")]
+const GICC: usize = 0x2a70_2000; // RK3576 GIC-400
 #[cfg(feature = "cm5")]
 const GICD: usize = 0x10_7FFF_9000; // BCM2712 GIC-400 Distributor
 #[cfg(feature = "cm5")]
