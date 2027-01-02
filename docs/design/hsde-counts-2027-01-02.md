@@ -56,7 +56,8 @@ An event has a kind, a clock, a start number, a running number, a time, a device
 - **A value that does not fit in 32 bits is not written.** It is counted as a loss, so an answer can say that a reading is missing. It is never
   cut to the largest number.
 - **What a counter rose below one unit is carried to the next hour** by the writer, so the sums stay right to one unit.
-- Gate g0 would check that no number is there twice and that none that was ever on `main` changes its meaning.
+- Gate g0 checks that no number is there twice and that none that was ever on `main` changes its kind, its unit or its parts
+  (`tools/factory/figures.py`).
 
 ## 3. How often, and what it costs
 
@@ -123,7 +124,7 @@ faults, as for the store's other parts.
 
 | Step | What | Whose |
 |---|---|---|
-| 1 | Numbers, stored units and parts in the list; the check in gate g0 | Conductor |
+| 1 | Numbers, stored units and parts in the list; the check in gate g0. **Done, 2 January 2027:** [`machine-figures.md`](machine-figures.md), "How a figure is kept over time" | Conductor |
 | 2 | The kind "figure" in `hsde-store`, with its refusals; its row in `hsde-trust` | Conductor |
 | 3 | A made-up year of figures in the store's year test: the size is measured, not estimated | Conductor |
 | 4 | From a list answer to the series that `capacity` reads | Conductor |

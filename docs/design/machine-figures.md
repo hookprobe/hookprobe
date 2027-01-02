@@ -27,6 +27,7 @@ counts (its accounts, its devices, its tunnels) is not described in this reposit
 | `not_on` | `["cloud"]` when the cloud image gives no value for it, and `note` says why |
 | `not_known` | What the answer looks like when the device cannot say |
 | `owner`, `why` | For `missing`: who could serve it, and what it would be good for |
+| `store` | How the figure is kept over time: its number, the unit it is stored in and its parts, or why it is not stored. See below |
 
 ## Served today
 
@@ -103,6 +104,51 @@ serve, and none is asked for here: this page only says that they are missing.
 | `signin.people_now` | It needs the sign-in of ADR 0092, which is in no image. Until then a device has one person |
 | `answer.read_at` | The time of the reading, in every answer that holds a figure. A count without its time looks like now. Only `GET /api/recoveries` carries a time today, and that one is the device's tick counter, not a date |
 
+## How a figure is kept over time
+
+The operator said yes on 2 January 2027 to one record an hour for each figure
+([the draft](hsde-counts-2027-01-02.md)). A record holds a number and not a name, and a value of 32 bits. So each entry has `store`,
+for served and for missing figures alike. **Nothing writes such a record yet.**
+
+| In `store` | Meaning |
+|---|---|
+| `number` | 1 to 65,535. The figure's number in a record. It is there once, and it is never used for another figure |
+| `unit` | The unit a value is stored in: `count`, `KiB`, `microseconds`, `seconds`, `per_thousand` or `yes_no` (1 or 0). Bytes are always stored in KiB: a level up to 4 TiB, a rise up to 4 TiB in an hour |
+| `parts` | For a figure with several values: each part's number (from 1) and its name. A figure without parts has part 0 in a record |
+| `parts_of` | The parts are a list in the kernel's source, in its order. The check reads that list: when the kernel adds a name, the gate is red until the figure has the part |
+| `each` | For parts that have no names, such as cores: part 1 is the first one, up to `most` |
+| `not` | In place of a unit: the figure is not stored, and why |
+| `note` | What of the answer is stored and what is left out |
+
+What the 17 entries say:
+
+| Figure | Number | Stored as | Parts |
+|---|---|---|---|
+| `machine.memory.total_bytes` | 1 | KiB | |
+| `machine.memory.used_bytes` | 2 | KiB | 1 the heap, 2 the frames. Their limits are not stored |
+| `machine.cores.found`, `machine.cores.running` | 3, 4 | count | |
+| `machine.cpu.part_us` | 5 | microseconds | The kernel's nine walled-off parts (`COMPONENTS`), 1 to 9 |
+| `machine.storage.used_bytes` | 6 | KiB | `used` only |
+| `machine.restarts` | 7 | **Not stored** | It is a text and two numbers. Every record carries the number of its start, so a restart shows there |
+| `machine.frames` | 8 | count | 1 seen, 2 passed on, 3 dropped. `hosts_active` is a level and is left out |
+| `signin.sessions_now` | 9 | count | |
+| `signin.events` | 10 | count | The kernel's seven kinds (`WHAT_NAMES`), 1 to 7 |
+| `machine.cpu.busy_share` | 11 | per_thousand | Each core, 256 at most |
+| `machine.uptime_s` | 12 | seconds | |
+| `visitors.now` | 13 | count | |
+| `visitors.turned_away` | 14 | count | 1 no place, 2 too many new ones |
+| `tunnel.up` | 15 | yes_no | The yes or no only. Handshakes and records are counters and need a figure of their own |
+| `signin.people_now` | 16 | count | |
+| `answer.read_at` | 17 | **Not stored** | Every record carries its own time |
+
+**What stays for ever, once it is on `main`:** a figure's number, its kind and its stored unit; a part's number; and no name moves to
+another number. A name may be corrected, and figures and parts may be added. Gate g0 compares the list with the one at the common commit
+with `main` and is red otherwise. Where git cannot give that commit, the check says that nothing was compared and is not red for it.
+
+**Not decided by this:** whether the limits of the two memory stores and the total of the data volume should be stored too. They
+change only with a new image or a new disk, and the answer of the day gives them. Leaving them out can be changed later; a number
+given once cannot be taken back.
+
 ## Rules for every figure
 
 1. **A count, never a list.** No address, no name of a person, no name of a device. `signin.events` takes the totals
@@ -112,7 +158,8 @@ serve, and none is asked for here: this page only says that they are missing.
 3. **"Not known" is said, not guessed, and it is never 0.** In Mission Control, as the brand session proposes: before
    the device has answered, "Checking…" and a dash in place of the number; when the answer does not hold the figure,
    "Not reported"; when nobody counts it, no row at all. A report or a document says "not measured".
-4. **A renamed key is a change of this list,** in the same pull request as the kernel's change.
+4. **A renamed key is a change of this list,** in the same pull request as the kernel's change. So is a new name in a kernel list
+   that a figure's parts come from.
 5. **A figure that is only in some builds says so.** `machine.storage.used_bytes` is null in the cloud image, which is
    built without the feature `appersist`.
 6. **A figure carries the time of its reading.** Whoever keeps a figure keeps that time with it.

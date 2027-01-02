@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "status": "in use",
-  "about": "What one heqk machine says about itself, under one name each. docs/design/machine-figures.md explains it. Gate g0 checks it: tools/factory/figures.py.",
+  "about": "What one heqk machine says about itself, under one name each, and how each figure is kept over time: its number, the unit it is stored in and its parts. docs/design/machine-figures.md explains it. Gate g0 checks it: tools/factory/figures.py.",
   "figures": [
     {
       "name": "machine.memory.total_bytes",
@@ -23,7 +23,11 @@
       "note": "It comes from the device tree. Asked on the model of an Oracle machine on 2 January 2027, which describes itself by ACPI: the answer has no `hardware` object there.",
       "not_on": [
         "cloud"
-      ]
+      ],
+      "store": {
+        "number": 1,
+        "unit": "KiB"
+      }
     },
     {
       "name": "machine.memory.used_bytes",
@@ -45,7 +49,22 @@
         }
       ],
       "not_known": "no `memory` object in the answer",
-      "note": "heqk's own two stores, not all of the machine's memory. The heap gives nothing back, so its number only goes up until the next start. On the model it stayed the same in two runs with 13 sign-ins each and 1,160 requests in all, so it says little about load of that kind."
+      "note": "heqk's own two stores, not all of the machine's memory. The heap gives nothing back, so its number only goes up until the next start. On the model it stayed the same in two runs with 13 sign-ins each and 1,160 requests in all, so it says little about load of that kind.",
+      "store": {
+        "number": 2,
+        "unit": "KiB",
+        "parts": [
+          {
+            "number": 1,
+            "name": "heap_used"
+          },
+          {
+            "number": 2,
+            "name": "frames_used"
+          }
+        ],
+        "note": "The two stores apart. Their limits (`heap_cap`, `frames_cap`) are not stored: they change only with a new image. `pressure_pct` follows from the four."
+      }
     },
     {
       "name": "machine.cores.found",
@@ -66,7 +85,11 @@
       "note": "It comes from the device tree. Asked on the model of an Oracle machine on 2 January 2027, which describes itself by ACPI: the answer has no `hardware` object there.",
       "not_on": [
         "cloud"
-      ]
+      ],
+      "store": {
+        "number": 3,
+        "unit": "count"
+      }
     },
     {
       "name": "machine.cores.running",
@@ -87,7 +110,11 @@
       "note": "It comes from the device tree. Asked on the model of an Oracle machine on 2 January 2027, which describes itself by ACPI: the answer has no `hardware` object there. The cloud image works on one core, whatever the machine has.",
       "not_on": [
         "cloud"
-      ]
+      ],
+      "store": {
+        "number": 4,
+        "unit": "count"
+      }
     },
     {
       "name": "machine.cpu.part_us",
@@ -110,7 +137,54 @@
         }
       ],
       "not_known": "the part is not in the list",
-      "note": "The walled-off parts only. It is not the use of the whole machine."
+      "note": "The walled-off parts only. It is not the use of the whole machine.",
+      "store": {
+        "number": 5,
+        "unit": "microseconds",
+        "parts": [
+          {
+            "number": 1,
+            "name": "el0-wifi"
+          },
+          {
+            "number": 2,
+            "name": "el0-wpa"
+          },
+          {
+            "number": 3,
+            "name": "el0-tlshost"
+          },
+          {
+            "number": 4,
+            "name": "el0-lansvc"
+          },
+          {
+            "number": 5,
+            "name": "el0-hsh"
+          },
+          {
+            "number": 6,
+            "name": "wifi"
+          },
+          {
+            "number": 7,
+            "name": "el0-neuro"
+          },
+          {
+            "number": 8,
+            "name": "other"
+          },
+          {
+            "number": 9,
+            "name": "el0-harness"
+          }
+        ],
+        "parts_of": {
+          "file": "os/kernel/hal/src/superv.rs",
+          "list": "COMPONENTS"
+        },
+        "note": "`last_us` of each reading. A part's number is its place in the kernel's list plus 1; that list only grows at its end. `wifi` and `other` have a number and no reading today."
+      }
     },
     {
       "name": "machine.storage.used_bytes",
@@ -132,7 +206,12 @@
       "note": "Null in a build without the feature `appersist`. The cloud image is built without it.",
       "not_on": [
         "cloud"
-      ]
+      ],
+      "store": {
+        "number": 6,
+        "unit": "KiB",
+        "note": "`used` only. `total` is not stored."
+      }
     },
     {
       "name": "machine.restarts",
@@ -149,7 +228,11 @@
           ]
         }
       ],
-      "not_known": "`last_crash` is null"
+      "not_known": "`last_crash` is null",
+      "store": {
+        "number": 7,
+        "not": "It is not one number: a text about the last crash, and two numbers about waiting. Every record carries the number of the start it was written in, so a restart shows as a new start number."
+      }
     },
     {
       "name": "machine.frames",
@@ -169,7 +252,26 @@
         }
       ],
       "not_known": "never: 0 at the start",
-      "note": "Counted for a home device. What it means on a cloud machine has not been looked at."
+      "note": "Counted for a home device. What it means on a cloud machine has not been looked at.",
+      "store": {
+        "number": 8,
+        "unit": "count",
+        "parts": [
+          {
+            "number": 1,
+            "name": "seen"
+          },
+          {
+            "number": 2,
+            "name": "forwarded"
+          },
+          {
+            "number": 3,
+            "name": "dropped"
+          }
+        ],
+        "note": "`hosts_active` is a level and not a counter, so it is not stored under this figure."
+      }
     },
     {
       "name": "signin.sessions_now",
@@ -186,7 +288,11 @@
         }
       ],
       "not_known": "never",
-      "note": "Sessions, not people. A device has one person today, the owner. Never more than 8: a ninth sign-in puts the oldest session out, the number stays 8, and no count says that it happened."
+      "note": "Sessions, not people. A device has one person today, the owner. Never more than 8: a ninth sign-in puts the oldest session out, the number stays 8, and no count says that it happened.",
+      "store": {
+        "number": 9,
+        "unit": "count"
+      }
     },
     {
       "name": "signin.events",
@@ -204,7 +310,45 @@
         }
       ],
       "not_known": "never: 0 at the start",
-      "note": "The kinds are `WHAT_NAMES` in os/kernel/hal/src/access.rs. Kept in memory, so a restart begins at 0. Take the totals only: the rows beside them hold addresses."
+      "note": "The kinds are `WHAT_NAMES` in os/kernel/hal/src/access.rs. Kept in memory, so a restart begins at 0. Take the totals only: the rows beside them hold addresses.",
+      "store": {
+        "number": 10,
+        "unit": "count",
+        "parts": [
+          {
+            "number": 1,
+            "name": "signed_in"
+          },
+          {
+            "number": 2,
+            "name": "signed_out"
+          },
+          {
+            "number": 3,
+            "name": "session_moved"
+          },
+          {
+            "number": 4,
+            "name": "key_refused"
+          },
+          {
+            "number": 5,
+            "name": "slowed_down"
+          },
+          {
+            "number": 6,
+            "name": "denied"
+          },
+          {
+            "number": 7,
+            "name": "changed"
+          }
+        ],
+        "parts_of": {
+          "file": "os/kernel/hal/src/access.rs",
+          "list": "WHAT_NAMES"
+        }
+      }
     },
     {
       "name": "machine.cpu.busy_share",
@@ -212,7 +356,15 @@
       "kind": "level",
       "state": "missing",
       "owner": "kernel",
-      "why": "Only the walled-off parts are measured. Nothing says how busy the machine is as a whole."
+      "why": "Only the walled-off parts are measured. Nothing says how busy the machine is as a whole.",
+      "store": {
+        "number": 11,
+        "unit": "per_thousand",
+        "each": {
+          "what": "core",
+          "most": 256
+        }
+      }
     },
     {
       "name": "machine.uptime_s",
@@ -220,7 +372,11 @@
       "kind": "level",
       "state": "missing",
       "owner": "kernel",
-      "why": "Every counter here begins at 0 with a start, so whoever reads two of them needs to know that a start lay between."
+      "why": "Every counter here begins at 0 with a start, so whoever reads two of them needs to know that a start lay between.",
+      "store": {
+        "number": 12,
+        "unit": "seconds"
+      }
     },
     {
       "name": "visitors.now",
@@ -228,7 +384,11 @@
       "kind": "level",
       "state": "missing",
       "owner": "kernel",
-      "why": "The door of a public website has limits (os/kernel/kernel/src/mcserve/doors.rs) and counts nothing."
+      "why": "The door of a public website has limits (os/kernel/kernel/src/mcserve/doors.rs) and counts nothing.",
+      "store": {
+        "number": 13,
+        "unit": "count"
+      }
     },
     {
       "name": "visitors.turned_away",
@@ -236,7 +396,21 @@
       "kind": "counter",
       "state": "missing",
       "owner": "kernel",
-      "why": "This is the figure that says a website needs more room. A count only, never an address (ADR 0089 A8.1). The two reasons mean different things, so they are counted apart."
+      "why": "This is the figure that says a website needs more room. A count only, never an address (ADR 0089 A8.1). The two reasons mean different things, so they are counted apart.",
+      "store": {
+        "number": 14,
+        "unit": "count",
+        "parts": [
+          {
+            "number": 1,
+            "name": "no_place"
+          },
+          {
+            "number": 2,
+            "name": "too_many_new"
+          }
+        ]
+      }
     },
     {
       "name": "tunnel.up",
@@ -244,7 +418,12 @@
       "kind": "level",
       "state": "missing",
       "owner": "kernel",
-      "why": "The device knows it (`status` in os/kernel/kernel/src/g19.rs) and no answer shows it."
+      "why": "The device knows it (`status` in os/kernel/kernel/src/g19.rs) and no answer shows it.",
+      "store": {
+        "number": 15,
+        "unit": "yes_no",
+        "note": "Only the yes or no. Handshakes and records are counters and need a figure of their own before they can be stored."
+      }
     },
     {
       "name": "signin.people_now",
@@ -252,7 +431,11 @@
       "kind": "level",
       "state": "missing",
       "owner": "kernel",
-      "why": "It needs the sign-in of ADR 0092, which is in no image."
+      "why": "It needs the sign-in of ADR 0092, which is in no image.",
+      "store": {
+        "number": 16,
+        "unit": "count"
+      }
     },
     {
       "name": "answer.read_at",
@@ -260,7 +443,11 @@
       "kind": "level",
       "state": "missing",
       "owner": "kernel",
-      "why": "A count without its time looks like now. Only GET /api/recoveries carries a time today (`now_ms`, the device's tick counter in milliseconds, which is not a date). The mark that says whether the clock is set is there already: `clock` in GET /api/health (\"unsynced\" on the model)."
+      "why": "A count without its time looks like now. Only GET /api/recoveries carries a time today (`now_ms`, the device's tick counter in milliseconds, which is not a date). The mark that says whether the clock is set is there already: `clock` in GET /api/health (\"unsynced\" on the model).",
+      "store": {
+        "number": 17,
+        "not": "It is the time of a reading, and every record carries its own time and the clock it came from."
+      }
     }
   ]
 }
