@@ -311,9 +311,13 @@ class Owner:
         u = self.post("/api/site/begin", f"size={len(b)}&generation={generation}&owner_key={self.key}")
         if not u["ok"]:
             return u["refused"]
-        for at in range(0, len(b), u["chunk_max"]):
-            r = self.post(f"/api/site/chunk?id={u['id']}&off={at}", b[at:at + u["chunk_max"]])
+        # of every second one the pieces come backwards, as many at a time as the device takes before their turn
+        ahead, most = 1 if generation % 2 else u["ahead"], u["chunk_max"]
+        pieces = range(0, len(b), most)
+        for at in (at for n in range(0, len(pieces), ahead) for at in reversed(pieces[n:n + ahead])):
+            r = self.post(f"/api/site/chunk?id={u['id']}&off={at}", b[at:at + most])
             assert r["ok"], r
+        assert self.post(f"/api/site/chunk?id={u['id']}&off=0", b[:most]) == {"ok": True, "received": len(b)}, "a piece whose answer was lost, sent again"
         r = self.post("/api/site/finish", f"id={u['id']}")
         assert r["ok"], r
         for _ in range(100):

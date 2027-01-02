@@ -4,7 +4,7 @@
  * (`/api/site`, kernel `siteapi.rs`; ADR 0097).
  *
  *   begin    size + generation + device password    (re-authentication)
- *   chunk    raw bytes in order, ?id=&off=           (bound to the upload, the session and the offset)
+ *   chunk    raw bytes, ?id=&off=                    (bound to the upload, the session and the offset; several at a time if the device says `ahead`)
  *   finish   the device checks the sums, both signatures and every page, and shows it without a restart
  *
  * The file is the signed package (`websiteFile.ts`). Nothing here is trusted: the signatures on the device decide. A device without `/api/site` shows nothing of this.
@@ -37,10 +37,12 @@ export const [siteSaid, setSiteSaid] = createSignal<{ ok: boolean; text: string 
 
 /** What is said as it stands; any other error is the connection's. */
 class Told extends Error {}
-interface Resp { ok: boolean; refused?: string; id?: string; chunk_max?: number; received?: number }
+interface Resp { ok: boolean; refused?: string; id?: string; chunk_max?: number; ahead?: number; received?: number }
 const pause = (ms: number): Promise<void> => new Promise((r) => { setTimeout(r, ms); });
 /** So often in a row the device may not answer before this gives up. */
 const TRIES = 8;
+/** So many pieces at a time: a browser has six connections to a device, and one stays free for the pages. */
+const LANES = 5;
 
 /** Ask again while the device does not answer; any other failure is said at once. */
 async function patient<T>(ask: () => Promise<T>): Promise<T> {
@@ -57,18 +59,36 @@ async function send(b: Uint8Array, generation: bigint, key: string): Promise<voi
   if (!begun.ok || !begun.id) throw new Told(begun.refused === 're-authentication failed' ? 'The device password is wrong. Nothing changed.' : `The device refused it: ${begun.refused}`);
   const most = begun.chunk_max ?? 2048;
   const { csrf } = await fetchJson<{ csrf: string }>('/api/session');
-  for (let off = 0; off < b.length;) {
-    setSiteSent(Math.floor((off / b.length) * 100));
-    const r = await fetch(`/api/site/chunk?id=${begun.id}&off=${off}`, { method: 'POST', credentials: 'same-origin', headers: { 'X-HQ-CSRF': csrf, 'content-type': 'application/octet-stream' }, body: b.slice(off, off + most) }).catch(() => null);
-    const j = r && (await r.json().catch(() => null)) as Resp | null;
-    if (j?.ok && typeof j.received === 'number' && j.received > off) { off = j.received; continue; }
-    if (j && !j.ok) throw new Told(`The device refused it: ${j.refused}`);
-    // no answer: the piece may have arrived or not, and the device knows how much it has
-    const c = (await patient(() => fetchJson<WebsiteView>('/api/site'))).coming;
-    if (!c || c.checking || c.size !== b.length || typeof c.received !== 'number') throw new Told('The device no longer has the part that was sent. Begin again.');
-    off = c.received;
-    await pause(1000);
-  }
+  // a device that does not say `ahead` takes one piece after the other
+  const ahead = begun.ahead ?? 1;
+  let next = 0, has = 0, over = false;
+  const arrived = (n: number): void => { has = Math.max(has, n); setSiteSent(Math.floor((has / b.length) * 100)); };
+  const piece = async (off: number): Promise<void> => {
+    const part = b.slice(off, off + most);
+    while (!over) {
+      const r = await fetch(`/api/site/chunk?id=${begun.id}&off=${off}`, { method: 'POST', credentials: 'same-origin', headers: { 'X-HQ-CSRF': csrf, 'content-type': 'application/octet-stream' }, body: part }).catch(() => null);
+      const j = r && (await r.json().catch(() => null)) as Resp | null;
+      if (j?.ok && typeof j.received === 'number') return arrived(j.received);
+      if (j && !j.ok) throw new Told(`The device refused it: ${j.refused}`);
+      // no answer: the piece may have arrived or not, and the device knows how much it has
+      const c = (await patient(() => fetchJson<WebsiteView>('/api/site'))).coming;
+      if (!c || c.checking || c.size !== b.length || typeof c.received !== 'number') throw new Told('The device no longer has the part that was sent. Begin again.');
+      arrived(c.received);
+      if (off + part.length <= has) return;
+      await pause(1000);
+    }
+  };
+  const lane = async (): Promise<void> => {
+    try {
+      while (!over && next < b.length) {
+        if (next >= has + ahead * most) { await pause(20); continue; } // one piece is late: the device keeps no more than `ahead` of the others
+        const off = next;
+        next += most;
+        await piece(off);
+      }
+    } catch (e) { over = true; throw e; }
+  };
+  await Promise.all(Array.from({ length: Math.min(ahead, LANES) }, lane));
   setSiteSent(100);
   setSiteStep('check');
   for (let n = 1; ; n++) {

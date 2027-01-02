@@ -42,6 +42,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing, clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::arithmetic_side_effects)]
 
+pub mod early;
 pub mod exchange;
 pub mod form;
 mod http;

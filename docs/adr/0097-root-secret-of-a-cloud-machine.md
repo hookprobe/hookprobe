@@ -2,8 +2,8 @@
 # ADR 0097 — The root secret of a cloud machine lives on its own disk
 
 **Status:** 🟡 **Proposed 2026-12-29.** The operator decided the place of the secret (D1) and the way of the first certificate (D5) the same day. The rest is the
-kernel session's proposal. Built the same night and tested in QEMU (below); not yet run on a real A1.
-**Amended 2027-01-01** (A1, operator): what a machine has to keep lies on a second disk. Built the same day and tested in QEMU; not yet run on a real A1.
+kernel session's proposal. Built the same night and tested in QEMU, and on a real A1 on 2027-01-01 (below).
+**Amended 2027-01-01** (A1, operator): what a machine has to keep lies on a second disk. Built the same day, tested in QEMU, and on a real A1 on 2027-01-01 and 2027-01-02 (below).
 **Extends:** [0051](0051-mission-control-https.md) D3 (the TLS key comes from the device's root secret and is never stored) and
 [0068](0068-heqk-x86-64-port-boot-trust-entropy-isolation.md) D3 (a cloud machine without a vTPM). **Keeps:** no account and no cloud service is needed.
 
@@ -179,11 +179,12 @@ behind them lie a table and two halves of 32 MiB.
 
 - **Who may:** a signed-in owner, from Mission Control's own page, who gives the owner key once more at the beginning. That is not enough to show anything: both signatures have to be right, and no machine
   has the key for them. So somebody who takes over Mission Control cannot change the website, only fill the half of the disk that nobody sees.
-- **Nothing of it is kept in memory.** Each piece (2 KiB at most, in order) goes to that half. One upload at a time; a new beginning gives the last one up and says so. While one is being checked, none can begin.
+- **Nothing of it is kept in memory but a few pieces.** Each (2 KiB at most) goes to that half, in order. Up to eight may come before their turn, so a browser can send over several connections at
+  a time: one after the other, 14.5 MB took 273 s on a real A1, one way there and back (33 ms) for each piece. One upload at a time; a new beginning gives the last one up and says so. While one is being checked, none can begin.
 - **The old website stays until the new one is proven,** and for good if anything is wrong with the new one. `GET /api/site` says how the last one ended, in words for people.
 - **A page on its way arrives,** also when the website changes meanwhile. The new website has proved itself when one of its pages has gone out whole.
-- **heqk goes on answering while it checks:** the front and both signatures in one turn, then 16 KiB of the pages in each. The console says how long all of it took and the longest turn. Not measured on a
-  real A1. At a start the whole package is checked before anybody is answered.
+- **heqk goes on answering while it checks:** the front and both signatures in one turn, then 16 KiB of the pages in each. The console says how long all of it took and the longest turn: on a
+  real A1 (2027-01-02, 14.5 MB, 1,241 addresses) 0.9 s in all and 33 ms. At a start the whole package is checked before anybody is answered.
 - Mission Control has a page for it (Website). Not built: a right for a program to bring articles (ADR 0095).
 
 **Open, for the kernel session:**
@@ -205,9 +206,16 @@ drew its secret, gave a request that OpenSSL accepts, refused a certificate for 
 stop, and with the system disk of the later image: the same key and the same certificate, and nobody typed anything. Not tried there: a power cut while the disk is laid out, a certificate
 from Cloudflare, two data disks.
 
+**With a website, on a real A1** (2027-01-02, with the operator's yes; image of commit `07d0ecded`, 20 minutes). A package with two websites, 14.5 MB, signed with the operator's own key. With a new
+system disk the machine was the same, and nobody typed anything. All 1,241 addresses came byte for byte as signed, each under its own name, in 20 s, and again after a hard stop. 64 visitors and 40 silent
+connections: the owner was in after 1.3 s. Behind 64 visitors who take a page slowly the next one waited 0.3 s. A change of the website while it ran: a visitor read 1,028 pages meanwhile, and none was
+missing; 3,595 pages of memory in use after it, as many after a package that was refused, none lost. A package signed with another key was refused. A restart took the website away for 21 s. Not tried
+there: a proxy in front, a certificate from Cloudflare, heqk updated over the network, several good changes in a row, the pieces over several connections.
+
 ## A2. Messages from a form on the website (software factory and kernel session, 2027-01-01)
 
-**State:** built for the image of a cloud machine (`visitors`), and tested in the emulator of that machine only. It has not run on a real one.
+**State:** built for the image of a cloud machine (`visitors`), and tested in the emulator of that machine. On a real A1 (2027-01-02): no form before there is a key, a message read word for word by the
+owner and by no other session, the sixth in an hour from one sender refused and another sender not, all of them there after a restart and after a hard stop. The key took 25 s to make.
 
 A visitor can write to the owner of the website. heqk sends no e-mail: the messages lie on the machine, and only the owner key opens them in Mission Control.
 

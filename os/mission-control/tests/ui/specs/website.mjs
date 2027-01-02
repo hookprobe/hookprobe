@@ -11,7 +11,7 @@ export default async function (t) {
   const { page, ok, go, vis, seen } = t;
   const json = (b, s = 200) => ({ status: s, contentType: 'application/json', body: JSON.stringify(b) });
   const ID = '00000000000000ab';
-  let site = null, got = [], begun = null, drop = 0, end = null, key = '', looks = 0;
+  let site = null, got = [], begun = null, drop = 0, end = null, key = '', looks = 0, ahead, early = new Map(), most = 0, now = 0, late = -1;
   await page.route('**/api/**', async (r) => {
     const u = new URL(r.request().url()), q = r.request();
     if (u.pathname === '/api/health') return r.fulfill(json({ substrate: 'heqk', mode: 'standalone' }));
@@ -21,16 +21,21 @@ export default async function (t) {
       return r.fulfill(json(site));
     }
     if (u.pathname === '/api/site/begin') {
-      begun = new URLSearchParams(q.postData() ?? ''); got = []; looks = 0;
+      begun = new URLSearchParams(q.postData() ?? ''); got = []; looks = 0; early = new Map(); most = now = 0;
       if (begun.get('owner_key') !== key) return r.fulfill(json({ ok: false, refused: 're-authentication failed' }, 403));
       site = { ...site, coming: { generation: Number(begun.get('generation')), size: SIZE, received: 0, checking: false } };
-      return r.fulfill(json({ ok: true, id: ID, chunk_max: 2048, replaced: false }));
+      return r.fulfill(json({ ok: true, id: ID, chunk_max: 2048, ahead, replaced: false }));
     }
     if (u.pathname === '/api/site/chunk') {
-      const have = got.reduce((n, b) => n + b.length, 0);
-      if (u.searchParams.get('id') !== ID || Number(u.searchParams.get('off')) !== have || q.headers()['x-hq-csrf'] !== 'c') return r.fulfill(json({ ok: false, refused: 'this piece is not the next one' }, 409));
-      got.push(q.postDataBuffer());
-      const received = have + q.postDataBuffer().length;
+      const sum = () => got.reduce((n, b) => n + b.length, 0), off = Number(u.searchParams.get('off'));
+      most = Math.max(most, ++now);
+      if (off === late) await new Promise((f) => { setTimeout(f, 400); }); // the others overtake this one
+      now--;
+      const have = sum(), b = q.postDataBuffer(), again = ahead && off + b.length <= have;
+      if (u.searchParams.get('id') !== ID || q.headers()['x-hq-csrf'] !== 'c' || (off !== have && !again && !(ahead && off > have && off < have + ahead * 2048))) return r.fulfill(json({ ok: false, refused: 'this piece is not the next one' }, 409));
+      if (!again) early.set(off, b);
+      while (early.has(sum())) { const at = sum(); got.push(early.get(at)); early.delete(at); }
+      const received = sum();
       site.coming = { ...site.coming, received };
       if (drop-- === 1) return r.abort('connectionreset'); // it arrived, and its answer is lost
       return r.fulfill(json({ ok: true, received }));
@@ -63,13 +68,20 @@ export default async function (t) {
   await button.click(); await t.approve({ key });
   await page.locator('text=Generation 4 is checked, and visitors see it now.').waitFor({ timeout: 15000 });
   ok(begun.get('generation') === '4' && begun.get('size') === String(SIZE) && Buffer.concat(got).equals(file(4).buffer), 'every byte arrives once and in order, also when the answer to one piece is lost');
+  ok(most === 1, `a device that takes one piece after the other gets no more at a time (${most})`);
+
+  [ahead, drop, late] = [8, 3, 2048];
+  await input.setInputFiles(file(6));
+  await button.click(); await t.approve({ key });
+  await page.locator('text=Generation 6 is checked, and visitors see it now.').waitFor({ timeout: 15000 });
+  ok(most > 2 && most <= 5 && Buffer.concat(got).equals(file(6).buffer), `one that takes eight gets several at a time (${most}), and every byte once, when one is late and one answer is lost`);
   ok(await vis(page.locator('p:text-is("Generation 4")')), 'the new generation stands at the top');
 
   end = 'it is not signed with the key for websites';
-  await input.setInputFiles(file(5));
+  await input.setInputFiles(file(7));
   await button.click(); await t.approve({ key });
   await page.locator(`text=The device did not accept it: ${end}. Visitors still see the website from before.`).waitFor({ timeout: 15000 });
-  ok(await vis(page.locator('p:text-is("Generation 4")')), 'refused after the check: the device says why, and the one from before stays');
+  ok(await vis(page.locator('p:text-is("Generation 6")')), 'refused after the check: the device says why, and the one from before stays');
 
   site = { ...site, available: false };
   await go('/admin/identity', 1200); await nav.click();
