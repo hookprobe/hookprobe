@@ -555,6 +555,15 @@ mod tests {
     }
 
     #[test]
+    fn a_time_is_that_of_the_sample_a_channels_output_lies_on() {
+        // 50 samples in for one out, averaged over 96 four times: 190 samples of delay
+        let setup = channel::Setup { sample_rate_hz: 2_400_000, offset_hz: 0, spacing_hz: 25_000, output_hz: 48_000, gain_bits: 0 };
+        let channel = Box::new(channel::Channel::<LONGEST>::new(setup).unwrap());
+        // the 100th sample out was made when sample 4999 had come in, and lies 190 before it
+        assert_eq!([99, 4, 3, 0].map(|last| sample_in(&channel, last)), [4_999 - 190, 249 - 190, 199 - 190, 0]);
+    }
+
+    #[test]
     fn what_a_recording_covers_follows_from_what_is_stated_for_it() {
         let hears = |centre: u64, rate: u32| Listener::new(capture(Format::I8, centre, rate), None).map(|l| l.hears());
         assert_eq!(hears(162_000_000, 2_400_000), Some((false, [true, true])));
