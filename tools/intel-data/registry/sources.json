@@ -434,17 +434,17 @@
    "sensitivity": "low",
    "access": "public_download",
    "collaboration_route": null,
-   "recommended_use": "candidate for Shield's first list, with credit",
+   "recommended_use": "Shield's free list (tools/shield-lists), chosen for the first product 2027-01-02; credit in credits.txt",
    "collections": [],
    "priority": 3,
    "acquisition": null,
-   "verified_on": "2026-12-28",
+   "verified_on": "2027-01-02",
    "verification_status": "verified",
    "evidence": [
     "https://github.com/AdAway/adaway.github.io",
     "https://raw.githubusercontent.com/AdAway/adaway.github.io/master/hosts.txt"
    ],
-   "notes": "CC BY 3.0 by the header of the file itself; the repository's website is GPL. Acquired 2026-12-28 by Neuro (operator: \"Yes, free lists\"), copies of 2025-12 (commit 7b5368f0, SHA-256 8c925c37a5eaa5e1c582c76e12301797861addee5ad0fa0e6e46c9dd0136fe55) and of that day (40757f16, ab12df220d2c20e659b66e65f8a015cb4c6eafa863d7312c605d7efefbe93d55), hashed by intel-data, equal. Doc 133 taught a name model with the old copy, in memory only, not saved."
+   "notes": "CC BY 3.0 by the header of the file itself; the repository's website is GPL. Acquired 2026-12-28 by Neuro (operator: \"Yes, free lists\"), copies of 2025-12 (commit 7b5368f0, SHA-256 8c925c37a5eaa5e1c582c76e12301797861addee5ad0fa0e6e46c9dd0136fe55) and of that day (40757f16, ab12df220d2c20e659b66e65f8a015cb4c6eafa863d7312c605d7efefbe93d55), hashed by intel-data, equal. Doc 133 taught a name model with the old copy, in memory only, not saved. Terms read again 2027-01-02: LICENSE.md, changed 2026-12-15, now says 'The blocklist has its own CC BY 3.0 license'. One of five sources of the free list that the operator chose for the first product (2027-01-02, in the Neuro session: \"Yes, that list\"); no lawyer has looked at it."
   },
   {
    "id": "adguard-cname-trackers",
@@ -487,12 +487,12 @@
    "collections": [],
    "priority": 3,
    "acquisition": null,
-   "verified_on": "2026-12-28",
+   "verified_on": "2027-01-02",
    "verification_status": "verified",
    "evidence": [
     "https://github.com/AdguardTeam/cname-trackers"
    ],
-   "notes": "MIT (licence file, 'Copyright 2021 Adguard Software Ltd'). By the README the names come from AdGuard DNS itself; no other list is named as an input. The README warns that blocking the 'clickthroughs' and 'microsites' groups can break pages: take 'ads' and 'trackers' first. Acquired 2026-12-28 by Neuro (operator: \"Yes, free lists\"): ads, SHA-256 37cd35607c4673f54b743726a64725b3a5e083f3eb559ab9d5fcbf75bb14feed, and trackers, 327011aaa009e42f87332297589c5cbdfbe9b30bd4beeca7722a921af4b67c6d (Neuro's sums)."
+   "notes": "MIT (licence file, 'Copyright 2021 Adguard Software Ltd'). By the README the names come from AdGuard DNS itself; no other list is named as an input. The README warns that blocking the 'clickthroughs' and 'microsites' groups can break pages: take 'ads' and 'trackers' first. Acquired 2026-12-28 by Neuro (operator: \"Yes, free lists\"): ads, SHA-256 37cd35607c4673f54b743726a64725b3a5e083f3eb559ab9d5fcbf75bb14feed, and trackers, 327011aaa009e42f87332297589c5cbdfbe9b30bd4beeca7722a921af4b67c6d (Neuro's sums). Terms read again 2027-01-02: unchanged. The product uses combined_original_trackers_justdomains.txt, whose header says it is for software that can follow CNAME records. One of five sources of the free list that the operator chose for the first product (2027-01-02, in the Neuro session: \"Yes, that list\"); no lawyer has looked at it."
   },
   {
    "id": "adguard-dns-filter",
@@ -5582,6 +5582,56 @@
    "notes": "Visitor addresses and request bodies are personal data or may hold it, so sensitivity is high; personal_data says payloads; raw visitor addresses are in the logs too. training_use and redistribution are no by policy, not by licence. The gate answers for the licence only. No legal review. READ 2026-12-27 by Neuro with web rules v5 and v6, without a pre-registration, so both logs are development data. The operator gave Neuro access to the logs in the Neuro session that day. HELD-OUT, planned: the access log of the same server for at least 7 days that start after doc 117 is merged; nobody opens it before the one run of doc 117 section 5. Sealed in advance in sealed.json. Names of attack targets that also occur in the logs (two back-door names, WordPress API paths) are used in the rules and tests; they are attack tools' own strings. Customers: on 2026-12-27 the operator was asked in the Neuro session \"Do your customers' terms allow using their web requests to improve our security rules?\" and answered \"Yes, they do\". Neither Neuro nor intel-data has read the terms. The answer covers improving rules, not training; HEQK-DATA-GOVERNANCE.md section 3 asks for the owner's permission and a legal basis. The operator's alarm folder of the same day also holds five detector output files of this server, for all sites on it; they fall under the same limits. Neuro read all five on 2026-12-27, 17:28 to 17:39 UTC, some more than once; totals and a few firewall rows (time, verdict, method, path; no address) came back into its session on the Mac, not into the repository. No rule, model or document uses them (Neuro's statement). DELETE BY 2027-01-31, even without the held-out test, otherwise after it, the five detector output files too: on 2026-12-27 the operator answered \"Yes, by 31 January\" to \"Delete the MSSP data on fortress001 by that plan, everything by 31 January 2027?\". Neuro deletes, after a final yes on the file names."
   },
   {
+   "id": "hostsvn",
+   "name": "hostsVN, Vietnamese names",
+   "organisation": "BigDargon",
+   "country": "VN",
+   "geographic_coverage": "Vietnam",
+   "source_url": "https://github.com/bigdargon/hostsVN",
+   "download_url": "https://raw.githubusercontent.com/bigdargon/hostsVN/master/option/hosts-VN",
+   "api_endpoint": null,
+   "description": "Hosts file of advert and tracking names used in Vietnam.",
+   "category": "threat_intel",
+   "subcategories": [
+    "dns",
+    "adverts",
+    "trackers"
+   ],
+   "data_format": [
+    "TXT"
+   ],
+   "machine_readable": true,
+   "records": null,
+   "collection_period": null,
+   "publication_date": null,
+   "last_update": null,
+   "update_frequency": null,
+   "labels_available": null,
+   "label_quality": null,
+   "known_limitations": "A block list, not a list of malicious domains.",
+   "license_id": "mit",
+   "license_class": "OPEN",
+   "commercial_use": "yes",
+   "training_use": "unclear",
+   "redistribution": "yes",
+   "attribution": "Copyright BigDargon; MIT text",
+   "personal_data": "none",
+   "sensitivity": "low",
+   "access": "public_download",
+   "collaboration_route": null,
+   "recommended_use": "Shield's free list (tools/shield-lists), chosen for the first product 2027-01-02; credit in credits.txt",
+   "collections": [],
+   "priority": 3,
+   "acquisition": null,
+   "verified_on": "2027-01-02",
+   "verification_status": "verified",
+   "evidence": [
+    "https://github.com/bigdargon/hostsVN",
+    "https://raw.githubusercontent.com/bigdargon/hostsVN/master/LICENSE"
+   ],
+   "notes": "MIT by the repository's licence file. The README (Vietnamese, skimmed) names no other list as an input that we could see. Only the Vietnamese part is used. Entered here late, used since 2026-12-28 (doc 132). Copy in renewal.json of 2026-12-29: commit be4bb600, 1,757 names. One of five sources of the free list that the operator chose for the first product (2027-01-02, in the Neuro session: \"Yes, that list\"); no lawyer has looked at it."
+  },
+  {
    "id": "infection-monkey",
    "name": "Infection Monkey",
    "organisation": "Guardicore (Akamai)",
@@ -10629,7 +10679,7 @@
     "https://github.com/FadeMind/hosts.extras",
     "https://github.com/mitchellkrogza/Badd-Boyz-Hosts"
    ],
-   "notes": "GitHub shows MIT, which covers the project, not every list in it. Terms of the parts, from the project's update.json files, with the lines of each part in the file of 2026-12-26 (86,048 names): someonewhocares.org 11,487, 'free to copy and distribute this file for non-commercial uses' (its own header); MVPS 6,799, CC BY-NC-SA; KADhosts 46,221, CC BY-SA 4.0; adaway.org 7,192, CC BY 3.0; tiuxo 1,363, CC BY 4.0; yoyo.org 2,711, no licence stated by the project; StevenBlack's own 2,954 and hostsVN 1,671, MIT; minecraft-hosts 9, CC0. CORRECTED 2026-12-28 (found by Neuro), update.json says MIT but the makers say otherwise: FadeMind's add.2o7Net, add.Dead, add.Risk and add.Spam, 4,265 lines, are mirrors of hostsfile.org, GPLv3+ by FadeMind's README; only UncheckyAds (8) is MIT. Badd-Boyz-Hosts, 1,368: LICENSE.md is MIT, the README allows copying 'for non-commercial uses' only: contradictory, leave out until its maker answers. So 18,286 lines, about a fifth, are non-commercial without doubt. Parts can be taken from their own makers instead. Acquired 2026-12-28 by Neuro for doc 132, measurement only, kept on the Mac: SHA-256 12cb67399844e296c5b9b73ce7e139131f248d887a4909e296b6098ab9e03dd5 (intel-data hashed it, equal). StevenBlack's own part (MIT), copies of 2025-12 (commit c9d4adf2, SHA-256 e1e117a53b94a25edcce0021f5420cc616c724b6fac94345f8ae0495d104a99d) and of 2026-12-28 (93493ee0, e22c4e20575a71e8a82763bb95c7bda721836cc3703c058225d1409de59b466d), used by doc 133."
+   "notes": "GitHub shows MIT, which covers the project, not every list in it. Terms of the parts, from the project's update.json files, with the lines of each part in the file of 2026-12-26 (86,048 names): someonewhocares.org 11,487, 'free to copy and distribute this file for non-commercial uses' (its own header); MVPS 6,799, CC BY-NC-SA; KADhosts 46,221, CC BY-SA 4.0; adaway.org 7,192, CC BY 3.0; tiuxo 1,363, CC BY 4.0; yoyo.org 2,711, no licence stated by the project; StevenBlack's own 2,954 and hostsVN 1,671, MIT; minecraft-hosts 9, CC0. CORRECTED 2026-12-28 (found by Neuro), update.json says MIT but the makers say otherwise: FadeMind's add.2o7Net, add.Dead, add.Risk and add.Spam, 4,265 lines, are mirrors of hostsfile.org, GPLv3+ by FadeMind's README; only UncheckyAds (8) is MIT. Badd-Boyz-Hosts, 1,368: LICENSE.md is MIT, the README allows copying 'for non-commercial uses' only: contradictory, leave out until its maker answers. So 18,286 lines, about a fifth, are non-commercial without doubt. Parts can be taken from their own makers instead. Acquired 2026-12-28 by Neuro for doc 132, measurement only, kept on the Mac: SHA-256 12cb67399844e296c5b9b73ce7e139131f248d887a4909e296b6098ab9e03dd5 (intel-data hashed it, equal). StevenBlack's own part (MIT), copies of 2025-12 (commit c9d4adf2, SHA-256 e1e117a53b94a25edcce0021f5420cc616c724b6fac94345f8ae0495d104a99d) and of 2026-12-28 (93493ee0, e22c4e20575a71e8a82763bb95c7bda721836cc3703c058225d1409de59b466d), used by doc 133. 2027-01-02: his own part is one of the five sources of the product's free list; its update.json still says MIT."
   },
   {
    "id": "stratosphere-mcfp-captures",
@@ -10788,6 +10838,56 @@
     "https://www.team-cymru.com/bogon-networks"
    ],
    "notes": "team-cymru.com did not resolve from this host; search only. Bogon feeds described as free, no registration. No licence text read. API: whois.cymru.com / DNS (origin.asn.cymru.com) - not verified."
+  },
+  {
+   "id": "tiuxo-hosts",
+   "name": "Tiuxo hostlist, ads",
+   "organisation": "tiuxo",
+   "country": null,
+   "geographic_coverage": "mostly Japan",
+   "source_url": "https://github.com/tiuxo/hosts",
+   "download_url": "https://raw.githubusercontent.com/tiuxo/hosts/master/ads",
+   "api_endpoint": null,
+   "description": "Hosts file of advert names, meant as a regional part of a larger list.",
+   "category": "threat_intel",
+   "subcategories": [
+    "dns",
+    "adverts",
+    "trackers"
+   ],
+   "data_format": [
+    "TXT"
+   ],
+   "machine_readable": true,
+   "records": null,
+   "collection_period": null,
+   "publication_date": null,
+   "last_update": null,
+   "update_frequency": null,
+   "labels_available": null,
+   "label_quality": null,
+   "known_limitations": "A block list, not a list of malicious domains.",
+   "license_id": "cc-by-4.0",
+   "license_class": "OPEN",
+   "commercial_use": "yes",
+   "training_use": "unclear",
+   "redistribution": "yes",
+   "attribution": "tiuxo; licence link; note of changes",
+   "personal_data": "none",
+   "sensitivity": "low",
+   "access": "public_download",
+   "collaboration_route": null,
+   "recommended_use": "Shield's free list (tools/shield-lists), chosen for the first product 2027-01-02; credit in credits.txt",
+   "collections": [],
+   "priority": 3,
+   "acquisition": null,
+   "verified_on": "2027-01-02",
+   "verification_status": "verified",
+   "evidence": [
+    "https://github.com/tiuxo/hosts",
+    "https://raw.githubusercontent.com/tiuxo/hosts/master/LICENSE"
+   ],
+   "notes": "CC BY 4.0 by the repository's licence file; the list file itself carries no statement. The README names no other list as an input. Last push seen: 2025-11-07, so it is hardly renewed. Used since the recipe of 2026-12-28 (doc 132), entered here late. Copy in renewal.json of 2026-12-29: commit b950765e, 1,729 names. One of five sources of the free list that the operator chose for the first product (2027-01-02, in the Neuro session: \"Yes, that list\"); no lawyer has looked at it."
   },
   {
    "id": "ton-iot",

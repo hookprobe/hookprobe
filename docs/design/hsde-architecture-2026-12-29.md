@@ -509,6 +509,43 @@ For a home the first draft's 64 MB is too much. **Target: 16 MB,** with smaller 
 
 Whether a CM5 has this beside the model, storage and Wi-Fi is a question to the kernel session.
 
+## 6a. The parts as one service (added 2027-01-02, build host only)
+
+`hsde-serve` joins the intake, the log, the chapters, the keeper, the door and the questions, in one thread and with memory that is there from the start.
+A program around it calls `turn` again and again, and `ask` when somebody asks. It is **the library for phase 5, not phase 5:** nothing runs in heqk, and that still needs the operator's word and the kernel session.
+
+**What was left to the caller before is a rule now:**
+
+- **Saving goes before asking.** A question reads one page or one block a step. Before each step new events come in, and a save that is due is done first. In the test an alert that comes in the middle of a question over months is on the disk in the same step.
+- **Erased while a question runs:** the question begins again without the device. The same happens when chapters go or are written anew under it, at most three times; then the answer is "busy".
+- **Too many groups for the memory:** up to 16 passes, within the budget of pages. Above it the question is refused.
+- **After a failure the store rests for a second.** When nobody knows how a change of the list of chapters ended, the list is opened anew first, and until then nobody gets an answer. Failures are counted until something was written again, as opening the list only reads and would hide a disk that takes nothing.
+- **What the owner should see** is in one place: a clock in doubt, failures, an erasure that is late, refusals without a record.
+
+**A fault that only showed when the parts were joined (found and repaired the same day).** The door's records are of all tenants under one source. A loss under a source does not say whose it was, and the
+keeper does not seal what it cannot assign. So one lost record of a question, for example while the disk failed for some minutes, would have stopped the sealing for good; the log fills up, and then no event is kept.
+Now the door asks for room first (`Intake::room`), so none of its records is ever a loss. Whoever was to be allowed gets no right and asks again; a refusal without a record is counted and shown.
+
+**Open:** one question at a time; the time on a CM5.
+
+## 6b. What a program and the service say to each other (proposal, 2027-01-02, build host only)
+
+`hsde_serve::message`. Nothing stores these bytes, so the form can still change; the kernel's side has to agree first.
+
+| Message | What is in it |
+|---|---|
+| Question | 112 bytes, 24 for each test, and the small tables that the program brings along |
+| "More" | The program's number of the question, and the row from which to go on |
+| Piece of an answer | 136 bytes with all counts, among them what may be missing, and as many whole rows as fit: 64 bytes for a group, 88 for an event, 48 for a pair |
+| Refusal | One of eight reasons. Only "too many pages" has a number with it |
+
+- **Who asks is not in the question.** The kernel says who sent it. A program cannot name another tenant or a higher role, because there is no place for it.
+- **Each message has exactly one form.** What is not used must be zero. What a question *means* is judged by the door and the query, so that a refusal is recorded.
+- **A long answer goes over in pieces** and waits a minute for the next one, for the person who asked and with the role they had. **When somebody is erased between two pieces, the rest is not given out,** and the program asks anew.
+- **A reason says nothing about the disk.** What failed there is for the owner.
+
+**Checked:** questions of every form there and back, each also with one bit changed; 40 deliberate faults, all noticed; 51 million runs of a fuzzer without a finding.
+
 ## 7. Threats (deliverable 3)
 
 | Attack or fault | Answer | Test |
@@ -521,16 +558,18 @@ Whether a CM5 has this beside the model, storage and Wi-Fi is a question to the 
 | Damaged segment or index | Checksum and encryption tag; left out, **reported in the answer** | `every_byte_of_every_page_is_covered`, `damage_is_an_error_or_a_whole_event` |
 | Damaged or old catalogue | HPSF's roots; counters only go up | `a_damaged_catalogue`, `an_old_page_of_the_ring_put_back`, HPSF's power-cut test |
 | Service taken over | It can falsify its own data and nothing else: no keys for signing or booting, no device, no network | **Open:** the kernel's gate, when there is a service |
-| Clock jumps, or the time is forged | Order by `received`; `occurred` carries its trust. **A clock that jumped is not believed for 20 hours,** so it cannot make the year go for its age (since 2027-01-02) | `a_clock_that_goes_back_does_not`, `a_clock_that_jumps` |
+| Clock jumps, or the time is forged | Order by `received`; `occurred` carries its trust. **A clock that does not fit what was known is not believed** until a second source or the owner says so, so it cannot make the year go for its age (since 2027-01-02) | `a_clock_that_goes_back_does_not`, `a_clock_that_jumps` |
 | Disk full | Oldest segments go first, by policy; otherwise new events are refused, counted and shown | `a_full_volume_is_not_the_end`, `who_makes_room`, `a_full_ring` |
 
 **A forged time could delete a year (found and closed 2027-01-02, build host only).** Whatever is older than a year goes, and "now" came from the clock without a doubt. The network can set that clock. One answer that says "in two years" would have had every chapter deleted within the hour.
 
-- In one run the time has to go on evenly, an hour more or less. After a start it must lie less than 14 days after the last sealing.
-- Any other time has to hold for 20 hours without a break. Until then the store counts on from the time it knew. After a start it has none, so nothing goes for its age.
+- In one run the time has to go on evenly, an hour more or less and two hours more for each year. After a start it must lie less than 14 days after the last sealing.
+- Any other time needs a word from a second source or from the owner (`Keeper::confirm`). Until then the store counts on from the time it knew. After a start it has none, so nothing goes for its age.
+- **Corrected the same day:** the first version believed such a time after it had held for 20 hours. That is no proof. A clock that is set wrong once, right after the start, goes on just as evenly, so one wrong answer and a day of waiting would have been enough. The kernel session pointed this out.
 - After a long time switched off, what was there before gets chapters of its own, so that new events do not go too early.
-- `Keeper::doubts` says that the owner should be asked, and `Keeper::confirm` takes the answer. **A machine that was off for more than a week or two and never runs for 20 hours in one go needs that answer;** until then old events stay longer than a year.
-- Nothing about it is saved, and the layout on the disk is unchanged. Somebody who keeps up a wrong time for 20 hours still gets through.
+- `Keeper::doubts` says that somebody should be asked. **A machine that was off for more than a week or two needs an answer;** until then old events stay longer than a year, and what comes in counts from the last known time, so after the answer it can go earlier than after a year. A second source in the kernel would answer without the owner. There is none yet.
+- What is in the log waits up to 20 hours after a start for a time, and is then sealed without one.
+- Nothing about it is saved, and the layout on the disk is unchanged. **Still open:** a time that is forged by less than 14 days at each of many starts.
 - Somebody who asked to be taken out does not wait for the clock.
 
 **Not covered:** somebody who controls the kernel; reading memory of a running device; what a tenant's own admin exports.
@@ -590,7 +629,7 @@ Licences were read on the crates' pages; `cargo deny` decides before anything is
 | 2 | Events, newest part, saving, start after a cut, lookup | Every cut keeps whole saves only; loss is never more than the interval |
 | 3 | Segments, questions, budgets | All answers equal the plain counter; no question passes its memory |
 | 4 | Trust: rights, tenants, keys, audit | Every row of section 7 has a test that fails without its safeguard |
-| 5 | Service on heqk | Needs the operator's word and the kernel session; detection and network speed unchanged |
+| 5 | Service on heqk (its library: section 6a) | Needs the operator's word and the kernel session; detection and network speed unchanged |
 | 6 | Comparison on the CM5 | Published, also where we lose |
 | 7 | Several nodes | Own decision record first |
 

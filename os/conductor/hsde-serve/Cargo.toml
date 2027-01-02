@@ -1,0 +1,20 @@
+# hsde-serve: the store, the keeper, the door and the questions as one service (docs/design/hsde-architecture-2026-12-29.md, section 6a).
+# no_std, no alloc, no unsafe, no floating point, no dependency outside this workspace.
+[package]
+name = "hsde-serve"
+version = "0.0.26"
+edition = "2021"
+publish = false
+license = "LicenseRef-HookProbe-HRL-1.0"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+hsde-query = { path = "../hsde-query" }
+hsde-store = { path = "../hsde-store" }
+hsde-trust = { path = "../hsde-trust" }
+
+[dev-dependencies]
+# Stands in for whoever holds the keys (tests/seal.rs).
+chacha20poly1305 = { version = "0.10.1", default-features = false }

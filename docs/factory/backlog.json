@@ -586,6 +586,38 @@
       "source": {"file": "docs/architecture/MissionControl.md", "ref": "12. Administration"},
       "owner": "homepods (kernel)",
       "reason": "Needs the kernel: GET /api/access/log keeps the record across restarts, but only in bench images (feature `actlog`, not in tools/ci/shipping-features.txt). What happened since the last start is `access-record-list`."
+    },
+    {
+      "id": "machine-load-card",
+      "state": "hold",
+      "title": "Device health: how full and how busy the machine is",
+      "source": {"file": "docs/adr/0100-knowing-load-before-adding-machines.md", "ref": "D9"},
+      "owner": "homepods (kernel)",
+      "reason": "Memory in use is served (GET /api/health). Needs the kernel for the other half: no answer says how busy the processor is as a whole (machine.cpu.busy_share in docs/factory/machine-figures.json)."
+    },
+    {
+      "id": "machine-visitors-card",
+      "state": "hold",
+      "title": "Device health: visitors of a public website, and how many were turned away",
+      "source": {"file": "docs/adr/0100-knowing-load-before-adding-machines.md", "ref": "D9"},
+      "owner": "homepods (kernel)",
+      "reason": "Needs the kernel: the door of a public website has limits and counts nothing (visitors.now, visitors.turned_away in docs/factory/machine-figures.json)."
+    },
+    {
+      "id": "machine-tunnel-card",
+      "state": "hold",
+      "title": "Device health: the tunnel of this machine",
+      "source": {"file": "docs/adr/0100-knowing-load-before-adding-machines.md", "ref": "D9"},
+      "owner": "homepods (kernel)",
+      "reason": "Needs the kernel: it knows whether the tunnel is up, and no answer shows it (tunnel.up in docs/factory/machine-figures.json). The card exists only where the manifest names the part."
+    },
+    {
+      "id": "signed-in-now-card",
+      "state": "hold",
+      "title": "Identity and access: how many people are signed in now",
+      "source": {"file": "docs/adr/0100-knowing-load-before-adding-machines.md", "ref": "D9"},
+      "owner": "homepods (kernel)",
+      "reason": "Needs the sign-in of ADR 0092 in an image: until then a device has one person, the owner (signin.people_now in docs/factory/machine-figures.json)."
     }
   ]
 }

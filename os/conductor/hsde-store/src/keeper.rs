@@ -18,11 +18,11 @@
 //! **Two clocks:** milliseconds since the start, which always go on, and the time since 1970, only when it can be trusted. Without the second one nothing goes for its age, sealing goes
 //! by the first one, and a round begins as soon as somebody asks.
 //!
-//! **A clock that jumps is not believed at once.** The time often comes from the network, where it can be forged, and one that says "in two years" would have all chapters
+//! **A clock that jumps is not believed.** The time often comes from the network, where it can be forged, and one that says "in two years" would have all chapters
 //! let go within the hour. So a clock has to go on from what was known: in one run by the time since the start, [`SLIP`] more or less; after a start it lies less than
-//! [`FAR`] after the last sealing. Any other has to hold for [`HOLDS`] first; until then the store counts on from the time it knew, or after a start has none.
-//! Nothing of that is saved, so a machine that was off for long and is never on for that time in one go waits for its owner ([`Keeper::confirm`]), and lets nothing go
-//! for its age until then. **Not covered:** whoever can keep up a wrong time for longer than that.
+//! [`FAR`] after the last sealing. Any other needs [`Keeper::confirm`], from a second source or from the owner. **However long it goes on evenly is no proof:** a clock that was set
+//! wrong once, right after the start, does that too. Until then the store counts on from the time it knew, or after a start has none and lets nothing go for its age.
+//! Nothing of that is saved. **Not covered:** a time that is forged by less than [`FAR`] at each of many starts, and a second source that lies as well.
 //!
 //! **When a chapter is sealed, the log begins a new page first,** and the time is taken then. So all that is left in the log came later, and the age of the next chapter
 //! is never too small. It is sealed after the next save.
@@ -47,12 +47,13 @@ pub const LATE: u64 = 28 * DAY;
 pub const YEAR: u64 = 364 * DAY;
 /// How often the age is looked at.
 const HOUR: u64 = 3_600_000;
-/// A clock may go wrong by so much against the time since the start.
+/// A clock may go wrong by so much against the time since the start, and by one part in [`DRIFT`] of that time: two boards' clocks differ by up to one in 10,000.
 pub const SLIP: u64 = HOUR;
+pub const DRIFT: u64 = 4_096;
 /// After a start the time is believed at once when the last sealing was not so long ago: [`SEAL`], and a week switched off.
 pub const FAR: u64 = 14 * DAY;
-/// So long a clock that jumped has to go on evenly before it is believed. Less than the day that [`YEAR`] leaves.
-pub const HOLDS: u64 = 20 * HOUR;
+/// So long after a start what is in the log waits for a time that is believed. Then it is sealed without one, and counts from the last that was known.
+pub const WAITS: u64 = 20 * HOUR;
 /// Between two chapters that a round writes anew, so that a full year does not hold up the disk.
 pub const PAUSE: u64 = 60_000;
 /// Tenants of one machine.
@@ -211,7 +212,7 @@ impl Hand {
         self.wall.saturating_add(up.saturating_sub(self.up))
     }
     fn fits(&self, up: u64, wall: u64) -> bool {
-        self.then(up).abs_diff(wall) <= SLIP
+        self.then(up).abs_diff(wall) <= SLIP + up.saturating_sub(self.up) / DRIFT
     }
 }
 
@@ -233,9 +234,9 @@ pub struct Keeper<'t> {
     aged: Option<u64>,
     clear: bool,
     paused: Option<u64>,
-    /// The clock that is believed in this run, and one that has to hold first.
+    /// The clock that is believed in this run, and whether the last one was another.
     sure: Option<Hand>,
-    maybe: Option<Hand>,
+    doubt: bool,
 }
 
 impl<'t> Keeper<'t> {
@@ -248,7 +249,7 @@ impl<'t> Keeper<'t> {
             return None;
         }
         log.hold(chapters.sealed());
-        Some(Keeper { tenants, sources, going: Going::Unknown, sealing: None, goal: None, full: false, most: u64::MAX, since: up, aged: None, clear: false, paused: None, sure: None, maybe: None })
+        Some(Keeper { tenants, sources, going: Going::Unknown, sealing: None, goal: None, full: false, most: u64::MAX, since: up, aged: None, clear: false, paused: None, sure: None, doubt: false })
     }
 
     /// Is a round under way? `None` before the first step.
@@ -260,20 +261,24 @@ impl<'t> Keeper<'t> {
         }
     }
 
-    /// The clock jumped, and it is not believed yet: show the owner its time, and ask.
+    /// The clock does not fit what was known, and is not believed: ask a second source, or show the owner its time.
     pub fn doubts(&self) -> bool {
-        self.maybe.is_some()
+        self.doubt
     }
 
-    /// The owner says that this time is right.
+    /// The same with what another keeper of this run knew of the clock, when the catalogue had to be opened again.
+    pub fn after(self, before: &Keeper) -> Keeper<'t> {
+        Keeper { sure: before.sure, ..self }
+    }
+
+    /// The owner says that this time is right, or a second source that does not come the same way as the first.
     pub fn confirm(&mut self, up: u64, wall: u64) {
-        (self.sure, self.maybe) = (Some(Hand { up, wall }), None);
+        (self.sure, self.doubt) = (Some(Hand { up, wall }), false);
     }
 
     /// The time, if it can be believed. `at`: the last sealing.
     fn believed(&mut self, up: u64, wall: Option<u64>, at: Option<u64>) -> Option<u64> {
-        // one that is gone for a while, or right in between, has not held
-        let maybe = self.maybe.take();
+        self.doubt = false;
         let now = wall?;
         if self.sure.is_some_and(|h| h.fits(up, now)) {
             return wall;
@@ -283,12 +288,7 @@ impl<'t> Keeper<'t> {
             self.sure = Some(Hand { up, wall: now });
             return wall;
         }
-        let hand = maybe.filter(|h| h.fits(up, now)).unwrap_or(Hand { up, wall: now });
-        if up.saturating_sub(hand.up) >= HOLDS {
-            self.sure = Some(hand);
-            return wall;
-        }
-        self.maybe = Some(hand);
+        self.doubt = true;
         self.sure.map(|h| h.then(up))
     }
 
@@ -362,8 +362,9 @@ impl<'t> Keeper<'t> {
         if self.goal.is_none() && end > from && (old || much) {
             self.aim(up, wall, log, intake);
         }
-        // after a start with a time in doubt: what came before it goes into chapters of its own, when it is known how late it is. Somebody who asked does not wait for that
-        let doubt = wall.is_none() && self.maybe.is_some() && !much && matches!(self.going, Going::No);
+        // after a start with a time in doubt: what came before it goes into chapters of its own, when it is known how late it is. Somebody who asked does not wait for that,
+        // and nobody for longer than [`WAITS`]
+        let doubt = wall.is_none() && self.doubt && up < WAITS && !much && matches!(self.going, Going::No);
         if doubt && self.goal.is_none() && end > from {
             self.aim(up, wall, log, intake);
         }
