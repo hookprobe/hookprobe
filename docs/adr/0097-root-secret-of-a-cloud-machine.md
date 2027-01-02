@@ -237,7 +237,8 @@ A visitor can write to the owner of the website. heqk sends no e-mail: the messa
   visitor is told that the message was not received.
 - **Limits.** 5 an hour and 10 a day from one sender, 30 an hour and 100 a day from all. Who the sender is, Cloudflare says in `CF-Connecting-IP`, which it writes itself over whatever a visitor put
   there. heqk uses it to count and for nothing else, so it needs no setting: whoever gets past the proxy and invents an address is at most one more sender, and the limits for all hold as they do without the line. What
-  such a visitor can do is use up the five of somebody whose address they know; the network rules are against that. Without the line only the limits for all count. **Six senders can still use up an hour for everybody,** so a
+  such a visitor can do is keep somebody out whose address they know: use up their five messages or their ten tries a minute, or take their place while all four are in use. The network rules are against that.
+  A company or a mobile network behind one IPv4 address is one sender, so its sixth message in an hour is refused. Without the line only the limits for all count. **Six senders can still use up an hour for everybody,** so a
   limit for `/contact/send` at the proxy remains a good idea. The address stays in memory and is written nowhere.
 - **Deleting.** 90 days after the answer, and after one year at the latest. By age only while the clock has gone on evenly for an hour: a clock that jumps, or is not trusted, deletes nothing, and Mission Control says so.
 
