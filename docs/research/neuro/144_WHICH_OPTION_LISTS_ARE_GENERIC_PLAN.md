@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # Doc 144: which DHCP option lists in the kernel's table are a program's and not a product's (plan)
 
-**Status:** plan and program written. **The saved table is not opened for this yet.** The count runs once, after this plan and the program are on main and the data register has the use.
+**Status:** counted once on 2027-01-02 (section 7). With the corrected kernel, none of the 27 study devices gets its name from the option 55 table; no further entry of the table is shown to be a program's list. Sections 1 to 6 are the plan as it stood before the count.
 
 **Date:** 2027-01-02
 
@@ -50,3 +50,35 @@ No rule is tested and no threshold is set. Nothing is proposed for training.
 ## 6. Limits
 
 27 devices of one laboratory, recorded from 2016-09-22 to 2017-04-13. The table's entries were written from newer devices. The count can show that a list is shared; it cannot show that an entry is right. Published default lists of DHCP programs (BusyBox udhcpc, ISC dhclient, dhcpcd, lwIP, systemd-networkd) are a second source for the same question and need no data; they are not part of this count.
+
+## 7. The count (2027-01-02)
+
+One count, after plan, program and the register's entry were on main (hookprobe/hookprobe#3543) and compared equal on a fresh fetch. Program sha256 `da29a2954f60…`, unchanged. Kernel source: commit `c313576c3`. No recording was read.
+
+All 27 devices send REQUESTs, and each sends exactly one option 55 list. There are 11 different lists. The kernel's table has 79 entries, 77 of them at confidence 75 or more.
+
+| List | Devices | Makers | Without a `udhcp` vendor class: devices, makers | Vendor class, devices | Kernel's table |
+|---|---|---|---|---|---|
+| `1,3,6,12,15,28,42` | 9 | 8 | 0, 0 | `udhcp` 9 | Google Nest Mini, `voice_assistant`, 96 |
+| `1,3,28,6` | 6 | 6 | 6, 6 | none 5, other 1 | not in the table |
+| `1,3,6` | 3 | 3 | 3, 3 | none 3 | Minimal IoT, `iot`, 60: not used by the kernel |
+| `1,3,6,12,15,28,44` | 2 | 1 | 0, 0 | `udhcp` 2 | not in the table |
+| `1,3,6,12,15,28` | 1 | 1 | 0, 0 | `udhcp` 1 | IP Camera (Generic), `camera`, 80 |
+| six other lists | 1 each | 1 each | 1, 1 each | none 4, `dhcpcd` 1, other 1 | not in the table |
+
+**Result line, as printed:**
+
+> 3 of 11 lists stand in the kernel's table (2 of them used). Table lists sent by two or more makers: (a) in all: 2 (1,3,6,12,15,28,42 by 8 makers; 1,3,6 by 3 makers); (b) used by the kernel, counting only devices without a udhcp vendor class: 0 (none). Table lists shared by products of one maker only: 0 (none)
+
+**What it says**
+
+- **(b) is empty: nothing new for the kernel session.** The one used entry that several makers share is the one doc 143 found, and all nine devices that send it name `udhcp` in their vendor class. The kernel's correction skips exactly those.
+- **With the corrected kernel, none of the 27 devices gets its name from the option 55 table any more.** Ten are skipped by the `udhcp` rule (nine and the one camera list), three send a list whose entry is below 75, and the other 14 send lists that are not in the table. That is a statement about devices of 2016 and 2017 and about exact matches; it is not a fault of the table.
+- **The two lists the kernel session named as candidates do not appear.** By section 5 that says nothing about them.
+- **For the table's upkeep:** `1,3,28,6` is sent by six makers, five of them without any vendor class. By the rule of section 2 it is not a product's list and should not be entered as one later. The table does not show which program sends it, and none is named here.
+
+**Limits**
+
+- **The recount is equal.** The data session counted with its own program on the same saved table: all 11 lists equal in every number, and the same three results. Both counts use the same saved table, so an error in making that table would be in both; the table itself was compared at doc 143's recount. Odd characters before or inside `udhcp`, which the kernel drops and this program does not: 0 REQUESTs.
+- Not blind and not a test, as section 2 says. Nothing here shows that an entry of the table is right.
+- 27 devices of one laboratory, 2016-09-22 to 2017-04-13. "Other" stands for a vendor class that is not on the program's word list; its text was not looked up.
