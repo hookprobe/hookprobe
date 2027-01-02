@@ -29,7 +29,7 @@ export default async function (t) {
     if (u.pathname === '/api/site/chunk') {
       const sum = () => got.reduce((n, b) => n + b.length, 0), off = Number(u.searchParams.get('off'));
       most = Math.max(most, ++now);
-      if (off === late) await new Promise((f) => { setTimeout(f, 400); }); // the others overtake this one
+      await new Promise((f) => { setTimeout(f, off === late ? 600 : 150); }); // each takes a while, so that those sent together are here together; the others overtake the late one
       now--;
       const have = sum(), b = q.postDataBuffer(), again = ahead && off + b.length <= have;
       if (u.searchParams.get('id') !== ID || q.headers()['x-hq-csrf'] !== 'c' || (off !== have && !again && !(ahead && off > have && off < have + ahead * 2048))) return r.fulfill(json({ ok: false, refused: 'this piece is not the next one' }, 409));
