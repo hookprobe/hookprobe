@@ -1,9 +1,10 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # Counts over time: a record kind for figures in the event store
 
-**Status: draft of 2 January 2027, for the operator. Nothing of this is built.** It answers open item 2 of
-[ADR 0100](../adr/0100-knowing-load-before-adding-machines.md): where the history of a machine's figures is kept. The operator asked for a draft
-of this way on 2 January 2027. That is no yes to the draft itself.
+**Status: 2 January 2027. The operator said yes to points 1 to 3 of section 8 the same day,** as the software factory reports, which asked:
+one record an hour, readable by everybody who may look, and under the operator's own tenant on a machine with customers. **Not part of that
+yes:** the event store in an image, and the kernel's writer (step 5). **Nothing of this is built.** It answers open item 2 of
+[ADR 0100](../adr/0100-knowing-load-before-adding-machines.md): where the history of a machine's figures is kept.
 
 It builds on the event store ([`hsde-architecture-2026-12-29.md`](hsde-architecture-2026-12-29.md)) and the list of figures
 ([`machine-figures.md`](machine-figures.md)). Every statement about the store below was read in its code on `main` (`0524a9577`).
@@ -106,13 +107,19 @@ year.
 
 1. **The event store is in no image.** Until the operator allows that, a heqk machine keeps no history, with or without this kind.
 2. **A source that is not a heqk machine has no event store.** Either a heqk machine asks it and writes the records as what it saw, or its
-   history is kept in another place. This draft does not choose.
+   history is kept in another place. This draft does not choose. *(Software factory, 2027-01-02: a source that is to become a heqk machine gets no
+   second store in the meantime. Its figures have no history until then.)*
 3. **Seven of the 17 figures are missing** and are the kernel's to serve. A figure that is not served is not written.
 4. **Limits.** A record says what was; when it is too much is a measurement somebody has to bring (ADR 0100 D5).
+5. **A lost data disk takes the history with it.** The nightly copy of a cloud machine leaves the event store out (ADR 0097 A3), so after such
+   a loss the figures begin empty *(software factory, 2027-01-02)*.
+6. **A cloud machine's data disk has no place for the event store yet.** The size from step 3 is what that place has to hold; the software
+   factory agrees it with the kernel session.
 
-## 7. Steps, if the operator says yes
+## 7. Steps
 
-Nothing before a yes. Each step on the build host, with its tests and deliberate faults, as for the store's other parts.
+Steps 1 to 4 may be built since the yes of 2 January 2027; step 5 needs its own. Each step on the build host, with its tests and deliberate
+faults, as for the store's other parts.
 
 | Step | What | Whose |
 |---|---|---|
@@ -124,9 +131,9 @@ Nothing before a yes. Each step on the build host, with its tests and deliberate
 
 ## 8. For the operator
 
-| # | Question | Proposal |
-|---|---|---|
-| 1 | One record an hour? | Yes |
-| 2 | May everybody who may look read figures? | Yes |
-| 3 | On a machine with customers: the operator's own tenant? | Yes |
-| 4 | History of a source that is not a heqk machine | Decide after step 3, when the cost is known |
+| # | Question | Proposal | Decided |
+|---|---|---|---|
+| 1 | One record an hour? | Yes | Yes, 2 January 2027 |
+| 2 | May everybody who may look read figures? | Yes | Yes, 2 January 2027 |
+| 3 | On a machine with customers: the operator's own tenant? | Yes | Yes, 2 January 2027 |
+| 4 | History of a source that is not a heqk machine | Decide after step 3, when the cost is known | Open |

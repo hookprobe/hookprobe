@@ -180,7 +180,7 @@ The first long test of a heqk server is the first chance for real figures, so th
 | # | Question | Proposal |
 |---|---|---|
 | 1 | Is the order of D4 right, with step 3 left to a person? | Yes |
-| 2 | Where is the history kept? | heqk's event store, once it may go into an image. The operator asked for a draft of this way on 2 January 2027: [`hsde-counts-2027-01-02.md`](../design/hsde-counts-2027-01-02.md). The draft is not approved and nothing of it is built |
+| 2 | Where is the history kept? | heqk's event store, once it may go into an image. The way is drafted in [`hsde-counts-2027-01-02.md`](../design/hsde-counts-2027-01-02.md); the operator said yes to its first three points on 2 January 2027 (one record an hour, viewers may read, the operator's own tenant), as the software factory reports. Nothing of it is built, and the event store in an image keeps its own decision |
 | 3 | D2: may a count for each country be kept for devices? | Yes for devices, nothing for visitors |
 | 4 | The seven missing figures: which of them are wanted, and when? | `visitors.turned_away`, `machine.uptime_s` and `answer.read_at` first: they are small (the kernel session's view). `machine.cpu.busy_share` has to be measured properly before |
 | 5 | The name of this part | None. The screen is called "Capacity" (the brand session's proposal) |
