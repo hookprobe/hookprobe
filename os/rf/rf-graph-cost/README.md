@@ -191,7 +191,7 @@ and what is held with it:
 - With a part for each, the parts are fixed when a sensor is enrolled, and a site with four
   sensors in the busy scene is where the share ends: 30-minute windows say little.
 
-All sensors share one quota (operator, 2027-01-02; ADR 0089 A9.3).
+Whether all sensors share one quota is not decided.
 
 ## What this says for the vocabulary amendment (backlog G-1)
 

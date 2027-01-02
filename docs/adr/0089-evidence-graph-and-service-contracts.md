@@ -1211,8 +1211,8 @@ for senders, for all sensors together. More sensors need longer windows; the hom
 - **The sensors.** One share holds the quiet scene at one-minute windows with one to four sensors. The busy scene needs 3, 7.5, 10 and 30 minutes with one, two, three and four.
 - **A guess that makes its own sighting.** Without the condition in point 7, one busy sensor at one-minute windows left 2,213 observations in the graph that no sensor had observed. With it: none.
 
-**Still to be settled, with the measurement on a device:** a part for each sensor inside the share (proposed by `os/rf`: a faulty sensor left a healthy one 21 of 595 observations without it, and all with it), and the edges, which go up to 5,244 in
-the busy scene, above one device's 4,096.
+**Each sensor has a fixed part inside the share** *(operator, 2027-01-02; point 8, by `os/rf`)*: without one, a faulty sensor left a healthy one 21 of 595 observations, and with it all. **Still to be settled, with the measurement on a device:**
+how large the parts are, and the edges, which go up to 5,244 in the busy scene, above one device's 4,096.
 
 ## State of the work against D10's gates (2026-12-20)
 
