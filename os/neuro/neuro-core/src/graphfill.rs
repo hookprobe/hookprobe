@@ -127,7 +127,7 @@ pub struct Refill {
 }
 
 impl Refill {
-    /// `now_ms`: the time since 1970, from a clock that is set. `now_s`: the same moment on the graph's clock, which began at
+    /// `now_ms`: the time since 1970, as the store believes it (with a wrong clock the window would be empty). `now_s`: the same moment on the graph's clock, which began at
     /// [`START_S`] or later. `None` when a time or a limit makes no sense: then the graph starts empty.
     pub fn new(limits: Limits, now_ms: u64, now_s: u32) -> Option<Refill> {
         if now_s < START_S || now_ms / 1000 < u64::from(WINDOW_S) || limits.device_rows == 0 {

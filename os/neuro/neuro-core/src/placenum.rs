@@ -18,8 +18,45 @@
 //! say so ([`Places::refused`]) and write 0. Give a number at the first connection, not at the DNS answer. For a name, `key` is a keyed hash of
 //! 128 bits of its text; the hash key may be another one after each start, when the text is saved.
 //!
+//! **Every `day` comes from [`Days`],** never from the clock alone.
+//!
 //! **After a restart:** [`Places::restore`] for all that was saved, the newest first (the log, then the chapters backwards), and then [`Places::used`] for each event that is not in a
 //! chapter yet. The day of the last use is not saved: the latest day of the chapter that has the place is never too early.
+
+/// The day for [`Places`], from a time that somebody has confirmed and the time since the start. **Never give it a day from the clock alone:** a clock
+/// that is set from outside can be wrong. With a day years ahead every row looks old, so a full table
+/// gives up what was used today; and what is used on that day is never old again.
+///
+/// Until [`Days::confirm`] it goes on from the last time that the store believed. That is too early when the device was switched off, never too late: a place
+/// seems younger than it is, and keeps its row.
+#[derive(Clone, Copy, Debug)]
+pub struct Days {
+    /// Seconds since 1970, and seconds since the start at that moment.
+    wall: u64,
+    up: u64,
+}
+impl Days {
+    const fn day(wall: u64) -> u32 {
+        let d = wall / 86_400;
+        if d > u32::MAX as u64 { u32::MAX } else { d as u32 }
+    }
+    /// After a start. `believed`: the time of the store's last sealing, **not that of its newest event**, which may have been written under a forged
+    /// clock. 0 for a new store.
+    pub const fn new(believed: u64, up: u64) -> Self {
+        Days { wall: believed, up }
+    }
+    /// A second source, or the owner, says what time it was when the device had run for `up` seconds.
+    pub fn confirm(&mut self, wall: u64, up: u64) {
+        *self = Days { wall, up };
+    }
+    pub fn today(&self, up: u64) -> u32 {
+        Self::day(self.wall.saturating_add(up.saturating_sub(self.up)))
+    }
+    /// The day of a stored event or chapter, for [`Places::used`] and [`Places::restore`]. None lies after today.
+    pub fn of(&self, wall: u64, up: u64) -> u32 {
+        Self::day(wall).min(self.today(up))
+    }
+}
 
 /// An address or a name in 16 bytes. IPv4 as `::ffff:a.b.c.d`.
 pub type Key = [u8; 16];
