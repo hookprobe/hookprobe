@@ -72,21 +72,28 @@ class PushAfterMainMoved(unittest.TestCase):
             self.assertEqual(at, sorted(at), name)
             self.assertIn("DEFAULT_BRANCH", self.propose(name)["env"], name)
 
-    def nightly_step(self, job, changed, dirty):
-        """The nightly's step with a new, uncommitted `dirty`: (the commit it ends on, the file's text, its exit code)."""
+    def nightly_step(self, job, changed, dirty, tonight="tonight"):
+        """The nightly's step with a new, uncommitted `dirty`: (the commit it ends on, the file's text, its exit code). `self.proposes`:
+        whether the next step runs."""
         steps = workflow("nightly")["jobs"][job]["steps"]
         names = [s.get("name", "") for s in steps]
         i = names.index("Today's main as the base, if its workflows changed")
         self.assertIn("create-pull-request@", steps[i + 1]["uses"])
+        self.assertEqual((steps[i]["id"], steps[i + 1]["if"]), ("base", "steps.base.outputs.new == 'yes'"))
         with tempfile.TemporaryDirectory() as d:
             up, here = os.path.join(d, "up"), os.path.join(d, "here")
             old, new = self.two_commits(up, changed)
             git(d, "clone", "-q", up, here)
             git(here, "reset", "-q", "--hard", old)
             with open(os.path.join(here, dirty), "w", encoding="utf-8") as f:
-                f.write("tonight\n")
-            env = {"PATH": os.environ["PATH"], "HOME": d}
+                f.write(tonight + "\n")
+            said = os.path.join(d, "said")
+            env = {"PATH": os.environ["PATH"], "HOME": d, "GITHUB_OUTPUT": said}
             rc = subprocess.run(["bash", "-e", "-c", steps[i]["run"]], cwd=here, env=env, capture_output=True).returncode
+            self.proposes = False
+            if os.path.exists(said):
+                with open(said, encoding="utf-8") as f:
+                    self.proposes = f.read() == "new=yes\n"
             with open(os.path.join(here, dirty), encoding="utf-8") as f:
                 text = f.read().strip()
             self.assertEqual(git(here, "branch", "--show-current"), "main")   # create-pull-request takes it as the base
@@ -100,6 +107,15 @@ class PushAfterMainMoved(unittest.TestCase):
             at, text, rc = self.nightly_step(job, wf + ["code.rs"], "code.rs")   # main changed the same file
             self.assertEqual((at, text), ("old", "tonight"), job)
             self.assertNotEqual(rc, 0, job)
+
+    def test_a_night_with_the_same_numbers_proposes_nothing(self):
+        for job in ("matrix", "readiness-propose"):
+            # main moved on meanwhile, with and without a change to the workflows (2027-01-02, run 53284557945)
+            for changed, at in ((["other.rs"], "old"), ([".github/workflows/a.yml"], "new")):
+                self.assertEqual(self.nightly_step(job, changed, "code.rs", tonight="one"), (at, "one", 0), job)
+                self.assertFalse(self.proposes, job)
+                self.nightly_step(job, changed, "code.rs")
+                self.assertTrue(self.proposes, job)
 
     def test_a_fetch_without_data_ends(self):
         for name in ("autoheal", "factory", "ci", "nightly"):

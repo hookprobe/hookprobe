@@ -11,10 +11,11 @@ import unittest
 import yaml
 
 FLOWS = os.path.join(os.path.dirname(__file__), "..", "..", "..", ".github", "workflows")
-# the whole vocabulary of a proposing job: take files over, move to today's main
+# the whole vocabulary of a proposing job: take files over, move to today's main, say whether anything is new
 PLAIN = re.compile(r"(set -euo pipefail|for f in [\w./ -]+; do|done|cp \"\$RUNNER_TEMP/in/\$f\" \"[\w./$]+\"|if \[ -L .* exit 1; fi"
                    r"|git diff -U0 > \"\$RUNNER_TEMP/diff\"|if grep -qiE '[^']+' \"\$RUNNER_TEMP/diff\"; then echo .*; exit 1; fi"
-                   r"|git fetch -q --depth=1 origin main|if ! git diff --quiet HEAD FETCH_HEAD -- \.github/workflows; then git checkout -q -B main FETCH_HEAD; fi)")
+                   r"|git fetch -q --depth=1 origin main|if ! git diff --quiet HEAD FETCH_HEAD -- \.github/workflows; then git checkout -q -B main FETCH_HEAD; fi"
+                   r"|if git diff --quiet; then echo \"nothing new tonight\"; else echo \"new=yes\" >> \"\$GITHUB_OUTPUT\"; fi)")
 
 
 def jobs(path):

@@ -152,11 +152,16 @@ jobs:
       # GitHub refuses a branch whose workflow files differ from today's main: the token may not touch workflows (and
       # shall not). 2026-12-29: main's changed while the gate ran, and the pull request was lost. Then the new files go
       # onto today's main. If main changed one of them too, git stops here, and the next night writes it.
+      # The same numbers as on main: nothing is proposed. Main had moved on in such a night (2027-01-02), and the next step then took
+      # the commit under the files for a change, and asked for a pull request without one.
       - name: Today's main as the base, if its workflows changed
+        id: base
         run: |
           git fetch -q --depth=1 origin main
           if ! git diff --quiet HEAD FETCH_HEAD -- .github/workflows; then git checkout -q -B main FETCH_HEAD; fi
+          if git diff --quiet; then echo "nothing new tonight"; else echo "new=yes" >> "$GITHUB_OUTPUT"; fi
       - name: Propose the matrix update (PR, never a direct push)
+        if: steps.base.outputs.new == 'yes'
         uses: peter-evans/create-pull-request@e5b5aa8e18f676760a46ca8f5678522165749f77   # v8.1.5
         with:
           # A pull request opened with the workflow's own token gets no CI: its runs fail at start with no jobs
@@ -252,11 +257,16 @@ jobs:
       # GitHub refuses a branch whose workflow files differ from today's main: the token may not touch workflows (and
       # shall not). 2026-12-29: main's changed while the gate ran, and the pull request was lost. Then the new files go
       # onto today's main. If main changed one of them too, git stops here, and the next night writes it.
+      # The same numbers as on main: nothing is proposed. Main had moved on in such a night (2027-01-02), and the next step then took
+      # the commit under the files for a change, and asked for a pull request without one.
       - name: Today's main as the base, if its workflows changed
+        id: base
         run: |
           git fetch -q --depth=1 origin main
           if ! git diff --quiet HEAD FETCH_HEAD -- .github/workflows; then git checkout -q -B main FETCH_HEAD; fi
+          if git diff --quiet; then echo "nothing new tonight"; else echo "new=yes" >> "$GITHUB_OUTPUT"; fi
       - name: Propose the readiness update (PR, never a direct push)
+        if: steps.base.outputs.new == 'yes'
         uses: peter-evans/create-pull-request@e5b5aa8e18f676760a46ca8f5678522165749f77   # v8.1.5
         with:
           # A pull request opened with the workflow's own token gets no CI: its runs fail at start with no jobs
