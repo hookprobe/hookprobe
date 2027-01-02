@@ -18,7 +18,7 @@ export default async function (t) {
   await page.click('button:has-text("Change device password")');
   await t.approve({ reason: 'yearly change', key: 'the old label password' });
   await page.waitForTimeout(500);
-  ok(await vis(page.locator('text=Not changed: the current password is wrong.')), 'wrong current password: said in words, not "re-authentication failed"');
+  ok(await vis(page.locator('text=Not changed: the device did not accept the current password.')), 'wrong current password: said in words, not "re-authentication failed"');
   const f = new URLSearchParams(body);
   ok(f.get('new_owner_key') === 'a brand new password' && f.get('owner_key') === 'the old label password' && f.get('seq') === '4', 'sends the new password trimmed (as the device stores it), the current one, and the session seq');
   reply = { ok: true, seq: 9, note: 'owner key rotated; every session ended - sign in with the new key' };

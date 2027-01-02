@@ -10,6 +10,7 @@ import { approve } from './approve';
 import { ownerRules, refreshOwnerRules } from './ownerRules';
 import { approveField, restartText, ZONE_NAME, type NewDevicesAnswer, type NewSetting } from './newDevicesPlan';
 import type { ApplyUpdate } from '../components/PlanDiff';
+import { refusedText } from './refused';
 
 export interface WaitingDevice { mac: string; policy: string; private_mac: boolean; seen_s_ago: number }
 export interface NewDevicesView {
@@ -43,7 +44,7 @@ const send = (value: NewSetting, macs: string[], more: Record<string, string>) =
 export async function previewNewDevices(value: NewSetting, macs: string[]): Promise<NewDevicesAnswer> {
   const a = await send(value, macs, { reason: 'preview from Mission Control', dry_run: '1' });
   if (!ownerRules()) await refreshOwnerRules();   // the plan says whether the change outlasts a restart
-  if (!a.ok) throw new Error(`The device refused the preview: ${a.refused}`);
+  if (!a.ok) throw new Error(refusedText(a.refused, 'The device refused the preview'));
   return a;
 }
 
@@ -56,7 +57,7 @@ export async function applyNewDevices(value: NewSetting, macs: string[]): Promis
   });
   if (!a) throw new Error('Cancelled.');
   const o = await send(value, macs, { reason: a.reason, permanent: 'true', owner_key: a.key });
-  if (!o.ok) throw new Error(`The device refused it: ${o.refused}`);
+  if (!o.ok) throw new Error(refusedText(o.refused));
   return { id: `new_devices|${o.seq ?? 0}`, note: o.seq ? `Journal record ${o.seq}.` : '' };
 }
 

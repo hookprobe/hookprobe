@@ -16,6 +16,7 @@ import { fetchJson } from './api';
 import { post } from './actions';
 import { approve } from './approve';
 import type { ApplyUpdate, DiffLine } from '../components/PlanDiff';
+import { refusedText } from './refused';
 
 export type OwnerKind = 'device_policy' | 'shield_profile' | 'shield_allow' | 'shield_block' | 'device_label';
 export interface OwnerRule { seq: number; kind: OwnerKind | string; target: string; value: string; effective: boolean; shadowed_by: string | null }
@@ -104,7 +105,7 @@ export const noEffect = (why: string | null | undefined): string => (why ? NO_EF
 /** Dry run: what the device WOULD do. Throws with the device's refusal. */
 export async function previewOwnerChange(c: OwnerChange): Promise<{ lines: DiffLine[]; warnings: string[] }> {
   const o = await post<Outcome>('/api/owner-rules', { ...fields(c, 'preview from Mission Control'), dry_run: '1' });
-  if (!o.ok) throw new Error(`The device refused the preview: ${o.refused}`);
+  if (!o.ok) throw new Error(refusedText(o.refused, 'The device refused the preview'));
   const label = KIND_LABEL[c.kind] ?? c.kind;
   const idle = c.op === 'set' ? shieldRuleIdle(c.kind, o.before ?? '') : '';
   const lines: DiffLine[] = [
@@ -128,7 +129,7 @@ export async function applyOwnerChange(c: OwnerChange): Promise<{ id: string; no
   const a = await approve({ title: 'Make this a permanent rule?', body: `${KIND_LABEL[c.kind] ?? c.kind} for ${c.target}. The device writes it to its journal and keeps it across restarts.`, confirm: 'Approve', reason: {}, key: {} });
   if (!a) throw new Error('Cancelled.');
   const o = await post<Outcome>('/api/owner-rules', { ...fields(c, a.reason), permanent: 'true', owner_key: a.key });
-  if (!o.ok) throw new Error(`The device refused it: ${o.refused}`);
+  if (!o.ok) throw new Error(refusedText(o.refused));
   return { id: `${c.kind}|${c.target}|${o.seq ?? 0}`, note: `Journal record ${o.seq}.` };
 }
 
@@ -198,7 +199,7 @@ export async function refreshLanExceptions(): Promise<number | null> {
 /** Dry run: the device confirms it would accept the revoke; the lines list what goes, read from the device. */
 export async function previewRevokeAll(): Promise<{ lines: DiffLine[]; warnings: string[] }> {
   const o = await post<Outcome>('/api/owner-rules/revoke-all', { op: 'revoke_all', reason: 'preview from Mission Control', dry_run: '1' });
-  if (!o.ok) throw new Error(`The device refused the preview: ${o.refused}`);
+  if (!o.ok) throw new Error(refusedText(o.refused, 'The device refused the preview'));
   const v = await refreshOwnerRules();
   const lan = await refreshLanExceptions();
   const lines: DiffLine[] = (v?.rules ?? []).map((r) => ({
@@ -224,7 +225,7 @@ export async function applyRevokeAll(): Promise<{ id: string; note: string }> {
   });
   if (!a) throw new Error('Cancelled.');
   const o = await post<Outcome>('/api/owner-rules/revoke-all', { op: 'revoke_all', reason: a.reason, permanent: 'true', owner_key: a.key });
-  if (!o.ok) throw new Error(`The device refused it: ${o.refused}`);
+  if (!o.ok) throw new Error(refusedText(o.refused));
   return { id: `revoke_all|${o.seq ?? 0}`, note: `Journal record ${o.seq}.` };
 }
 

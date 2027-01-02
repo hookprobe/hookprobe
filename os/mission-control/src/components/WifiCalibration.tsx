@@ -9,6 +9,7 @@ import { calView, startCalibration, refreshCalibration, windowLabel, recordText 
 import { post } from '../store/actions';
 import { approve } from '../store/approve';
 import Answer from './Answer';
+import { refusedText } from '../store/refused';
 
 const WifiCalibration: Component = () => {
   onMount(startCalibration);
@@ -25,7 +26,7 @@ const WifiCalibration: Component = () => {
     setBusy(true); setMsg('');
     try {
       const o = await post<{ ok: boolean; note?: string; refused?: string }>('/api/wifi/calibrate', { reason: a.reason.trim() });
-      setMsg(o.ok ? 'Queued. The result appears below.' : `The device refused: ${o.refused}`);
+      setMsg(o.ok ? 'Queued. The result appears below.' : refusedText(o.refused));
       setTimeout(refreshCalibration, 3000);
     } catch (e) {
       setMsg(e instanceof Error ? e.message : String(e));
