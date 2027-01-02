@@ -204,8 +204,8 @@ fn the_signed_images_are_taken_and_anything_changed_is_not() {
     }
 }
 
-#[path = "../../../unit-firmware/src/zynq/scenes.rs"]
-mod scenes;
+#[path = "../../../unit-firmware/src/zynq/slots.rs"]
+mod slots;
 
 #[test]
 fn the_first_stage_ends_every_scene_as_it_should() {
@@ -337,30 +337,16 @@ mod first_stage {
 mod update {
     //! A whole update over the channel: offered, fetched, started on trial, and kept or given up. The images are those of
     //! `signed.rs`, with TEST keys. None is run: after a restart the same firmware says it is the image the first stage chose.
-    use super::scenes::{put, TestKeys, SLOT, STARTS};
+    use super::scenes::{put, SLOT};
+    use super::slots::{Slots, SIZE};
     use super::*;
-    use sensor_update::store::{self, Write, COPY_LEN};
-    use sensor_update::{OfferRefusal, Start, Stored};
-    use unit_firmware::first::{begin, choose, confirm, finish, give_up, Refused, Store};
+    use sensor_update::Start;
     use UpdateState::*;
 
-    struct Copies([[u8; COPY_LEN]; 2]);
-    impl Store for Copies {
-        fn read(&self) -> [[u8; COPY_LEN]; 2] {
-            self.0
-        }
-        fn write(&mut self, w: &Write) {
-            self.0[w.copy as usize] = w.bytes;
-        }
-    }
-
+    /// The slots, and what a test wants to know or spoil.
     pub struct Flash {
-        copies: Copies,
-        slots: [[u8; SLOT]; 2],
-        /// The slot an image is being written to, and how much of it was.
-        open: Option<(u8, usize)>,
-        running: Start,
-        self_test: bool,
+        slots: Slots<Vec<u8>>,
+        written: usize,
         /// Writes that work before one does not.
         good_writes: usize,
         begun: u32,
@@ -368,40 +354,25 @@ mod update {
 
     impl Flash {
         pub fn begin(&mut self, version_counter: u32, length: u32) -> Option<UpdateStatus> {
-            let told = |state, slot| Some(UpdateStatus { state, slot, version_counter });
-            if length as usize > SLOT {
-                return None;
-            }
-            match begin(&mut self.copies, version_counter) {
-                Ok(slot) => {
-                    self.begun += 1;
-                    self.open = Some((slot, 0));
-                    told(Offered, slot)
-                }
-                Err(Refused::Offer(OfferRefusal::BelowFloor { .. })) => told(RefusedVersion, 0),
-                Err(_) => None,
-            }
+            let status = self.slots.begin(version_counter, length)?;
+            self.begun += (status.state == Offered) as u32;
+            self.written = 0;
+            Some(status)
         }
         pub fn write(&mut self, offset: u32, bytes: &[u8]) -> bool {
-            let (slot, at) = self.open.as_mut().expect("begun");
-            assert_eq!(offset as usize, *at, "in order, each byte once");
+            assert_eq!(offset as usize, self.written, "in order, each byte once");
             if self.good_writes == 0 {
                 return false;
             }
             self.good_writes -= 1;
-            self.slots[*slot as usize][*at..][..bytes.len()].copy_from_slice(bytes);
-            *at += bytes.len();
-            true
+            self.written += bytes.len();
+            self.slots.write(offset, bytes)
         }
         pub fn end(&mut self, version_counter: u32) -> Option<UpdateStatus> {
-            finish(&mut self.copies, version_counter, STARTS).ok()
+            self.slots.end(version_counter)
         }
         pub fn linked(&mut self) -> Option<UpdateStatus> {
-            if self.self_test {
-                confirm(&mut self.copies, self.running, true, true)
-            } else {
-                give_up(&mut self.copies, self.running)
-            }
+            self.slots.linked()
         }
     }
 
@@ -428,10 +399,9 @@ mod update {
 
     impl Bench {
         fn new(counter: u32, image: Vec<u8>) -> Bench {
-            let first = store::next(&store::Read::Nothing, &Stored::first(1)).unwrap();
-            let mut slots = [[0; SLOT]; 2];
-            put(&mut slots[0], 1);
-            let flash = Flash { copies: Copies([first.bytes, [0; COPY_LEN]]), slots, open: None, running: Start::Recovery, self_test: true, good_writes: usize::MAX, begun: 0 };
+            let mut slots = Slots::new(vec![0; SIZE]);
+            slots.factory(1);
+            let flash = Flash { slots, written: 0, good_writes: usize::MAX, begun: 0 };
             let measurement = boot_abi::sha256::digest(&image);
             let node = Node { scene: Scene::Updating, image: (counter, image, measurement), ..Node::new() };
             Bench { h: Host { flash: Some(flash), ..host() }, node, starts: Vec::new(), lose: |_| false, forget: 0, change: None, blocks: 0 }
@@ -445,9 +415,7 @@ mod update {
             let end = self.h.now_us + ms * MS;
             let mut reason = Reason::PowerOn;
             loop {
-                let f = self.flash();
-                let d = choose(&mut f.copies, [&f.slots[0], &f.slots[1]], &TestKeys);
-                (f.running, f.open) = (d.start, None);
+                let d = self.flash().slots.start();
                 self.starts.push(d.start);
                 let Start::Slot { version_counter, .. } = d.start else { panic!("recovery") };
                 let mut m = image(version_counter, UNIT, &public(), self.starts.len() as u32, reason, self.h.now_us);
@@ -471,6 +439,7 @@ mod update {
                                 let (_, counter, image) = self.change.take().unwrap();
                                 let measurement = boot_abi::sha256::digest(&image);
                                 self.node.image = (counter, image, measurement);
+                                self.node.offer_now = true;
                             }
                             if block && self.blocks == self.forget {
                                 self.node.channel = None;
@@ -507,7 +476,7 @@ mod update {
             assert_eq!(b.starts, [OLD, slot(1, 2, true)]);
             assert_eq!(b.told().iter().filter(|t| t.0 != Trial).copied().collect::<Vec<_>>(), [(Offered, 2), (Verifying, 2), (Kept, 2)]);
             assert!(b.blocks >= if lose(1) { 20 } else { 8 }, "{}", b.blocks);
-            assert_eq!((b.flash().begun, b.flash().slots[1].to_vec()), (1, bytes(2)));
+            assert_eq!((b.flash().begun, b.flash().slots.slot(1).to_vec()), (1, bytes(2)));
             assert_eq!(b.node.boots, [(1, Reason::PowerOn), (2, Reason::Commanded)]);
             // and it is what starts from now on
             b.starts.clear();
@@ -519,7 +488,7 @@ mod update {
     #[test]
     fn a_new_image_that_fails_its_self_test_is_given_up() {
         let mut b = Bench::new(2, bytes(2));
-        b.flash().self_test = false;
+        b.flash().slots.self_test = false;
         assert!(b.run(5_000, |n| n.updates.last() == Some(&(ReturnedToPrevious, 2))), "{:?}", b.told());
         b.run(10, |_| false);
         assert_eq!(b.starts, [OLD, slot(1, 2, true), OLD]);
@@ -541,9 +510,7 @@ mod update {
         assert_eq!((b.blocks, b.told(), b.starts.len()), (0, vec![], 1));
         // kept: 2. The unit says it runs 1, so that the store and not the unit is asked
         let mut b = Bench::new(1, bytes(1));
-        let f = b.flash();
-        f.copies.0[0] = store::next(&store::Read::Nothing, &Stored::first(2)).unwrap().bytes;
-        put(&mut f.slots[0], 2);
+        b.flash().slots.factory(2);
         assert_eq!(b.flash().begin(1, 10).unwrap().state, RefusedVersion);
         b.run(1_000, |_| false);
         assert_eq!((b.blocks, b.starts.clone()), (0, vec![slot(0, 2, false)]));
@@ -554,7 +521,7 @@ mod update {
         let mut b = Bench::new(2, bytes(2));
         b.node.image.2[31] ^= 1;
         b.run(1_000, |_| false);
-        assert_eq!(b.flash().slots[1].to_vec(), bytes(2), "all of it was written");
+        assert_eq!(b.flash().slots.slot(1).to_vec(), bytes(2), "all of it was written");
         assert_eq!((b.told(), b.starts.len()), (vec![(Offered, 2)], 1));
         b.run(10, |_| false);
         assert_eq!(b.starts, [OLD, OLD]);
@@ -591,7 +558,7 @@ mod update {
             b.change = Some((3, counter, image.clone()));
             b.run(1_000, |n| n.updates.last() == Some(&(Verifying, counter)));
             assert_eq!(b.node.updates.last(), Some(&(Verifying, counter)), "{:?}", b.told());
-            assert_eq!((b.flash().begun, b.flash().slots[1].to_vec()), (2, image));
+            assert_eq!((b.flash().begun, b.flash().slots.slot(1).to_vec()), (2, image));
         }
     }
 
