@@ -234,6 +234,28 @@ fn questions_go_out_and_each_gets_its_own_answer() {
     }
 }
 
+/// The other side names its time once, and the program repeats that number with each answer. An hour later it is an hour later.
+#[test]
+fn the_time_of_the_other_side_goes_on_and_is_taken_once() {
+    let (mut b, mut net, mut p) = (Bench::new(), Far1::new(5), Honest::new(0, 0));
+    b.ms = 7_000;
+    b.beats(200, &mut net, &mut p);
+    let (time, opened, came) = b.w.new_time().unwrap();
+    assert!(time == CLOCK + 3 && (7_000..came).contains(&opened) && came < b.ms, "{time} {opened} {came}");
+    assert_eq!(b.w.new_time(), None);
+    b.ms += 3_600_000;
+    assert!(b.w.line.ask(b.ms, 1, b"x"));
+    b.beats(200, &mut net, &mut p);
+    assert_eq!(b.told.len(), 1);
+    assert_eq!((b.w.time(came + 3_600_000), b.w.new_time()), (Some(CLOCK + 3 + 3_600), None));
+    // another connection brings another one
+    net.close();
+    b.beats(5_000, &mut net, &mut p);
+    assert!(b.w.new_time().is_some_and(|(_, o, c)| o > came && c > o));
+    b.w.stop(&mut net, &mut |_, _| ());
+    assert_eq!((b.w.time(b.ms), b.w.new_time()), (None, None));
+}
+
 #[test]
 fn it_is_quiet_when_there_is_nothing_to_do() {
     let (mut b, mut net, mut p) = (Bench::new(), Far1::new(3), Honest::new(0, 0));

@@ -66,7 +66,12 @@ pub struct Wire<const Q: usize, const B: usize, const OUT: usize> {
     took: bool,
     /// The program knows of a connection that is gone.
     knows: bool,
+    /// What the other side named as the time, and when that came.
     time: Option<(u64, u64)>,
+    /// The last connection opened then: whatever it said was asked for after that.
+    opened: u64,
+    /// Nobody has taken [`Self::new_time`] yet.
+    told: bool,
     why: [u8; MAX_REASON],
     why_n: usize,
 }
@@ -79,7 +84,7 @@ impl<const Q: usize, const B: usize, const OUT: usize> Default for Wire<Q, B, OU
 
 impl<const Q: usize, const B: usize, const OUT: usize> Wire<Q, B, OUT> {
     pub const fn new() -> Self {
-        Wire { line: Line::new(), out: [0; OUT], from: 0, to: 0, stuck: 0, new: false, took: false, knows: false, time: None, why: [0; MAX_REASON], why_n: 0 }
+        Wire { line: Line::new(), out: [0; OUT], from: 0, to: 0, stuck: 0, new: false, took: false, knows: false, time: None, opened: 0, told: true, why: [0; MAX_REASON], why_n: 0 }
     }
 
     /// Why the last connection ended, for the owner.
@@ -95,6 +100,14 @@ impl<const Q: usize, const B: usize, const OUT: usize> Wire<Q, B, OUT> {
     /// The time that the other side named last, carried on to `ms`.
     pub fn time(&self, ms: u64) -> Option<u64> {
         self.time.map(|(time, at)| time.saturating_add(ms.saturating_sub(at) / 1000))
+    }
+
+    /// A time that the other side has just read, once: the time, when the connection opened, and when the answer came. It was read between the two.
+    /// It is as good as the program's check of who the other side is.
+    pub fn new_time(&mut self) -> Option<(u64, u64, u64)> {
+        let (time, at) = self.time.filter(|_| !self.told)?;
+        self.told = true;
+        Some((time, self.opened, at))
     }
 
     fn end(&mut self, ms: u64, net: &mut impl Net, answer: &mut impl FnMut(u32, Option<&[u8]>), why: &str) {
@@ -122,7 +135,7 @@ impl<const Q: usize, const B: usize, const OUT: usize> Wire<Q, B, OUT> {
         while let Some(asker) = self.line.given_up(u64::MAX) {
             answer(asker, None);
         }
-        self.time = None;
+        (self.time, self.told) = (None, true);
     }
 
     /// Do the next thing. `answer` gets what somebody asked for, or `None`: there is no answer, and nobody knows whether it was done.
@@ -154,6 +167,7 @@ impl<const Q: usize, const B: usize, const OUT: usize> Wire<Q, B, OUT> {
                 self.end(ms, net, answer, "nobody answers at the address");
             } else if net.is_open() {
                 self.new = self.line.opened(ms);
+                (self.opened, self.time, self.told) = (ms, None, true);
             }
             return;
         }
@@ -232,8 +246,9 @@ impl<const Q: usize, const B: usize, const OUT: usize> Wire<Q, B, OUT> {
             let n = w.len();
             return self.end(ms, net, answer, core::str::from_utf8(&why[..n]).unwrap_or(""));
         }
-        if let Some(time) = said.time {
-            self.time = Some((time, ms));
+        // the program says it with every answer, and the other side was asked once: only another number is a new one
+        if let Some(time) = said.time.filter(|t| self.time.map(|s| s.0) != Some(*t)) {
+            (self.time, self.told) = (Some((time, ms)), false);
         }
         // the bytes for the other side are the last part of what it said; what stands before them may be somebody's record
         let from = len - said.send.len();
