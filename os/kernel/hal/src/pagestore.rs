@@ -41,6 +41,11 @@ pub mod place {
     pub const MESSAGES_ROOM: u64 = 64 * MIB;
     /// Behind everything.
     pub const END: u64 = MESSAGES + MESSAGES_ROOM;
+    /// The notes of the customers ([`crate::idnotes`]), with room to grow. Behind [`END`], because a data disk without accounts does not need it.
+    pub const NOTES: u64 = END;
+    pub const NOTES_ROOM: u64 = 64 * MIB;
+    #[cfg(test)]
+    const _: () = assert!(crate::idnotes::SECTORS <= NOTES_ROOM && NOTES + NOTES_ROOM <= crate::gpt::PROGRAMS_MIB * MIB);
     #[cfg(any(test, feature = "apps"))]
     const _: () = assert!(crate::appstore::SECTORS <= PROGRAMS_ROOM);
     #[cfg(any(test, feature = "scsi"))]
