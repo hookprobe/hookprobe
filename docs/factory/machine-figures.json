@@ -20,7 +20,10 @@
         }
       ],
       "not_known": "no `hardware` object in the answer; `lower_bound` true means the real figure is at least this",
-      "note": "It comes from the device tree. A cloud machine that describes itself in another way (ACPI) may have no `hardware` object: to be looked at on one."
+      "note": "It comes from the device tree. Asked on the model of an Oracle machine on 2 January 2027, which describes itself by ACPI: the answer has no `hardware` object there.",
+      "not_on": [
+        "cloud"
+      ]
     },
     {
       "name": "machine.memory.used_bytes",
@@ -60,7 +63,10 @@
         }
       ],
       "not_known": "no `hardware` object in the answer",
-      "note": "It comes from the device tree. A cloud machine that describes itself in another way (ACPI) may have no `hardware` object: to be looked at on one."
+      "note": "It comes from the device tree. Asked on the model of an Oracle machine on 2 January 2027, which describes itself by ACPI: the answer has no `hardware` object there.",
+      "not_on": [
+        "cloud"
+      ]
     },
     {
       "name": "machine.cores.running",
@@ -78,7 +84,10 @@
         }
       ],
       "not_known": "no `hardware` object in the answer",
-      "note": "It comes from the device tree. A cloud machine that describes itself in another way (ACPI) may have no `hardware` object: to be looked at on one. The cloud image works on one core, whatever the machine has."
+      "note": "It comes from the device tree. Asked on the model of an Oracle machine on 2 January 2027, which describes itself by ACPI: the answer has no `hardware` object there. The cloud image works on one core, whatever the machine has.",
+      "not_on": [
+        "cloud"
+      ]
     },
     {
       "name": "machine.cpu.part_us",
@@ -251,7 +260,7 @@
       "kind": "level",
       "state": "missing",
       "owner": "kernel",
-      "why": "A count without its time looks like now. Only GET /api/recoveries carries a time today (`now_ms`, the device's tick counter in milliseconds, which is not a date). It needs a mark beside it that says whether the clock is set."
+      "why": "A count without its time looks like now. Only GET /api/recoveries carries a time today (`now_ms`, the device's tick counter in milliseconds, which is not a date). The mark that says whether the clock is set is there already: `clock` in GET /api/health (\"unsynced\" on the model)."
     }
   ]
 }
