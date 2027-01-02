@@ -985,9 +985,9 @@ over device-to-device mesh.
 3. The feed starts its clock at 8 days and refills. HomePods'.
 4. Proof: QEMU, traffic, restart, the same walk. Then the CM5, on the operator's word.
 
-## Amendment A8 — the graph of a server on the internet (design, graph side and tests started on the operator's yes, 2027-01-02; in no image)
+## Amendment A8 — the graph of a server on the internet (operator's yes of 2027-01-02: design, graph side, tests, and the kernel's side for a test build; in no image)
 
-**What the operator said yes to:** the design, the graph side and its tests on a build machine. Not the kernel's side, and not an image: that needs a yes of its own.
+**What the operator said yes to** on 2027-01-02: the design, the graph side and its tests; later that day the kernel's side too, **for a test build only.** An image needs a yes of its own.
 A7 was withdrawn (A6.3b), so its number stays unused. The machine is the one of [ADR 0097](0097-root-secret-of-a-cloud-machine.md).
 
 ### A8.1 · Two questions, and no visitor
@@ -1003,7 +1003,7 @@ of a visitor is kept. The addresses of those who sign in, or try to, are kept as
 ### A8.2 · Nothing is learned, because the machine knows its reasons
 
 Read in the kernel's source on 2027-01-02, for a cloud machine as it is built today (`cloud,mcserve,wpa3,visitors`): Mission Control's node (`mcserve.rs`) is the only one that sends, and it begins these and no others.
-The start-up tests that ask for an address and a name come after the point where such a build begins to serve, so they never run there. Not watched on a real machine yet.
+The start-up tests that ask for an address and a name come after the point where such a build begins to serve, so they never run there. The kernel session read the same list from its code, and that `node.flush` is the only way out in such a build (#1815, 2027-01-02). Not watched on a real machine yet.
 
 | What | To | Behind it |
 |---|---|---|
@@ -1033,11 +1033,12 @@ a much sharper question than at home:
 
 ### A8.4 · What counts as a start
 
-`neuro_core::outstart` reads the frame at the last place before the network card, so that no part of heqk can send past it. A TCP SYN without ACK, any UDP, an echo request, and any other protocol
+`neuro_core::outstart` reads the frame at the last place before the network card, so that no part of heqk can send past it, and only once the card has taken it: a frame that it did not take is offered again. A SYN that is sent
+again because nobody answered is the same start, known by its sequence number (both from the kernel session). A TCP SYN without ACK, any UDP, an echo request, and any other protocol
 inside IP count. Answers do not. **A frame that cannot be read is not passed over:** it counts as odd, "not readable".
 
 UDP counts always because a cloud machine as built today answers nobody over UDP. **HTTP/3, the storage service or HTP would end that** (`storsvc` and `htplive` send from the same loop and are in no cloud build): then this rule
-has to change first, or whoever is answered would get in as a start.
+has to change first, or whoever is answered would get in as a start. The kernel session says so before one of them goes into a cloud build.
 
 ### A8.5 · Limits, in plain words
 
@@ -1054,8 +1055,9 @@ has to change first, or whoever is answered would get in as a start.
 | Step | Whose | State |
 |---|---|---|
 | 1. The table, the reader of frames, the commands (`outtab`, `outstart`, `srvgraph`, proposed version 0) | K-NIR | **Done 2027-01-02**, host only |
-| 2. Is the list in A8.2 whole, also for the other ways a frame can leave? Agree the format | Kernel | Open |
-| 3. A place for it (24 KiB at most, a fortieth of the home's) and the feed, behind a feature of its own | Kernel | Needs the operator's yes |
+| 2. Is the list in A8.2 whole, and is there one way out? | Kernel | **Yes to both, 2027-01-02** |
+| 2b. The isolated program: `el0-graph` with the feature `server`, in the same window, under a magic of its own. A file of 16,664 bytes, 31 KiB of memory beside stack and IO region | K-NIR | **Built 2027-01-02** for QEMU and the CM5's addresses; never started |
+| 3. A host for it and the feed, behind a feature of its own, in a test build | Kernel | Asked on 2027-01-02, with the operator's yes |
 | 4. "What your server connected to" in Mission Control | K-NIR | After 3 |
 | 5. In an image | Operator | A separate decision |
 

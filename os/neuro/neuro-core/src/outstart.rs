@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Did the machine begin something with this frame? (ADR 0089 Amendment A8, for `outtab`.) The kernel asks at the last place
-//! before the network card, so that no part of heqk can send past it.
+//! before the network card, so that no part of heqk can send past it, and **only after the card has taken the frame**: one that
+//! it did not take is offered again. `Sent` is what the kernel keeps for it.
 //!
 //! - A TCP SYN without ACK begins a connection. Everything else of TCP belongs to one that is known or that a visitor began.
 //! - UDP always counts: a cloud machine as built today answers nobody over UDP. **Once it does (HTTP/3, the storage service, HTP),
@@ -10,6 +11,8 @@
 //! - A later fragment belongs to the first one. A first fragment without the ports cannot be read.
 //! - ARP, neighbour discovery and group membership stay in the local network and do not count.
 //! - **What cannot be read counts as `UNREAD`,** and is never passed over: it left the machine.
+//!
+//! - A SYN that is sent again, because nobody answered, is the same start (`Sent`).
 //!
 //! No visitor is read here: the source of a frame is the machine, and what answers a visitor is not a start.
 
@@ -22,9 +25,43 @@ pub struct Start {
     pub proto: u8,
     pub dst: Option<Ip>,
     pub port: u16,
+    /// Of TCP: the source port and the sequence number. A SYN that is sent again has the same ones.
+    pub syn: (u16, u32),
 }
 
-const LOST: Option<Start> = Some(Start { proto: UNREAD, dst: None, port: 0 });
+/// What the kernel keeps: the last connections begun over TCP. All-zero bytes are an empty one.
+pub struct Sent {
+    last: [Option<Start>; 16],
+    at: usize,
+}
+
+impl Sent {
+    pub const fn new() -> Self {
+        Sent { last: [None; 16], at: 0 }
+    }
+
+    /// The card has taken `frame`. What it begins, and `None` for a SYN that was sent before. With more than 16 connections waiting at
+    /// once a repeated one counts again: then the number of tries is too high, and nothing is hidden.
+    pub fn sent(&mut self, frame: &[u8]) -> Option<Start> {
+        let s = start(frame)?;
+        if s.proto == TCP {
+            if self.last.contains(&Some(s)) {
+                return None;
+            }
+            self.last[self.at] = Some(s);
+            self.at = (self.at + 1) % self.last.len();
+        }
+        Some(s)
+    }
+}
+
+impl Default for Sent {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+const LOST: Option<Start> = Some(Start { proto: UNREAD, dst: None, port: 0, syn: (0, 0) });
 
 /// An Ethernet frame on its way out. `None`: it begins nothing.
 pub fn start(frame: &[u8]) -> Option<Start> {
@@ -92,7 +129,7 @@ fn v6(ip: &[u8]) -> Option<Start> {
 /// `quiet`: the types that answer or stay in the local network.
 fn icmp(b: &[u8], dst: Ip, proto: u8, echo: u8, quiet: &[u8]) -> Option<Start> {
     match b.first() {
-        Some(&t) if t == echo => Some(Start { proto, dst: Some(dst), port: 0 }),
+        Some(&t) if t == echo => Some(Start { proto, dst: Some(dst), port: 0, syn: (0, 0) }),
         Some(t) if quiet.contains(t) => None,
         _ => LOST,
     }
@@ -102,9 +139,9 @@ fn l4(b: &[u8], dst: Ip, proto: u8) -> Option<Start> {
     let port = |b: &[u8]| u16::from_be_bytes([b[2], b[3]]);
     match proto {
         // the flags: SYN without ACK, whatever else is set
-        TCP if b.len() >= 20 => (b[13] & 0x12 == 0x02).then(|| Start { proto, dst: Some(dst), port: port(b) }),
-        UDP if b.len() >= 8 => Some(Start { proto, dst: Some(dst), port: port(b) }),
+        TCP if b.len() >= 20 => (b[13] & 0x12 == 0x02).then(|| Start { proto, dst: Some(dst), port: port(b), syn: (u16::from_be_bytes([b[0], b[1]]), u32::from_be_bytes([b[4], b[5], b[6], b[7]])) }),
+        UDP if b.len() >= 8 => Some(Start { proto, dst: Some(dst), port: port(b), syn: (0, 0) }),
         TCP | UDP | UNREAD => LOST,
-        _ => Some(Start { proto, dst: Some(dst), port: 0 }),
+        _ => Some(Start { proto, dst: Some(dst), port: 0, syn: (0, 0) }),
     }
 }
