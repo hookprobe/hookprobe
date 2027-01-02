@@ -79,7 +79,7 @@ fn main() {
             rows.push(both);
             // the planner, with a table of 4,096 places. HSDE's day ends before `next`, the planner's `to` is the last moment itself
             let limits = gf::Limits { devices: 64, places: ids.len() as u32, device_rows: 8192, questions: 4096 };
-            let mut fill = gf::Refill::new(limits, next - 1, gf::START_S).unwrap();
+            let mut fill = gf::Refill::new(limits, gf::Clock { ms: next - 1, s: gf::START_S }, 0).unwrap();
             let (mut small, mut sent, at) = (vec![Group::default(); 4096], vec![], Instant::now());
             while let Some(p) = fill.question() {
                 let test = |field, r: (u32, u32), less| Test { field, low: r.0 as u64 - less, high: r.1 as u64 - less, not: false };

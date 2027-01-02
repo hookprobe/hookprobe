@@ -13,7 +13,7 @@
 //!
 //! `late_s`: the last `late_s` seconds arrive first (the device already runs) and the older events after them.
 //! `scanners`: so many added devices reach 200,000 addresses each on day 16.
-use neuro_core::graphfill::{Limits, Question, Refill, Row, TooMany, What, START_S};
+use neuro_core::graphfill::{Clock, Limits, Question, Refill, Row, TooMany, What, START_S};
 use neuro_core::graphtab::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Mutex;
@@ -136,7 +136,7 @@ fn planned(every: &[Ev], hour: u32, of: &HashMap<u64, u32>, ids: &[u64]) -> (Vec
     }
     // the graph's clock began `START_S` before now; the comparison wants the recording's
     let (now_ms, ago) = (hour as u64 * 1000, |s: u32| hour - (START_S - s));
-    let mut r = Refill::new(Limits { devices: 256, places, device_rows: DEVICE_ROWS, questions: 4096 }, now_ms, START_S).unwrap();
+    let mut r = Refill::new(Limits { devices: 256, places, device_rows: DEVICE_ROWS, questions: 4096 }, Clock { ms: now_ms, s: START_S }, 0).unwrap();
     let mut out = vec![];
     while let Some(q) = r.question() {
         let mut answer = ask(&rows, &q);

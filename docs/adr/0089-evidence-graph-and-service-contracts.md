@@ -997,6 +997,20 @@ over device-to-device mesh.
 3. The feed starts its clock at 8 days and refills. HomePods'.
 4. Proof: QEMU, traffic, restart, the same walk. Then the CM5, on the operator's word.
 
+**What the graph does when the date is wrong** (2027-01-02, K-NIR, on a host; the rule is D6 of ADR 0101, approved by the operator the same day and in force when #3587 is merged). Nothing in the graph goes because of a date: its
+week, the labels' ids and the record of sign-ins count from the start of the machine or by their number. Dates come in at one place, the refill, and there two things were missing:
+
+| The date at the refill | Before | Now (`graphfill`) |
+|---|---|---|
+| Before the newest stored event | Events of earlier weeks came back as this week's: with five days, more than 500 relations of the test home at a wrong time | Refused; the graph stays as it is, and the caller asks again when the clock was set |
+| Far ahead | An empty graph. Nothing is lost in the store, but nobody filled it again later | `Clock::moved` says after a correction that the graph has to be emptied and filled again; then everything is back |
+| Ahead by less than a week | The same with the oldest days missing | The same: put right after the correction |
+
+The kernel's part, with the feed: give `Refill::new` the time that the store's keeper believes and the time of the newest stored event, keep `Refill::clock`, and ask `moved` when the time is confirmed.
+Save the log before the second refill, so that what is live comes back too. Emptying is `CMD_RESET`, as after a fault of the server: the kernel puts the owner's answers and the open sessions back, as it does then; the earlier sign-ins
+of this start are gone from the graph and stay in the kernel's own record.
+*Not covered:* a wrong date that nobody ever corrects, when it lies after the newest event. Then days are missing in the graph; they are still in the store.
+
 ## Amendment A8 — the graph of a server on the internet (operator's yes of 2027-01-02: design, graph side, tests, and the kernel's side for a test build; in no image)
 
 **What the operator said yes to** on 2027-01-02: the design, the graph side and its tests; later that day the kernel's side too, **for a test build only.** An image needs a yes of its own.

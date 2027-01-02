@@ -17,6 +17,11 @@
 //! - **Classes stay as they were:** a name that a connection said and a name that was joined are different questions and
 //!   different events. A store that cannot tell them apart must not answer.
 //!
+//! - **The dates of the store meet the graph's clock here, and only here** (ADR 0101 D6). The graph itself counts seconds since the start, so
+//!   no wrong date makes it forget. But a refill places old events by the date, so it has to be one that the store believes
+//!   (`hsde_store::keeper`); one that lies before the newest stored event is refused, and after a correction [`Clock::moved`] says that the
+//!   graph has to be emptied and filled again. What is in the store stays as it is in each case.
+//!
 //! Counts are lower than before the restart: an edge gets the first and the last time of its row, not each event.
 use crate::graphsrv::{encode_event, EV_ASKED, EV_NAME_JOINED, EV_NAME_SAID, EV_SIZE, EV_TCP, EV_UDP};
 
@@ -29,6 +34,8 @@ const PORT_ROWS: u32 = 8;
 /// Halvings of a device, a place and a second part, and the question itself.
 const DEPTH: usize = 97;
 const UDP: u32 = 1 << 16;
+/// Two readings of the time may differ by so much and still be the same clock: the store's own measure (`hsde_store::keeper::SLIP`).
+pub const SLIP_MS: u64 = 3_600_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum What {
@@ -111,11 +118,25 @@ fn halves(r: (u32, u32)) -> [(u32, u32); 2] {
     [(r.0, mid), (mid + 1, r.1)]
 }
 
+/// One moment on both clocks: milliseconds since 1970, and the graph's seconds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Clock {
+    pub ms: u64,
+    pub s: u32,
+}
+impl Clock {
+    /// `now`, a later moment by a clock that is believed now, does not go on from this one. A graph that was filled by this one
+    /// has its old events in the wrong place: empty it and fill it again.
+    pub fn moved(&self, now: Clock) -> bool {
+        let then = self.ms.saturating_add(u64::from(now.s.saturating_sub(self.s)) * 1000);
+        then.abs_diff(now.ms) > SLIP_MS
+    }
+}
+
 pub struct Refill {
     limits: Limits,
-    /// The time on both clocks when the refill began.
-    now_ms: u64,
-    now_s: u32,
+    /// The moment when the refill began.
+    now: Clock,
     what: usize,
     /// The parts still to be asked, the next one last.
     parts: [Part; DEPTH],
@@ -127,14 +148,17 @@ pub struct Refill {
 }
 
 impl Refill {
-    /// `now_ms`: the time since 1970, as the store believes it (with a wrong clock the window would be empty). `now_s`: the same moment on the graph's clock, which began at
-    /// [`START_S`] or later. `None` when a time or a limit makes no sense: then the graph starts empty.
-    pub fn new(limits: Limits, now_ms: u64, now_s: u32) -> Option<Refill> {
-        if now_s < START_S || now_ms / 1000 < u64::from(WINDOW_S) || limits.device_rows == 0 {
+    /// `now`: the time since 1970 **as the store believes it**, and the same moment on the graph's clock, which began at [`START_S`] or later.
+    /// `newest_ms`: the time of the newest stored event that has one, 0 without any.
+    ///
+    /// `None` when a limit or the time makes no sense, also when it is before what is stored already: by such a clock events of
+    /// weeks ago would come back as those of this week. The graph then stays as it is, and the caller asks again when the clock was set.
+    pub fn new(limits: Limits, now: Clock, newest_ms: u64) -> Option<Refill> {
+        if now.s < START_S || now.ms / 1000 < u64::from(WINDOW_S) || now.ms.saturating_add(SLIP_MS) < newest_ms || limits.device_rows == 0 {
             return None;
         }
         let none = Part { device: (0, 0), place: (0, 0), second: (0, 0) };
-        let mut r = Refill { limits, now_ms, now_s, what: 0, parts: [none; DEPTH], len: 0, device: (0, 0), ports: (0, 0, 0), report: Report::default() };
+        let mut r = Refill { limits, now, what: 0, parts: [none; DEPTH], len: 0, device: (0, 0), ports: (0, 0, 0), report: Report::default() };
         if limits.devices > 0 && limits.places > 0 {
             r.begin();
         } else {
@@ -155,6 +179,11 @@ impl Refill {
         (self.device, self.ports) = ((0, 0), (0, 0, 0));
     }
 
+    /// The clock that this refill goes by: keep it, for [`Clock::moved`].
+    pub fn clock(&self) -> Clock {
+        self.now
+    }
+
     pub fn report(&self) -> Report {
         self.report
     }
@@ -162,8 +191,8 @@ impl Refill {
     /// The question to ask now. The same one until it is answered. `None`: the refill is over.
     pub fn question(&self) -> Option<Question> {
         let p = self.parts[..self.len].last()?;
-        let from = self.now_ms - u64::from(WINDOW_S) * 1000;
-        Some(Question { what: ORDER[self.what], device: p.device, place: p.place, second: p.second, from, to: self.now_ms })
+        let from = self.now.ms - u64::from(WINDOW_S) * 1000;
+        Some(Question { what: ORDER[self.what], device: p.device, place: p.place, second: p.second, from, to: self.now.ms })
     }
 
     /// End the refill: the store failed. What was sent stays right.
@@ -267,7 +296,7 @@ impl Refill {
             What::Said => (EV_NAME_SAID, 0),
             What::Joined => (EV_NAME_JOINED, 0),
         };
-        let at = |ms: u64| self.now_s - ((self.now_ms - ms) / 1000) as u32;
+        let at = |ms: u64| self.now.s - ((self.now.ms - ms) / 1000) as u32;
         let (first, last) = (at(r.first), at(r.last));
         for ts in [Some(first), (last != first).then_some(last)].into_iter().flatten() {
             if let Some(e) = encode_event(kind, dev, port, ts, place, second) {
