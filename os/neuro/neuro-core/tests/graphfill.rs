@@ -32,7 +32,7 @@ impl Plain {
 }
 /// Runs a refill with room for `room` rows. Device 9 has no slot, place 5 no id.
 fn fill(store: &Plain, limits: Limits, room: usize) -> (Vec<Sent>, Report) {
-    let mut r = Refill::new(limits, NOW, NOW_S).unwrap();
+    let mut r = Refill::new(limits, Clock { ms: NOW, s: NOW_S }, 0).unwrap();
     let mut out = vec![];
     while let Some(q) = r.question() {
         assert_eq!((q.from, q.to), (AGO, NOW));
@@ -184,7 +184,7 @@ fn oldest_first() {
 
 #[test]
 fn what_the_store_should_not_have_said_is_left_out() {
-    let mut r = Refill::new(Limits { devices: 3, places: 10, ..WIDE }, NOW, NOW_S).unwrap();
+    let mut r = Refill::new(Limits { devices: 3, places: 10, ..WIDE }, Clock { ms: NOW, s: NOW_S }, 0).unwrap();
     let good = conn(1, 2, 443).1;
     let mut bad = [
         Row { device: 4, ..good }, Row { device: 0, ..good }, Row { place: 11, ..good }, Row { place: 0, ..good }, Row { second: 131_072, ..good },
@@ -210,20 +210,20 @@ fn it_ends_and_says_what_is_missing() {
     let (got, rep) = fill(&store, Limits { questions: 5, ..WIDE }, 10);
     assert!(got.is_empty() && rep.questions == 5 && rep.given_up > 0);
     // the store fails
-    let mut r = Refill::new(WIDE, NOW, NOW_S).unwrap();
+    let mut r = Refill::new(WIDE, Clock { ms: NOW, s: NOW_S }, 0).unwrap();
     r.stop();
     assert!(r.question().is_none() && r.report().given_up == 4);
     r.answer(Err(TooMany), |_| None, |_| None, |_| unreachable!());
     // nothing is known: over at once, and that is whole
-    let r = Refill::new(Limits { devices: 0, ..WIDE }, NOW, NOW_S).unwrap();
+    let r = Refill::new(Limits { devices: 0, ..WIDE }, Clock { ms: NOW, s: NOW_S }, 0).unwrap();
     assert!(r.question().is_none() && r.report() == Report::default());
     // a clock that is not set, or a graph clock without room for the window
-    assert!(Refill::new(WIDE, 1000, NOW_S).is_none() && Refill::new(WIDE, NOW, START_S - 1).is_none());
+    assert!(Refill::new(WIDE, Clock { ms: 1000, s: NOW_S }, 0).is_none() && Refill::new(WIDE, Clock { ms: NOW, s: START_S - 1 }, 0).is_none());
     // the largest numbers
     let max = Limits { devices: u32::MAX, places: u32::MAX, device_rows: u32::MAX, questions: u32::MAX };
     let said = |second| (What::Said, Row { second, ..conn(1, 1, 0).1 });
     let top = Plain(vec![conn(u32::MAX, u32::MAX, 131_071), conn(u32::MAX, u32::MAX, 131_070), conn(1, 1, 0), conn(1, 1, 1), said(1), said(2)]);
-    let mut r = Refill::new(max, NOW, NOW_S).unwrap();
+    let mut r = Refill::new(max, Clock { ms: NOW, s: NOW_S }, 0).unwrap();
     let mut n = 0;
     while let Some(q) = r.question() {
         let mut rows = top.rows(&q);

@@ -9,7 +9,7 @@
 use hsde_query::{Count, Field, Group, Order, Right, Run, Source, Stop, Table as Labels, Test, Which, BY};
 use hsde_store::catalogue::{Catalogue, Names, Shelf};
 use hsde_store::chapter::{write_named, Body, Chapter, Loud, Note, Sealer};
-use hsde_store::intake::{Clock, Event, Intake, Kind as Of, Writer, BODY};
+use hsde_store::intake::{Clock as Trust, Event, Intake, Kind as Of, Writer, BODY};
 use hsde_store::log::{Entry, Got, Log, Page, Store, PAGE};
 use hsde_store::named::{self, Join, Named, What as Is};
 use hsde_store::pack::BLOCK;
@@ -333,7 +333,7 @@ fn restart(h: &mut Hsde) {
 fn event(s: &Seen, seq: u64) -> Event {
     let mut body = [0; BODY];
     (body[0], body[1]) = (s.place, s.second);
-    Event { kind: if s.what == What::Connected { Of::Flow } else { Of::Name }, schema: 1, clock: Clock::Network, start: 1, seq, occurred: s.at * 1000, device: s.device, body }
+    Event { kind: if s.what == What::Connected { Of::Flow } else { Of::Name }, schema: 1, clock: Trust::Network, start: 1, seq, occurred: s.at * 1000, device: s.device, body }
 }
 
 type Shelved = Catalogue<200>;
@@ -632,10 +632,15 @@ fn edges(s: &Graph, of: Start, now: u32) -> Edges {
 
 /// Runs the refill into `s`, without the devices that the owner erases.
 fn refill(h: &mut Hsde, s: &mut Graph, start: Start, rows: usize) -> (Report, u64) {
-    s.run(A2, CMD_RESET, &[], &mut []);
+    refill_by(h, s, start, rows, NOW_IS, NOW_IS.ms).unwrap()
+}
+const NOW_IS: Clock = Clock { ms: NOW * 1000, s: START_S + 60 };
+/// The same by any clock. `None`: it was refused, and the graph is as it was.
+fn refill_by(h: &mut Hsde, s: &mut Graph, start: Start, rows: usize, now: Clock, newest: u64) -> Option<(Report, u64)> {
     let gone = h.erasing.clone();
     let limits = Limits { devices: 30, places: h.table.places.highest(), device_rows: 800, questions: 1000 };
-    let mut r = Refill::new(limits, NOW * 1000, START_S + 60).unwrap();
+    let mut r = Refill::new(limits, now, newest)?;
+    s.run(A2, CMD_RESET, &[], &mut []);
     let (mut table, mut batch, mut above) = (vec![Group::default(); rows], vec![], 0);
     while let Some(q) = r.question() {
         let mut got = ask(h, &q, &mut table, &mut above);
@@ -647,7 +652,7 @@ fn refill(h: &mut Hsde, s: &mut Graph, start: Start, rows: usize) -> (Report, u6
         }
         batch.clear();
     }
-    (r.report(), above)
+    Some((r.report(), above))
 }
 
 #[test]
@@ -856,6 +861,41 @@ fn home(days: u64, devices: u64, events: u64) -> Vec<Seen> {
 }
 
 /// A home that brings more places than its table can hold: the newest replace the oldest, and the last 7 days are whole after a start and after an erase.
+/// ADR 0101 D6: nothing is lost and nothing is told wrong because of a date that was not right. The store has the events of 12 days.
+#[test]
+fn a_wrong_clock_neither_empties_the_graph_for_good_nor_brings_old_events_as_new() {
+    let all = household();
+    let mut h = store(&all, PLENTY);
+    restart(&mut h);
+    let mut g = BACK.lock().unwrap_or_else(|e| e.into_inner());
+    let (back, two, newest) = (&mut *g, Start(2), all.last().unwrap().at * 1000);
+    refill(&mut h, back, two, 300);
+    let right = edges(back, two, NOW_IS.s);
+    let back_by = |days: u64| Clock { ms: NOW_IS.ms - days * DAY * 1000, ..NOW_IS };
+
+    // five days behind: without the time of the newest event, what the home did a week before last comes back as this week's
+    assert!(refill_by(&mut h, back, two, 300, back_by(5), 0).is_some());
+    let wrong = edges(back, two, NOW_IS.s);
+    let invented = wrong.iter().filter(|(k, age)| right.get(k).is_none_or(|a| a.abs_diff(**age) > 3600)).count();
+    assert!(invented > 500, "{invented}");
+    // with it, such a clock is refused, and the graph stays as it was
+    refill(&mut h, back, two, 300);
+    assert!([1, 5, 11].iter().all(|&d| refill_by(&mut h, back, two, 300, back_by(d), newest).is_none()));
+    assert!(edges(back, two, NOW_IS.s) == right);
+
+    // years ahead, if anybody believed it: nothing is old enough to be shown, and nothing says that a store is at fault
+    let ahead = Clock { ms: NOW_IS.ms + 700 * DAY * 1000, ..NOW_IS };
+    let (report, _) = refill_by(&mut h, back, two, 300, ahead, newest).unwrap();
+    assert_eq!((report.rows, report.wrong, edges(back, two, ahead.s).len()), (0, 0, 0));
+    // an hour later the clock is put right. That is seen, and the second refill has everything, an hour older
+    let later = Clock { ms: NOW_IS.ms + 3_600_000, s: NOW_IS.s + 3600 };
+    assert!(ahead.moved(later) && !NOW_IS.moved(later) && !ahead.moved(Clock { ms: ahead.ms + 3_600_000, s: ahead.s + 3600 }));
+    refill_by(&mut h, back, two, 300, later, newest).unwrap();
+    let again = edges(back, two, later.s);
+    let missing = right.iter().filter(|(k, age)| **age + 3600 < WINDOW_S && again.get(k) != Some(&(**age + 3600))).count();
+    assert_eq!(missing, 0, "of {}", right.len());
+}
+
 #[test]
 fn a_table_that_is_full_loses_nothing_of_the_last_days() {
     const SMALL: usize = 4_500;
