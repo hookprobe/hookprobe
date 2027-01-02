@@ -24,7 +24,7 @@ key = "kernel"
 name = "Kernel & datapath"
 weight = 35
 items = ["OTA-01", "OTA-02", "REL-01", "REL-02", "REL-03", "REL-04", "REL-05", "REL-06", "REL-07",
-         "REL-08a", "REL-08b", "REL-09", "NET-01", "NET-02", "NET-03"]
+         "REL-08a", "REL-08b", "REL-09", "REL-10", "NET-01", "NET-02", "NET-03"]
 
 [[area]]
 key = "security"
@@ -73,6 +73,8 @@ partial = { credit = 0.5, note = "mitigated", evidence = ["metal:docs/design/met
 label = "Wi-Fi vendor firmware fix"
 [item."REL-09"]
 label = "factory reset"
+[item."REL-10"]
+label = "evidence graph beside traffic, 1 h"
 [item."NET-01"]
 label = "DNS under load"
 [item."NET-02"]
