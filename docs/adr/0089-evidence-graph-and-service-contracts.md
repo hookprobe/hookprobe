@@ -1059,8 +1059,8 @@ has to change first, or whoever is answered would get in as a start. The kernel 
 | 1. The table, the reader of frames, the commands (`outtab`, `outstart`, `srvgraph`, proposed version 0) | K-NIR | **Done 2027-01-02**, host only |
 | 2. Is the list in A8.2 whole, and is there one way out? | Kernel | **Yes to both, 2027-01-02** |
 | 2b. The isolated program: `el0-graph` with the feature `server`, in the same window, under a magic of its own. A file of 16,664 bytes, 31 KiB of memory beside stack and IO region | K-NIR | **Built 2027-01-02** for QEMU and the CM5's addresses; **run in a processor emulator the same day,** never under heqk |
-| 2c. The kernel's half as a library, `neuro_core::outfeed` (15 KiB): the queue, the addresses, what is told again after a reset, `complete`, and the text of the answer (A8.7). The kernel gives it an id for an address and a way to send one command, and calls it in five places | K-NIR | **Done 2027-01-02,** host only |
-| 3. A host for it and the feed, behind a feature of its own, in a test build | Kernel | Asked on 2027-01-02, with the operator's yes |
+| 2c. The kernel's half as a library, `neuro_core::outfeed` (15 KiB): the queue, the addresses, what is told again after a reset, `complete`, and the text of the answer (A8.7). The kernel gives it an id for an address and a way to send one command, and calls it in five places. A setting that ends counts 30 s longer, because a connection that was asked for before may still leave (the kernel's finding) | K-NIR | **Done 2027-01-02,** host only |
+| 3. A host for it and the feed, behind a feature of its own, in a test build | Kernel | **Running on an emulated cloud machine since 2027-01-02,** as the kernel session reports; a queue and an answer of its own, which `outfeed` is to replace in its next round. Not on a real machine |
 | 4. "What your server tried to connect to" in Mission Control (`Outgoing.tsx`, on Observe) | K-NIR | **Built 2027-01-02 against a simulated server;** hidden until a device states `graph_outgoing` |
 | 5. In an image | Operator | A separate decision |
 
@@ -1073,7 +1073,7 @@ bytes without a meaning) get the library's answer byte for byte, at both address
 The longest call, 400 access events with the tables full, took 6.3 million instructions; the longest with starts 0.8 million. **That is no time:** an emulator knows nothing of a real processor's speed.
 
 **Proof of step 2c** (`neuro-core/tests/outfeed.rs`): a server that fails at each of its commands is told again what is allowed, and the answer is not complete for 7 days; a start before, while and after a place is allowed is told apart inside one
-beat; 100,000 starts take no address from a record that is still shown; 640 damaged answers end in "no answer" or in a well-formed one. 21 faults were planted: 19 are noticed, and the other two are checks that stand twice. The file
+beat; 100,000 starts take no address from a record that is still shown; 640 damaged answers end in "no answer" or in a well-formed one. 21 faults were planted: 19 are noticed, and the other two are checks that stand twice. 14 more in what came with the 30 s are all noticed. The file
 `tests/outgoing.json` is written by this test and read by the test of the page, so the two sides cannot drift apart.
 
 ### A8.7 · What the page reads (proposed to the kernel session, 2027-01-02; written by `outfeed`)
