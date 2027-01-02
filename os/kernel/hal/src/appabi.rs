@@ -83,6 +83,11 @@ pub const CMD_BLOCK: u32 = 5;
 /// The clock, only with the right `Timer`: seconds since 1970 as u64, 0 while the device does not know the time. The answer
 /// has no pieces, and nobody reads it.
 pub const CMD_TIMER: u32 = 6;
+/// What happened on the program's one connection (`crate::appline`). Only with the right `Line`. The answer has no pieces.
+pub const CMD_LINE: u32 = 7;
+/// A question of the kernel for the other side of that connection. Only with the right `Line`, and only when the program has
+/// said that it takes one. The answer has no pieces.
+pub const CMD_ASK: u32 = 8;
 
 pub const ST_OK: u32 = 0;
 /// The input makes no sense. No output.

@@ -1169,6 +1169,9 @@ pub mod apps;
 /// ADR 0095: the memory of an installed program and what it exchanges with the kernel (bench `apps`).
 #[cfg(any(test, feature = "programs"))]
 pub mod appabi;
+/// ADR 0095 A1: the one connection of an installed program to the outside (bench `appline`).
+#[cfg(any(test, feature = "appline"))]
+pub mod appline;
 /// ADR 0095 D4: which programs are installed, and which version of each runs (bench `apps`).
 #[cfg(any(test, feature = "programs"))]
 pub mod appstore;
