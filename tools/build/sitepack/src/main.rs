@@ -89,6 +89,9 @@ fn run(args: &[String]) -> Result<(), String> {
             let list: String = value(args, "--open").map(words).transpose()?.unwrap_or_default().lines().filter(|l| !l.is_empty()).map(|l| format!("{l}\n")).collect();
             let names: String = value(args, "--names").unwrap_or_default().split(',').filter(|n| !n.is_empty()).map(|n| format!("{n}\n")).collect();
             let package = pack_for(&names, &items, &lines, &list, generation)?;
+            if heqk_site::form::is_half_done(&open(&package)?) {
+                return Err("a form needs all three pages: /contact/sent/, /contact/again/ and /contact/later/".into());
+            }
             std::fs::write(to, &package).map_err(|e| format!("{to}: {e}"))?;
             println!("{} pages and redirects, {} bytes, generation {generation}\nto sign: {}", items.len(), package.len(), hex(&open(&package)?.message()));
         }

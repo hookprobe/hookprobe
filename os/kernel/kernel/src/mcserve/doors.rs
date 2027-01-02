@@ -13,7 +13,7 @@
 //! **Behind a proxy all visitors have the same few addresses,** so there is one limit for new visitors together, and none for each.
 use super::*;
 use crate::visitors::{Coming, Not, Over, Page, Say, Website, FRONT};
-use crate::{clouddisk, tlshost};
+use crate::{clouddisk, messages, tlshost};
 use hal::tlsabi::*;
 use heqk_site::{exchange::REQUEST_MAX, OUT as HEAD_OUT};
 
@@ -84,6 +84,8 @@ struct Guest {
     /// When something of the answer last moved.
     moved: i64,
     out: Option<Out>,
+    /// A form comes: so many bytes of it are not here yet.
+    form: Option<usize>,
 }
 
 struct Doors {
@@ -110,7 +112,7 @@ struct Doors {
 static mut ALL_DOORS: Doors = Doors {
     socket: [None; DOORS],
     door: [Door::Free; DOORS],
-    guest: [const { Guest { door: None, done: false, news: false, got: 0, since: 0, moved: 0, out: None } }; GUESTS],
+    guest: [const { Guest { door: None, done: false, news: false, got: 0, since: 0, moved: 0, out: None, form: None } }; GUESTS],
     site: None,
     old: None,
     coming: None,
@@ -192,6 +194,9 @@ impl Doors {
             }
         }
         (guest.door, guest.done, guest.news, guest.got) = (None, false, false, 0);
+        if guest.form.take().is_some() {
+            messages::gone(g);
+        }
         unsafe { INPUT[g] = [0; IN] }; // nothing of one visitor is there when the next one comes
     }
 
@@ -217,7 +222,7 @@ impl Doors {
     }
 
     /// One turn for one visitor.
-    fn serve(&mut self, d: usize, g: usize, s: &mut tcp::Socket, now: i64, secs: u64) {
+    fn serve(&mut self, d: usize, g: usize, s: &mut tcp::Socket, now: i64, secs: u64, clock: Option<u64>) {
         let Some(th) = tlshost::guests(g) else { return self.lost(d, g, s) };
         let input = unsafe { &mut *core::ptr::addr_of_mut!(INPUT[g]) };
         let head = unsafe { &mut *core::ptr::addr_of_mut!(HEADS[g]) };
@@ -254,18 +259,38 @@ impl Doors {
             th.fault_once();
         }
         let guest = &mut self.guest[g];
-        if guest.out.is_none() && guest.news {
+        if guest.out.is_none() && guest.news && guest.form.is_none() {
             let Some(site) = self.site.as_mut() else { return self.lost(d, g, s) };
             match site.ask(store, &input[..guest.got], head) {
                 Say::NotNow => {}
                 Say::More => guest.news = false,
                 Say::Broken => return self.lost(d, g, s),
+                Say::Form { used, len } => {
+                    messages::comes(g, now);
+                    guest.form = Some(len);
+                    input.copy_within(used..guest.got, 0);
+                    guest.got -= used;
+                    guest.since = now;
+                }
                 Say::Send { head, page, keep, used } => {
                     guest.out = Some(Out { head, sent: 0, page, keep, began: now, gone: 0 });
                     input.copy_within(used..guest.got, 0);
                     guest.got -= used;
                     (guest.news, guest.moved) = (guest.got > 0, now);
                 }
+            }
+        }
+        if let (None, Some(left)) = (&guest.out, guest.form) {
+            let n = left.min(guest.got);
+            messages::piece(g, &input[..n]);
+            (guest.form, guest.got) = (Some(left - n), 0);
+            input.fill(0);
+            if left == n {
+                // what follows it is thrown away: the connection ends after this answer
+                let became = messages::whole(g, now, clock);
+                let Some(head) = self.site.as_ref().and_then(|site| site.lead(became, head)) else { return self.lost(d, g, s) };
+                (guest.form, guest.news, guest.moved) = (None, false, now);
+                guest.out = Some(Out { head, sent: 0, page: None, keep: false, began: now, gone: 0 });
             }
         }
         while let Some(out) = guest.out.as_mut() {
@@ -317,6 +342,7 @@ impl Doors {
         match &guest.out {
             Some(out) if now - guest.moved > STALL_MS || out.behind(now) > BEHIND_MS => self.lost(d, g, s),
             Some(_) => {}
+            None if guest.form.is_some() => if gone || now - guest.since > HEAD_MS { self.lost(d, g, s) },
             None if guest.done && guest.got == 0 => if gone || now - guest.since > IDLE_MS { self.bye(d, g, s, now, secs) },
             None if gone && !guest.news || now - guest.since > HEAD_MS => self.lost(d, g, s),
             None => {}
@@ -529,14 +555,16 @@ impl McNode {
             }
         }
         let secs = st.epoch_at_ms(now as u64) / 1000;
+        let clock = st.clock_synced.then_some(secs);
+        messages::turn(now, clock, auth());
         for d in 0..DOORS {
-            self.door(t, d, now, secs);
+            self.door(t, d, now, secs, clock);
         }
         self.give_way(t, now, secs);
         t.news(now);
     }
 
-    fn door(&mut self, t: &mut Doors, d: usize, now: i64, secs: u64) {
+    fn door(&mut self, t: &mut Doors, d: usize, now: i64, secs: u64, clock: Option<u64>) {
         let Some(h) = t.socket[d] else { return };
         let s = self.sockets.get_mut::<tcp::Socket>(h);
         if s.state() == tcp::State::TimeWait {
@@ -556,7 +584,7 @@ impl McNode {
                 t.door[d] = Door::Waiting(now);
                 self.in_turn(t, d, now);
             }
-            Door::Guest(g) => t.serve(d, g, s, now, secs),
+            Door::Guest(g) => t.serve(d, g, s, now, secs, clock),
             Door::Closing(since) => if now - since > CLOSE_DRAIN_MS { s.abort() },
             Door::Waiting(since) if now - since > PATIENCE_MS => s.abort(),
             Door::Waiting(_) => match s.state() {
@@ -666,7 +694,7 @@ impl McNode {
         if t.door.iter().any(|d| matches!(d, Door::Closing(_))) {
             return; // one is on its way
         }
-        let idle = |g: &usize| { let g = &t.guest[*g]; g.door.is_some() && g.done && g.out.is_none() && g.got == 0 && now - g.since >= GIVE_WAY_MS };
+        let idle = |g: &usize| { let g = &t.guest[*g]; g.door.is_some() && g.done && g.out.is_none() && g.form.is_none() && g.got == 0 && now - g.since >= GIVE_WAY_MS };
         let Some(g) = (0..GUESTS).filter(idle).min_by_key(|g| t.guest[*g].since) else {
             let behind = |g: &usize| t.guest[*g].out.as_ref().map_or(0, |o| o.behind(now));
             if let Some(g) = (0..GUESTS).filter(|g| behind(g) > BEHIND_WANTED_MS).max_by_key(behind) {

@@ -43,6 +43,7 @@ class Scope(unittest.TestCase):
                            (".github/workflows/factory-plan.yml", "tools"),
                            ("os/kernel/certreq/src/lib.rs", "kernel device qemu"),  # the HTTPS server links it
                            ("os/kernel/rootsecret/src/lib.rs", "kernel"),
+                           ("os/kernel/inbox/src/form.rs", "kernel fuzz"),
                            ("os/kernel/iam/tests/desk.rs", "kernel"),
                            ("os/kernel/idhost/src/lib.rs", "kernel fuzz"),
                            ("os/kernel/idlog/src/lib.rs", "kernel fuzz"),

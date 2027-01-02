@@ -23953,7 +23953,7 @@ fn p_asid_reclaim() -> bool {
 // KR-3 (3)+(4), ADR 0071 C1 (bench kr3): the Conductor delegation keys and the conductor_sign EL1 service. Declared last
 // so the shipping build's line numbers do not move.
 #[cfg(all(feature = "cloud", not(feature = "cm5")))]
-#[cfg_attr(not(feature = "mcserve"), allow(dead_code))] mod clouddisk; #[cfg(feature = "sitepages")] mod sitepages; #[cfg(feature = "visitors")] mod visitors; #[cfg(all(feature = "visitors", feature = "mcserve"))] mod siteapi; // the machine's own disk behind virtio-scsi (Oracle A1); the signed pages on it
+#[cfg_attr(not(feature = "mcserve"), allow(dead_code))] mod clouddisk; #[cfg(feature = "sitepages")] mod sitepages; #[cfg(feature = "visitors")] mod visitors; #[cfg(all(feature = "visitors", feature = "mcserve"))] mod siteapi; #[cfg(all(feature = "visitors", feature = "mcserve"))] mod messages; // the machine's own disk behind virtio-scsi (Oracle A1); the signed pages on it
 #[cfg(feature = "kr3")]
 mod condsign;
 

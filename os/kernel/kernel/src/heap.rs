@@ -87,7 +87,7 @@ fn arena_alloc(layout: Layout) -> Option<*mut u8> {
 }
 
 /// Run `f` with core 0's allocations in the job arena (see the module comment). Nested scopes are one scope.
-#[cfg(all(feature = "kr3", feature = "netsvc"))]
+#[cfg(any(all(feature = "kr3", feature = "netsvc"), all(feature = "visitors", feature = "mcserve")))]
 pub fn job_scope<R>(f: impl FnOnce() -> R) -> R {
     let me = this_core();
     let outer = SCOPE.swap(me, Ordering::SeqCst);
@@ -170,4 +170,14 @@ pub const fn capacity() -> usize {
 /// Bytes handed out so far (for diagnostics).
 pub fn used() -> usize {
     ALLOCATOR.off.load(Ordering::Relaxed)
+}
+
+/// What the last jobs left in their arena is wiped, if none of it is in use.
+#[cfg(all(feature = "visitors", feature = "mcserve"))]
+pub fn wipe_arena() {
+    if ARENA_LIVE.load(Ordering::SeqCst) == 0 {
+        // SAFETY: inside the arena, and nothing lives there; only core 0 takes from it
+        unsafe { core::ptr::write_bytes(arena_base() as *mut u8, 0, ARENA_HIGH.load(Ordering::Relaxed).min(ARENA_SIZE)) };
+        core::sync::atomic::compiler_fence(Ordering::SeqCst);
+    }
 }

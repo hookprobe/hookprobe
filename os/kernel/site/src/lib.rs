@@ -8,7 +8,7 @@
 //!
 //! **What a visitor can do:** ask for a page (`GET`) or only for its head (`HEAD`). A request that brings a body, folds a
 //! header, names two hosts or is unclear in any other way ends the connection: two servers behind each other must never
-//! read one request differently.
+//! read one request differently. The one exception is a form, see [`form`].
 //!
 //! **For the caller:** once, after loading: [`Site::open`], the signature over [`Site::message`], and the pages with [`Site::pages`], in
 //! pieces as they come from the store. `open` and `pages` read everything, so keep the [`Site`] and never do it for each request.
@@ -38,6 +38,7 @@
 #![deny(clippy::indexing_slicing, clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::arithmetic_side_effects)]
 
 pub mod exchange;
+pub mod form;
 mod http;
 pub mod sending;
 pub mod signed;

@@ -627,3 +627,101 @@ mod second {
         }
     }
 }
+
+mod forms {
+    use super::*;
+    use heqk_site::exchange::{take, Server, SAID};
+    use heqk_site::Served;
+    use heqk_site::form::{is_half_done, lead, takes_forms, Became, FORM_MAX};
+
+    const PAGES: [&str; 3] = ["/contact/sent/", "/contact/again/", "/contact/later/"];
+    fn with_pages(n: usize) -> Vec<u8> {
+        let mut all = pages();
+        all.extend(PAGES[..n].iter().map(|p| E(p, 0, 0, 1, 0, b"a page")));
+        all.sort_by_key(|e| e.0);
+        package("X-Frame-Options: DENY\r\n", &all)
+    }
+    /// Through the exchange, as the kernel does it.
+    fn asked(p: &[u8], request: &str) -> Option<(u16, usize, Option<usize>)> {
+        let pages = heqk_site::front(p).unwrap();
+        let (mut server, mut said, mut out) = (Server::new(), [0; SAID], [0; OUT]);
+        assert!(server.start(&p[..pages]));
+        if server.page(request.as_bytes(), &mut said)? == 0 {
+            return None;
+        }
+        let a = take(&said, &Served::from(open(p).unwrap()), request.as_bytes(), &mut out).expect("a good answer");
+        assert!(a.form.is_none() || (a.head == 0 && a.bytes == 0 && !a.keep));
+        Some((a.status, a.used, a.form))
+    }
+    const TYPE: &str = "Content-Type: application/x-www-form-urlencoded\r\n";
+    fn post(rest: &str) -> String {
+        format!("POST /contact/send HTTP/1.1\r\nHost: x\r\n{rest}\r\nname=Ada")
+    }
+
+    #[test]
+    fn a_form_comes_in_at_one_address() {
+        let p = with_pages(3);
+        let good = post(&format!("{TYPE}Content-Length: 8\r\n"));
+        let head = good.len() - 8;
+        assert_eq!(asked(&p, &good), Some((100, head, Some(8))));
+        assert_eq!(asked(&p, &good[..head - 1]), None, "not all of the head is there");
+        assert_eq!(asked(&p, &good[..head]), Some((100, head, Some(8))), "the form may come later");
+        assert_eq!(asked(&p, &post("content-length: 25600\r\ncontent-type: Application/X-WWW-Form-Urlencoded ; charset=UTF-8\r\n")).unwrap().2, Some(FORM_MAX));
+        let from = |origin: &str| post(&format!("{TYPE}Content-Length: 8\r\n{origin}"));
+        assert_eq!(asked(&p, &from("Origin: https://X\r\n")).unwrap().0, 100, "from the website itself");
+        assert_eq!(asked(&p, "GET / HTTP/1.1\r\nHost: x\r\nOrigin: https://y\r\n\r\n").unwrap().0, 200, "a page may be asked for from anywhere");
+        for (status, request) in [
+            (405, good.replace("/contact/send", "/contact/")), (405, good.replace("/contact/send", "/contact/send?x")), (405, good.replace("/contact/send", "/contact/send/")),
+            (405, good.replace("/contact/send", "/contact/%73end")), (405, good.replace("POST", "PUT")), (400, good.replace("Host: x\r\n", "")),
+            (413, post(&format!("{TYPE}Content-Length: 25601\r\n"))), (413, post(&format!("{TYPE}Content-Length: 99999999999999999999999\r\n"))), (413, post(&format!("{TYPE}Content-Length: 000008\r\n"))),
+            (400, post(&format!("{TYPE}Content-Length: 8\r\nContent-Length: 8\r\n"))), (400, post(&format!("{TYPE}Content-Length: +8\r\n"))), (400, post(&format!("{TYPE}Content-Length:\r\n"))),
+            (400, post(&format!("{TYPE}Content-Length: 8\r\nTransfer-Encoding: chunked\r\n"))), (411, post(TYPE)),
+            (415, post("Content-Length: 8\r\n")), (415, post("Content-Type: multipart/form-data; boundary=x\r\nContent-Length: 8\r\n")), (415, post(&format!("{TYPE}{TYPE}Content-Length: 8\r\n"))),
+            (413, good.replace("POST /contact/send", "GET /contact/send")),
+            (403, from("Origin: https://y\r\n")), (403, from("Origin: http://x\r\n")), (403, from("Origin: null\r\n")), (403, from("Origin:\r\n")), (403, from("Origin: https://x:444\r\n")),
+            (403, from("Origin: https://x.y\r\n")), (400, from("Origin: https://x\r\nOrigin: https://x\r\n")), (400, from("Origin: https://x\r\norigin: https://y\r\n")),
+        ] {
+            assert_eq!(asked(&p, &request), Some((status, 0, None)), "{request}");
+        }
+        assert_eq!(heqk_site::host(good.as_bytes()), Some("x"));
+    }
+
+    #[test]
+    fn without_all_three_pages_there_is_no_form() {
+        for n in 0..=3 {
+            let p = with_pages(n);
+            let site = open(&p).unwrap();
+            assert_eq!((takes_forms(&site), is_half_done(&site)), (n == 3, n == 1 || n == 2));
+            assert_eq!(asked(&p, &post(&format!("{TYPE}Content-Length: 8\r\n"))).unwrap().0, if n == 3 { 100 } else { 405 });
+        }
+    }
+
+    #[test]
+    fn a_server_cannot_make_a_form_of_something_else() {
+        let p = with_pages(3);
+        let good = post(&format!("{TYPE}Content-Length: 8\r\n"));
+        let said = |used: u32, flags: u32, entry: u32, len: u32| [100, used, entry, flags, 0, len].map(u32::to_le_bytes).concat();
+        let taken = |p: &[u8], request: &str, said: &[u8]| take(said, &Served::from(open(p).unwrap()), request.as_bytes(), &mut [0; OUT]).map(|a| a.form);
+        assert_eq!(taken(&p, &good, &said(50, 0, u32::MAX, 8)), Some(Some(8)));
+        for (request, said) in [
+            (good.replace("POST", "GET"), said(50, 0, u32::MAX, 8)), (good.replace("send", "sendx"), said(50, 0, u32::MAX, 8)), (good.clone(), said(0, 0, u32::MAX, 8)),
+            (good.clone(), said(good.len() as u32 + 1, 0, u32::MAX, 8)), (good.clone(), said(50, 0, 0, 8)), (good.clone(), said(50, 2, u32::MAX, 8)), (good.clone(), said(50, 0, u32::MAX, 25601)),
+        ] {
+            assert_eq!(taken(&p, &request, &said), None, "{request} {said:?}");
+        }
+        assert_eq!(taken(&with_pages(2), &good, &said(50, 0, u32::MAX, 8)), None);
+    }
+
+    #[test]
+    fn what_became_of_it_is_a_page_of_the_website() {
+        let p = with_pages(3);
+        let site = Served::from(open(&p).unwrap());
+        for (became, to) in [(Became::Sent, "/contact/sent/"), (Became::Again("email"), "/contact/again/#email"), (Became::Later("full"), "/contact/later/#full")] {
+            let mut out = [0; OUT];
+            let a = lead(&site, became, &mut out).unwrap();
+            let head = std::str::from_utf8(&out[..a.head]).unwrap();
+            assert_eq!(head, format!("HTTP/1.1 303 See Other\r\nX-Frame-Options: DENY\r\nLocation: {to}\r\nCache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"));
+            assert_eq!((a.status, a.bytes, a.keep, a.form), (303, 0, false, None));
+        }
+    }
+}

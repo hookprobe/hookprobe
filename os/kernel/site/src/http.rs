@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! One request in, one answer out. Every byte of the request comes from a stranger.
-use crate::{is_name, Kind, Page, Served, Site, MISSING, PATH_MAX};
+use crate::{form, is_name, Kind, Page, Served, Site, MISSING, PATH_MAX};
 use core::fmt::Write;
 
 /// The longest head of a request, up to and with its empty line.
@@ -22,10 +22,14 @@ pub struct Answer {
     pub keep: bool,
     /// Bytes of the input that were this request. What follows is the next one.
     pub used: usize,
+    /// Only with status 100: nothing is to be sent yet. So many bytes of a form follow the first `used` ones, see [`crate::form`].
+    pub form: Option<usize>,
 }
 
 struct Request<'r> {
     head_only: bool,
+    /// It brings a form of so many bytes.
+    form: Option<usize>,
     path: &'r str,
     /// What follows the `?`: where it stands in the request, and how long it is.
     question: (usize, usize),
@@ -92,9 +96,12 @@ pub fn answer(site: &Site<'_>, input: &[u8], out: &mut [u8; OUT]) -> Option<Answ
     answer_from(&Served::from(*site), input, out)
 }
 
-/// The same for a website with a second package.
+/// The same for a website with a second package. Forms are not taken this way.
 pub fn answer_from(site: &Served<'_>, input: &[u8], out: &mut [u8; OUT]) -> Option<Answer> {
     let said = say(site, input)?;
+    if said.status == 100 {
+        return refuse(out, 405);
+    }
     head(site, &said, input, out).or_else(|| refuse(out, 500))
 }
 
@@ -106,6 +113,8 @@ pub fn say(site: &Served<'_>, input: &[u8]) -> Option<Said> {
         return (window.len() >= HEAD_MAX || !could_become_one(window)).then(|| Said::no(if window.len() >= HEAD_MAX { 431 } else { 400 }));
     };
     Some(match window.get(..end).ok_or(400).and_then(parse) {
+        Ok(Request { form: Some(len), .. }) if form::takes_forms(&site.site) => Said { used: end.saturating_add(4), question: (0, len), ..Said::no(100) },
+        Ok(Request { form: Some(_), .. }) => Said::no(405),
         Ok(r) => find(site, &r, if r.keep { end.saturating_add(4) } else { 0 }),
         Err(status) => Said::no(status),
     })
@@ -124,6 +133,12 @@ pub fn head(site: &Served<'_>, said: &Said, input: &[u8], out: &mut [u8; OUT]) -
         return None;
     }
     let written = match (said.status, page) {
+        (100, None) => {
+            let (used, len) = (said.used, said.question.1);
+            let asked = input.strip_prefix(b"POST ").and_then(|r| r.strip_prefix(form::SEND.as_bytes())).is_some_and(|r| r.starts_with(b" "));
+            let good = asked && used > 0 && len <= form::FORM_MAX && !said.head_only && form::takes_forms(&site.site);
+            return good.then_some(Answer { status: 100, head: 0, from: 0, bytes: 0, added: false, keep: false, used, form: Some(len) });
+        }
         (200 | 304, Some(p)) if p.kind == Kind::Page => send(site, said, &p, out),
         (404, Some(p)) if p.kind == Kind::Page && p.path == MISSING => send(site, said, &p, out),
         (404, None) => nothing(site, said, out),
@@ -164,17 +179,25 @@ fn refuse(out: &mut [u8; OUT], status: u16) -> Option<Answer> {
     let why = match status {
         400 => "Bad Request",
         405 => "Method Not Allowed\r\nAllow: GET, HEAD",
+        403 => "Forbidden",
         406 => "Not Acceptable",
+        411 => "Length Required",
         413 => "Content Too Large",
         414 => "URI Too Long",
+        415 => "Unsupported Media Type",
         431 => "Request Header Fields Too Large",
         500 => "Internal Server Error",
         505 => "HTTP Version Not Supported",
         _ => return None,
     };
+    written(out, status, format_args!("HTTP/1.1 {status} {why}\r\nContent-Length: 0\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"))
+}
+
+/// A head without a page, which ends the connection.
+pub(crate) fn written(out: &mut [u8; OUT], status: u16, head: core::fmt::Arguments<'_>) -> Option<Answer> {
     let mut o = Out { to: out, len: 0 };
-    write!(o, "HTTP/1.1 {status} {why}\r\nContent-Length: 0\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n").ok()?;
-    Some(Answer { status, head: o.len, from: 0, bytes: 0, added: false, keep: false, used: 0 })
+    o.write_fmt(head).ok()?;
+    Some(Answer { status, head: o.len, from: 0, bytes: 0, added: false, keep: false, used: 0, form: None })
 }
 
 fn parse(head: &[u8]) -> Result<Request<'_>, u16> {
@@ -194,14 +217,16 @@ fn parse(head: &[u8]) -> Result<Request<'_>, u16> {
     let head_only = match method {
         "GET" => false,
         "HEAD" => true,
+        "POST" if target == form::SEND => false,
         _ => return Err(405),
     };
+    let post = method == "POST";
     let (path, question) = target.split_once('?').map_or((target, (0, 0)), |(p, q)| (p, (method.len().saturating_add(p.len()).saturating_add(2), q.len())));
     if !path.starts_with('/') || target.contains('#') {
         return Err(400);
     }
-    let mut r = Request { head_only, path, question, host: None, keep: new, known: None, gzip: true };
-    let mut hosts = 0u8;
+    let mut r = Request { head_only, form: None, path, question, host: None, keep: new, known: None, gzip: true };
+    let (mut hosts, mut types, mut typed, mut origin) = (0u8, 0u8, false, None);
     for line in lines {
         let colon = line.iter().position(|b| *b == b':').ok_or(400u16)?;
         let (name, value) = line.split_at_checked(colon).ok_or(400u16)?;
@@ -216,6 +241,21 @@ fn parse(head: &[u8]) -> Result<Request<'_>, u16> {
             r.host = Some(core::str::from_utf8(value).map_err(|_| 400u16)?);
         } else if is("transfer-encoding") {
             return Err(400);
+        } else if post && is("content-length") {
+            let digits = !value.is_empty() && value.iter().all(u8::is_ascii_digit);
+            if !digits || r.form.is_some() {
+                return Err(400);
+            }
+            let len = core::str::from_utf8(value).ok().and_then(|v| v.parse().ok()).filter(|n| *n <= form::FORM_MAX && value.len() <= 5);
+            r.form = Some(len.ok_or(413u16)?);
+        } else if post && is("origin") {
+            if origin.replace(value).is_some() {
+                return Err(400);
+            }
+        } else if post && is("content-type") {
+            types = types.saturating_add(1);
+            let kind = value.split(|b| *b == b';').next().unwrap_or_default();
+            typed = kind.trim_ascii().eq_ignore_ascii_case(b"application/x-www-form-urlencoded");
         } else if is("content-length") {
             // a page is asked for without a body. "0" is one too many in front of nothing, and harmless
             if value != b"0" {
@@ -231,6 +271,17 @@ fn parse(head: &[u8]) -> Result<Request<'_>, u16> {
     }
     if hosts > 1 || (new && hosts == 0) {
         return Err(400);
+    }
+    // a page of another website sends it from its visitors' browsers, each with an address of its own
+    let ours = |o: &[u8]| o.strip_prefix(b"https://").is_some_and(|o| r.host.is_some_and(|h| o.eq_ignore_ascii_case(h.as_bytes())));
+    if origin.is_some_and(|o| !ours(o)) {
+        return Err(403);
+    }
+    if post && r.form.is_none() {
+        return Err(411);
+    }
+    if post && (types != 1 || !typed) {
+        return Err(415);
     }
     Ok(r)
 }
@@ -340,7 +391,7 @@ fn finish(mut o: Out<'_>, said: &Said, page: Option<&Page<'_>>) -> Result<Answer
     let keep = said.used > 0;
     o.write_str(if keep { "Connection: keep-alive\r\n\r\n" } else { "Connection: close\r\n\r\n" })?;
     let (from, bytes, added) = page.filter(|_| !said.head_only).map_or((0, 0, false), |p| (p.at, p.len, p.added));
-    Ok(Answer { status: said.status, head: o.len, from, bytes, added, keep, used: said.used })
+    Ok(Answer { status: said.status, head: o.len, from, bytes, added, keep, used: said.used, form: None })
 }
 
 fn nothing(site: &Served<'_>, said: &Said, out: &mut [u8; OUT]) -> Result<Answer, core::fmt::Error> {

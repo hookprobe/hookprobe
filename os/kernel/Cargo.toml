@@ -4,7 +4,7 @@
 resolver = "2"
 members = ["kernel", "hal", "arch-aarch64", "abi", "hboot", "boot-abi", "sae", "m5probe", "worker", "htp-noise"]
 # their own workspaces (host tests, own lock files); the kernel uses them by path
-exclude = ["actlog", "certreq", "idstore", "rootsecret", "site"]
+exclude = ["actlog", "certreq", "idstore", "inbox", "rootsecret", "site"]
 
 # Bare-metal: no unwinding runtime — panic must abort.
 [profile.dev]

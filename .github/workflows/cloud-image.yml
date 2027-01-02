@@ -27,6 +27,10 @@ on:
       - "os/kernel/kernel/src/tlshost.rs"
       - "os/kernel/el0-pages/**"
       - "os/kernel/site/**"
+      - "os/kernel/inbox/**"
+      - "os/kernel/el0-form/**"
+      - "os/kernel/kernel/src/messages.rs"
+      - "os/kernel/kernel/src/siteapi.rs"
 
 permissions:
   contents: read

@@ -9,6 +9,7 @@ cargo os/kernel/actlog
 cargo os/kernel/site
 cargo os/kernel/certreq
 cargo os/kernel/rootsecret
+cargo os/kernel/inbox
 cargo os/kernel/tlsprov
 cargo os/kernel/passkey
 cargo os/kernel/idlog
@@ -19,6 +20,7 @@ cargo os/kernel/el0-wasmhost
 cargo os/kernel/el0-lansvc
 cargo os/kernel/el0-apptest
 cargo os/kernel/el0-pages
+cargo os/kernel/el0-form
 cargo os/kernel/el0-httplens
 cargo os/kernel/el0-ridtap
 cargo os/kernel/el0-stor

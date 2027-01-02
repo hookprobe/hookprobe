@@ -204,7 +204,7 @@ pub struct Auth {
     next: u64,
     /// (which key, its stretched form, when it was ready)
     done: Option<([u8; 32], [u8; 32], u64)>,
-    queue: [Option<Wait>; WAITS],
+    queue: [Option<Wait>; WAITS], #[cfg(feature = "visitors")] third: Option<Third>,
 }
 
 /// One slot per address of a /24 LAN: a count is then never lost to a guesser who takes turns over many addresses
@@ -217,14 +217,14 @@ const GLOBAL_LOGIN_FAILS: u32 = 60;
 
 impl Auth {
     pub const fn new(owner: Option<Owner>) -> Self {
-        Auth { owner, sessions: [([0; 16], 0); MAX_SESSIONS], fails: [(0, 0); MAX_SESSIONS + 1], src: [(0, 0, 0); SRC_SLOTS], login_fails: 0, login_window_start: 0, boot_key: None, fast: None, job: None, store: None, next: 0, done: None, queue: [None; WAITS] }
+        Auth { owner, sessions: [([0; 16], 0); MAX_SESSIONS], fails: [(0, 0); MAX_SESSIONS + 1], src: [(0, 0, 0); SRC_SLOTS], login_fails: 0, login_window_start: 0, boot_key: None, fast: None, job: None, store: None, next: 0, done: None, queue: [None; WAITS], #[cfg(feature = "visitors")] third: None }
     }
 
     /// Another owner (or none) from now on: every session ends, and what was being worked on is wiped.
     pub fn replace(&mut self, owner: Option<Owner>) {
         self.drop_job();
         self.drop_store();
-        self.wipe_done();
+        self.wipe_done(); #[cfg(feature = "visitors")] self.third_drop();
         *self = Auth::new(owner);
     }
 
@@ -285,7 +285,7 @@ impl Auth {
         if let Some(s) = self.store.as_mut().filter(|s| s.who == who) {
             s.seen = now_ms;
             return s.v.is_none();
-        }
+        } #[cfg(feature = "visitors")] if let Some(t) = self.third.as_mut().filter(|t| t.who == who) { t.seen = now_ms; return t.v.is_none(); }
         let Some(k) = self.queue.iter().position(|w| w.is_some_and(|w| w.who == who)) else { return false };
         if let Some(w) = self.queue[k].as_mut() {
             w.seen = now_ms;
@@ -297,7 +297,7 @@ impl Auth {
     pub fn leave(&mut self, who: usize) {
         if self.store.as_ref().is_some_and(|s| s.who == who) {
             self.drop_store();
-        }
+        } #[cfg(feature = "visitors")] if self.third_is(who) { self.third_drop(); }
         let Some(k) = self.queue.iter().position(|w| w.is_some_and(|w| w.who == who)) else { return };
         self.queue.copy_within(k + 1.., k);
         self.queue[WAITS - 1] = None;
@@ -317,7 +317,7 @@ impl Auth {
         }
         if self.store.as_ref().is_some_and(|s| now_ms.saturating_sub(s.seen) > WAIT_GONE_MS) {
             self.drop_store();
-        }
+        } #[cfg(feature = "visitors")] if self.third.as_ref().is_some_and(|t| now_ms.saturating_sub(t.seen) > WAIT_GONE_MS) { self.third_drop(); }
         let (t0, hz) = arch_aarch64::sha256hw::ticks();
         if t0 < self.next {
             return;
@@ -326,7 +326,7 @@ impl Auth {
         let new = self.store.as_ref().is_some_and(|s| s.v.is_none());
         let st = match (self.store.as_mut(), self.job.as_mut()) {
             (Some(s), _) if new => &mut s.st,
-            (_, Some(j)) => &mut j.st,
+            (_, Some(j)) => &mut j.st, #[cfg(feature = "visitors")] _ if self.third.as_ref().is_some_and(|t| t.v.is_none()) => match self.third.as_mut() { Some(t) => &mut t.st, None => return },
             _ => return,
         };
         let slice = hz * SLICE_US / 1_000_000;
@@ -338,7 +338,7 @@ impl Auth {
         });
         let t1 = arch_aarch64::sha256hw::ticks().0;
         self.next = t1 + (t1 - t0) * PAUSE;
-        let Some(mut v) = r else { return };
+        let Some(mut v) = r else { return }; #[cfg(feature = "visitors")] if !new && self.job.is_none() { self.third_ready(v); hal::wpaauth::wipe(&mut v); return; }
         if new {
             let bound = unsafe { &*core::ptr::addr_of!(BIND) }.map(|k| boot_abi::kdf::hmac_sha256(&k, &v));
             hal::wpaauth::wipe(&mut v);
@@ -817,4 +817,57 @@ pub fn csrf_ok(cookie_hex: Option<&str>, presented: &str) -> bool {
         d |= a ^ b;
     }
     d == 0
+}
+
+/// The owner key for something else than the sign-in (the messages of a website, with a salt of their own): stretched last, when no new owner key
+/// and no sign-in waits, and dropped as they are when nobody asks for it any more.
+#[cfg(feature = "visitors")]
+struct Third {
+    who: usize,
+    seen: u64,
+    st: hal::stretch::Stretch,
+    v: Option<[u8; 32]>,
+}
+#[cfg(feature = "visitors")]
+impl Auth {
+    /// `false`: one is being stretched already, or no device takes such a key. Nothing was begun.
+    pub fn third_begin(&mut self, who: usize, key: &[u8], salt: &[u8; 16], rounds: u32, now_ms: u64) -> bool {
+        if self.third.is_some() {
+            return false;
+        }
+        let Some(st) = with_block(|f| hal::stretch::Stretch::start(key, salt, rounds, f)) else { return false };
+        self.third = Some(Third { who, seen: now_ms, st, v: None });
+        true
+    }
+    pub fn third_busy(&self) -> bool {
+        self.third.is_some()
+    }
+    pub fn third_is(&self, who: usize) -> bool {
+        self.third.as_ref().is_some_and(|t| t.who == who)
+    }
+    /// The result for connection `who`, once.
+    pub fn third_take(&mut self, who: usize) -> Option<[u8; 32]> {
+        let v = self.third.as_ref().filter(|t| t.who == who)?.v;
+        self.third_drop();
+        v
+    }
+    fn third_ready(&mut self, v: [u8; 32]) {
+        if let Some(t) = self.third.as_mut() {
+            t.st.wipe();
+            t.v = Some(v);
+        }
+    }
+    fn third_drop(&mut self) {
+        if let Some(t) = self.third.as_mut() {
+            t.st.wipe();
+            if let Some(v) = t.v.as_mut() {
+                hal::wpaauth::wipe(v);
+            }
+        }
+        self.third = None;
+    }
+    /// A wrong key that only the caller could tell: counted like one that [`Auth::reauth`] refuses.
+    pub fn wrong(&mut self, session: Option<&str>, now_ms: u64) {
+        let _ = self.reauth(session_tag(session), &[], now_ms);
+    }
 }

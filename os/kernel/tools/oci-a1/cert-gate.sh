@@ -13,6 +13,8 @@
 # With SITE=1 (a build with `sitegate`) the machine has a public website too, and every connection comes in at the same doors:
 #   the name in the first packet decides between the website and Mission Control; neither answers for the other one's name; a first
 #   packet in two halves; many visitors who ask nothing, and many connections that say nothing, do not keep the owner out
+#   a visitor sends a form: nobody can before the owner has made a key for it; then the owner reads it, and no other session; it is there after
+#   a restart; with a new system disk that has another owner key the former one opens it once more, and from then on the new one does (A2)
 # Without SITE the features are those of the real image (and `vmgate`, because QEMU has no random numbers): it knows no key for pages, all come
 # in at the doors, and the owner signs in.
 # Usage: cert-gate.sh <out-dir>   env: HEQK_EFI (an efiboot.efi that carries a kernel with cloud,mcserve,wpa3,visitors,vmgate; without
@@ -27,15 +29,18 @@ fi
 # an owner for this test
 python3 -I - "$OUT" <<'PY'
 import hashlib, os, secrets, sys
-salt, key = os.urandom(16), "GATE" + secrets.token_hex(12)
-open(f"{sys.argv[1]}/owner.key", "w").write(key)
-open(f"{sys.argv[1]}/OWNER.TXT", "w").write(f"HQOWN1 {salt.hex()} {hashlib.sha256(salt + key.encode()).hexdigest()}".ljust(127) + "\n")
+for where in ("", "/next"):   # and another one, for the new system disk at the end
+    os.makedirs(sys.argv[1] + where, exist_ok=True)
+    salt, key = os.urandom(16), "GATE" + secrets.token_hex(12)
+    open(f"{sys.argv[1]}{where}/owner.key", "w").write(key)
+    open(f"{sys.argv[1]}{where}/OWNER.TXT", "w").write(f"HQOWN1 {salt.hex()} {hashlib.sha256(salt + key.encode()).hexdigest()}".ljust(127) + "\n")
 PY
 MKDISK_BOOT_MB=64 "$HERE/mkdisk.sh" "$OUT/image" "$HEQK_EFI" "$OUT/OWNER.TXT" >/dev/null
+MKDISK_BOOT_MB=64 "$HERE/mkdisk.sh" "$OUT/next/image" "$HEQK_EFI" "$OUT/next/OWNER.TXT" >/dev/null
 cp "$OUT/image.img" "$OUT/cert.img"
 rm -f "$OUT/data.img"; truncate -s 10243M "$OUT/data.img"   # the smallest that is laid out; empty space costs nothing
 exec python3 -I - "$HERE/run-oci-a1.sh" "$OUT" "${CERT_PORT:-18443}" <<'PY'
-import atexit, codecs, concurrent.futures, glob, hashlib, json, os, re, shutil, signal, socket, ssl, subprocess, sys, threading, time
+import atexit, codecs, concurrent.futures, glob, hashlib, json, os, re, shutil, signal, socket, ssl, subprocess, sys, threading, time, urllib.parse
 run, out, port = sys.argv[1], sys.argv[2], int(sys.argv[3])
 os.chdir(out)
 WAIT = int(os.environ.get("WAIT", "600"))
@@ -230,8 +235,8 @@ def website(when):
 class Owner:
     """Mission Control's own page, signed in."""
 
-    def __init__(self, name):
-        self.name, self.key, self.more, self.writes = name, open("owner.key").read(), "", []
+    def __init__(self, name, key="owner.key"):
+        self.name, self.key, self.more, self.writes = name, open(key).read(), "", []
         self.t = reach(name)
         said = self.post("/api/login", f"token={self.key}", raw=True)
         session = re.search(r"hq_session=\w+", said)
@@ -474,6 +479,173 @@ def slow():
     step(f"PASS visitors who take a large page slowly: the next one got a page after {took[0]:.1f} s behind 8 of them, after {took[1]:.1f} s behind {PLACES}")
 
 
+LETTER = {"name": "Zo\u00eb \u00c5ngstr\u00f6m", "email": "zoe@example.org", "subject": "Partner", "message": "Hello,\r\n<b>this</b> is \u0448 & more \U0001f642.", "more": ""}
+
+
+def form(fields=LETTER, origin="https://site.example.org", pieces=1, pause=0.3, kind="application/x-www-form-urlencoded", length=None):
+    """A visitor sends the form: the status, and where the browser is led to."""
+    www = "site.example.org"
+    body = fields if isinstance(fields, bytes) else urllib.parse.urlencode(fields).encode()
+    head = f"POST /contact/send HTTP/1.1\r\nHost: {www}\r\n" + (f"Origin: {origin}\r\n" if origin else "")
+    whole = f"{head}Content-Type: {kind}\r\nContent-Length: {len(body) if length is None else length}\r\n\r\n".encode() + body
+    with reach(www) as t:
+        at = [len(whole) * n // pieces for n in range(pieces + 1)]
+        for a, b in zip(at, at[1:]):
+            t.sendall(whole[a:b])
+            time.sleep(pause if pieces > 1 else 0)
+        got = b""
+        try:
+            while d := t.recv(4096):
+                got += d
+        except OSError:
+            pass
+    assert got.startswith(b"HTTP/1.1 "), f"no answer to a form: {got!r}"
+    where = re.search(rb"Location: (\S+)", got)
+    return int(got.split()[1]), where and where.group(1).decode()
+
+
+def sent(**k):
+    """The same, and again as long as nobody is free to read it."""
+    for _ in range(30):
+        said = form(**k)
+        if said != (303, "/contact/later/#busy"):
+            return said
+        time.sleep(1)
+    sys.exit("[cert-gate] FAIL: nobody is ever free to read a form")
+
+
+def letters(o, want=None):
+    """The list, once the device has gone through it; `want`: so many have to be there."""
+    for _ in range(200):
+        s = o.get("/api/messages")
+        if not s["loading"]:
+            assert want is None or s["taken"] == want == len(s["list"]), (want, s)
+            return s
+        time.sleep(0.3)
+    sys.exit("[cert-gate] FAIL: the messages are never ready")
+
+
+def opens(o, **more):
+    """The owner key is stretched for the messages, which takes the emulator a while."""
+    o.t.settimeout(600)
+    r = o.post("/api/messages/open", "&".join(f"{k}={v}" for k, v in {"owner_key": o.key, **more}.items()))
+    o.t.settimeout(20)
+    return r.get("refused")
+
+
+def letter(o, i):
+    """One message, for this session: the status, and what is in it."""
+    o.t.close()
+    o.t = reach(o.name)
+    status, body = ask(o.t, f"/api/messages/one?id={i}", o.name, o.more)
+    return status, json.loads(body)
+
+
+READ = {"ok": True, "name": LETTER["name"], "email": LETTER["email"], "topic": LETTER["subject"], "text": LETTER["message"].replace("\r\n", "\n")}
+
+
+def messages(m):
+    """A form comes in, is closed and written, and the owner reads it. What the readers leave behind would add up."""
+    control, line = "a.example.org", r"\[SITE\] memory: (\d+) pages in use, (\d+) address spaces, (\d+) numbers for them free, (\d+) pages lost"
+    made = os.path.dirname(glob.glob("build/kernel/**/out/pages/two", recursive=True)[0])
+    o = Owner(control)
+
+    def bring(n):
+        m.at = len(m.text)
+        for _ in range(15):
+            said = o.bring(open(os.path.join(made, f"form{n}"), "rb").read(), n)
+            if not (said and "try again in a minute" in said):
+                break
+            time.sleep(5)
+        assert said is None, said
+        return m.until(line).groups()
+    assert form()[0] in (404, 405), "a website without the pages for it takes a form"
+    before = bring(14)
+    s = letters(o, 0)
+    assert s["key"] == "none" and not s["open"] and s["room"] == 4852, s
+    assert form() == (303, "/contact/later/#off"), "a form is taken before there is a key for it"
+    with reach(control) as t:
+        assert ask(t, "/api/messages", control)[0] == 401, "the list, for somebody who is not signed in"
+    assert o.post("/api/messages/open", "owner_key=wrong")["refused"] == "re-authentication failed"
+    # somebody else with a wrong key, while this one is being stretched, takes nothing from it
+    other, went = Owner(control), []
+    first = threading.Thread(target=lambda: went.append(opens(o)))
+    first.start()
+    time.sleep(1)
+    assert other.post("/api/messages/open", "owner_key=wrong")["refused"] == "re-authentication failed"
+    assert first.is_alive() and not went, "the key was stretched before the other one asked: this proves nothing"
+    first.join()
+    assert went == [None] and letters(o, 0)["open"], f"the first key: {went}"
+    assert sent() == (303, "/contact/sent/"), "a form"
+    assert sent(pieces=7, origin=None) == (303, "/contact/sent/"), "a form in seven pieces"
+    first = letters(o, 2)["list"][0]
+    assert letter(o, first["id"]) == (200, READ), letter(o, first["id"])
+    other = Owner(control)
+    assert not letters(other)["open"] and letter(other, first["id"])[0] == 403, "another session reads it"
+    # what is not stored
+    wrong = [(dict(LETTER, name=""), "#name"), (dict(LETTER, email="nobody"), "#email"), (dict(LETTER, subject=""), "#topic"), (dict(LETTER, message="short"), "#message"),
+             (dict(LETTER, message="x" * 2001), "#message"), (dict(LETTER, colour="red"), "#form"), (b"%zz=1", "#form")]
+    for fields, part in wrong:
+        assert sent(fields=fields) == (303, "/contact/again/" + part), (fields, part)
+    assert sent(fields=dict(LETTER, more="x")) == (303, "/contact/sent/"), "a robot is told something else"
+    for status, k in ((403, {"origin": "https://elsewhere.example"}), (403, {"origin": "null"}), (415, {"kind": "text/plain"}), (413, {"fields": b"x", "length": 25601}), (413, {"fields": b"x", "length": 99999999})):
+        assert form(**k)[0] == status, (status, k)
+    letters(o, 2)
+    # a visitor who sends the head and no more keeps nobody out, and four of them do not either
+    www = "site.example.org"
+    silent = [reach(www) for _ in range(4)]
+    for t in silent[:3]:
+        t.sendall(f"POST /contact/send HTTP/1.1\r\nHost: {www}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 2000\r\n\r\nname=".encode())
+    assert form(pieces=10, pause=0.5) == (303, "/contact/sent/"), "a form that takes 5 s, while three others hold their places"
+    for t in silent:   # the first three have been closed by now, or are soon
+        t.close()
+    silent = [reach(www) for _ in range(4)]
+    for t in silent:
+        t.sendall(f"POST /contact/send HTTP/1.1\r\nHost: {www}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 2000\r\n\r\nname=".encode())
+    assert sent() == (303, "/contact/sent/"), "four forms that never come keep another one out"
+    for t in silent:
+        t.close()
+    ids = [x["id"] for x in letters(o, 4)["list"]]
+    assert len(set(ids)) == 4 and ids == sorted(ids, reverse=True), ids
+    assert o.post("/api/messages/answered", f"id={ids[1]}") == {"ok": True, "done": 1} and letters(o, 4)["list"][1]["answered"] is not None
+    assert o.post("/api/messages/delete", f"id={ids[1]}") == {"ok": True, "done": 1} and letter(o, ids[1])[0] == 404
+    assert o.post("/api/messages/delete", f"id={ids[1]}")["ok"] is False, "deleted twice"
+    # as many as one hour may bring, and no more
+    began, said = time.time(), None
+    while said != (303, "/contact/later/#limit"):
+        said = sent()
+        assert said in ((303, "/contact/sent/"), (303, "/contact/later/#limit")) and time.time() - began < 900, said
+    s = letters(o, 29)   # 30 came in, and one of them is deleted
+    assert o.post("/api/messages/close", "")["ok"] and letter(o, ids[0])[0] == 403, "closed by hand, and still read"
+    assert "said something that no form can say" not in m.text and "could not be ended" not in m.text
+    after = bring(15)
+    assert before == after and after[3] == "0", f"memory before and after the forms: {before}, {after}"
+    step(f"PASS forms: nobody can write before the owner has made a key; then the owner reads what came, and no other session; 30 an hour, and the readers leave no page of memory behind ({after[0]} before and after)")
+    return ids[0]
+
+
+def messages_stay(i, key="owner.key", former=None):
+    """They are there after a restart, and after a new system disk with another owner key."""
+    o = Owner("a.example.org", key)
+    s = letters(o, 29)
+    assert s["key"] == "ready" and not s["open"] and i in [x["id"] for x in s["list"]], s
+    assert letter(o, i)[0] == 403
+    if former:
+        assert "closed with another owner key" in opens(o), "the new owner key opens what it has never closed"
+        assert opens(o, former_key="wrong") == "this is not the former owner key"
+        assert opens(o, former_key=open(former).read()) is None, "the former owner key"
+        assert letter(o, i) == (200, READ)
+        o = Owner(o.name, key)   # and from now on the new one does it alone
+    assert opens(o) is None
+    assert letter(o, i) == (200, READ)
+    if former:
+        # given up: a new key, and nothing of what was there
+        assert opens(o, anew="1") is None and letters(o, 0)["open"]
+        assert sent() == (303, "/contact/sent/") and letter(o, letters(o, 1)["list"][0]["id"]) == (200, READ), "after the new key"
+        assert letter(o, i)[0] == 404
+    step(f"PASS the messages are there after {'a new system disk: the former owner key opens them once, then the new one; and a new key gives them up' if former else 'a restart'}")
+
+
 def step(what):
     print(f"[cert-gate] {what}", flush=True)
 
@@ -543,6 +715,8 @@ if not SITE:
     o = Owner("a.example.org")
     said = o.post("/api/site/begin", f"size=100000&generation=1&owner_key={o.key}")
     assert "knows no key for websites" in str(said.get("refused")), said
+    said = o.get("/api/messages")
+    assert said["key"] == "none" and said["taken"] == 0, said
     step("PASS the real image's features: the owner signs in through the doors, and no website gets in without a key for pages")
 if SITE:
     m.until(r"\[SITE\] site\.example\.org: generation 1")
@@ -555,7 +729,17 @@ if SITE:
     update()
     slow()
     changes(m)
+    kept = messages(m)
 m.stop()
+if SITE:
+    # what lies on the disk: behind 2 MiB, the place for programs and the two places for pages (`hal::pagestore::place`)
+    with open("data.img", "rb") as f:
+        f.seek((2 + 64 + 65) * MIB)
+        lies = f.read(64 * MIB)
+    assert len(lies) - lies.count(0) > 29 * 1000, "the messages do not lie there"
+    for said in LETTER["name"], LETTER["email"], "</b> is":
+        assert said.encode() not in lies, f"{said} can be read on the disk"
+    step("PASS the messages lie on the disk, and nothing of them can be read there")
 
 m = Machine(2)
 m.until(r"\[ROOT\] the secret of this machine is there")
@@ -566,8 +750,9 @@ assert served("www.example.org", "authority.crt") == one, "another certificate a
 step("PASS after a restart: the same key, the same certificate, HTTPS from the start")
 if SITE:
     website("after a restart")
-    assert "generation 13" in m.text and "generation 12" not in m.text, "the old website after a restart"
+    assert "generation 15" in m.text and "generation 14" not in m.text, "the old website after a restart"
     each(own, one)
+    messages_stay(kept)
 m.stop()
 
 m = Machine(3)
@@ -584,7 +769,7 @@ m.stop()
 assert ends_of("cert.img") == was, "the system disk was written"
 
 # what an update is: a system disk made anew, with numbers of its own. Nothing of the old one is kept
-shutil.copyfile("image.img", "cert.img")
+shutil.copyfile("next/image.img", "cert.img")   # its owner has another key too
 subprocess.run(["sgdisk", "-G", "cert.img"], capture_output=True, check=True)
 m = Machine(4)
 m.until(r"\[DISK\] the data disk of this machine: 0:1")
@@ -595,6 +780,7 @@ m.until(r"Mission Control serving on")
 assert served("next.example.org", "authority.crt") == two, "another certificate with the new system disk"
 if SITE:
     each(own, two)
+    messages_stay(kept, "next/owner.key", "owner.key")
 step("PASS a new system disk: the same key and the same certificate, and nobody has to do anything")
 m.stop()
 step("PASS")

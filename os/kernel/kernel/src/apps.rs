@@ -250,6 +250,15 @@ pub fn page_server(front: &[u8]) -> Result<Program, Why> {
     begin(PROGRAM, abi::IMAGE_MAX as u64, BUDGET_US, &Rights { io_pages: IO_PAGES, front_kib: MOST.front_kib, web_kib: 0, store_kib: 0, timer_s: 0, memory_kib: 0 }, front)
 }
 
+/// Start the reader of one form of a public website: as [`page_server`], with exchange memory and nothing else. Ended after that form.
+#[cfg(all(feature = "visitors", feature = "mcserve"))]
+pub fn form_reader() -> Result<Program, Why> {
+    static PROGRAM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/el0_form.elf"));
+    /// Room for the longest form, and for what it says.
+    const IO_PAGES: u32 = 13;
+    begin(PROGRAM, abi::IMAGE_MAX as u64, BUDGET_US, &Rights { io_pages: IO_PAGES, front_kib: 0, web_kib: 0, store_kib: 0, timer_s: 0, memory_kib: 0 }, &[])
+}
+
 fn begin(elf: &'static [u8], mem_max: u64, budget_us: u32, rights: &Rights, front: &[u8]) -> Result<Program, Why> {
     let data_n = (rights.memory_kib as usize * 1024).div_ceil(PAGE);
     let parsed = program(elf, mem_max).ok_or(Why::Program)?;

@@ -36,8 +36,11 @@ pub mod place {
     pub const PROGRAMS_ROOM: u64 = 64 * MIB;
     /// The pages.
     pub const PAGES: u64 = PROGRAMS + PROGRAMS_ROOM;
+    /// Messages from a form on the website, and before them the key pair that closes them (crate `inbox`).
+    pub const MESSAGES: u64 = PAGES + SECTORS;
+    pub const MESSAGES_ROOM: u64 = 64 * MIB;
     /// Behind everything.
-    pub const END: u64 = PAGES + SECTORS;
+    pub const END: u64 = MESSAGES + MESSAGES_ROOM;
     #[cfg(any(test, feature = "apps"))]
     const _: () = assert!(crate::appstore::SECTORS <= PROGRAMS_ROOM);
     #[cfg(any(test, feature = "scsi"))]

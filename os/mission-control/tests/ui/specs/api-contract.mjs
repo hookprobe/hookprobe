@@ -61,4 +61,17 @@ export default async function (t) {
   const view = readFileSync(join(ROOT, 'os/mission-control/src/store/website.ts'), 'utf8');
   const vkeys = [...new Set([...view.slice(view.indexOf('interface WebsiteView'), view.indexOf('\n}\n')).matchAll(/\b([a-z]+)\??:/g)].map((m) => m[1]))].sort();
   ok(skeys.length > 8 && skeys.join() === vkeys.join(), `kernel /api/site writes exactly the keys the UI reads (${skeys.join(', ')} / ${vkeys.join(', ')})`);
+
+  // /api/messages (kernel messages.rs): the same, the states of the key, and the one refusal the page acts on
+  const letters = readFileSync(join(ROOT, 'os/kernel/kernel/src/messages.rs'), 'utf8');
+  const lf = letters.slice(letters.indexOf('pub fn render('));
+  const lkeys = [...new Set([...lf.slice(0, lf.indexOf('\n}\n')).matchAll(/\\"([a-z]+)\\":/g)].map((m) => m[1]))].sort();
+  const lv = readFileSync(join(ROOT, 'os/mission-control/src/store/messages.ts'), 'utf8');
+  const decl = lv.slice(lv.indexOf('interface MessageRow'), lv.indexOf('export interface Message {')).replace(/\/\*\*.*\*\//g, '');
+  const mvkeys = [...new Set([...decl.matchAll(/\b([a-z]+): /g)].map((m) => m[1]))].sort();
+  ok(lkeys.length > 8 && lkeys.join() === mvkeys.join(), `kernel /api/messages writes exactly the keys the UI reads (${lkeys.join(', ')} / ${mvkeys.join(', ')})`);
+  const states = [...lf.slice(0, lf.indexOf('let session')).matchAll(/=> "([a-z]+)"/g)].map((m) => m[1]);
+  ok(states.length === 5 && states.every((x) => decl.includes(`'${x}'`)), `the UI knows every state of the key (${states.join(', ')})`);
+  const refusal = letters.match(/pub const OTHER_KEY: &str = "([^"]+)"/)?.[1];
+  ok(!!refusal && lv.includes(`OTHER_KEY = '${refusal}'`), 'the refusal that asks for the former password is the same sentence on both sides');
 }

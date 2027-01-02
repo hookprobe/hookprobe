@@ -1133,7 +1133,7 @@ fn serve_step<P: Pipe>(i: usize, s: &mut P, c: &mut Conn, st: &McState, now_ms: 
                         unsafe { SIGNING_IN[i] = true };
                         return;
                     }
-                    if r.post && r.path == "/api/owner-key" {
+                    #[cfg(feature = "visitors")] if r.post && r.path == "/api/messages/open" && !crate::messages::open_ready(i, &crate::actionapi::Ctx { session: r.session, origin: r.origin, host: r.host, csrf: r.csrf, now_ms }, r.body, auth()) { unsafe { SIGNING_IN[i] = true }; return; } if r.post && r.path == "/api/owner-key" {
                         let c = crate::actionapi::Ctx { session: r.session, origin: r.origin, host: r.host, csrf: r.csrf, now_ms };
                         if !crate::ownerapi::rotate_ready(i, &c, r.body, auth(), rand16()) {
                             unsafe { SIGNING_IN[i] = true };

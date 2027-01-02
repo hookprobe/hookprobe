@@ -62,6 +62,7 @@ fuzz_one heqk-passkey idhost 2048
 # what a visitor of a public website sends, and a package of its pages (os/kernel/site)
 fuzz_one heqk-site request 4096
 fuzz_one heqk-site package 8192
+fuzz_one heqk-inbox form 16384
 # ADR 0089 D7 / KN-7: a client's QUIC Initials (hal::quicinit: header, AEAD, CRYPTO reassembly) into tlshello (JA4 'q')
 fuzz_one heqk-kernel quic_initial 8192
 # Receive-only RF sensing (os/rf; backlog R0-2 and "malformed event inputs"): the Remote ID message decoder, the

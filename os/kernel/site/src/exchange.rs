@@ -12,7 +12,7 @@
 //! | 4..8 | bytes of the input that were this request, u32. 0: the connection ends |
 //! | 8..12 | the number of the entry, u32. The highest number: none |
 //! | 12..16 | 1: the entry is in the second package. 2: only the head was asked for. 3: both. u32 |
-//! | 16..24 | where in the input the question stands, and how long it is, u32 each |
+//! | 16..24 | where in the input the question stands, and how long it is, u32 each. With status 100: 0, and how many bytes of a form follow |
 //!
 //! Little-endian.
 use crate::{front, head, say, Answer, Said, Served, Site, HEAD_MAX, OUT};

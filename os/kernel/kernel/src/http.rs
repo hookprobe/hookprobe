@@ -750,11 +750,11 @@ pub fn handle(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: imp
             .with_status(if matches!(why, "origin" | "csrf" | "re-authentication failed") { 403 } else if why == "replay" { 409 } else { 400 }),
         };
     }
-    if !req.get { #[cfg(feature = "graphsrv")] if req.post && req.path == "/api/graph/label" { return graph_label(req, st, now_ms, scratch); } #[cfg(feature = "graphsrv")] if req.post && req.path == "/api/graph/forget" { return graph_forget(req, now_ms, scratch); } #[cfg(all(feature = "visitors", feature = "mcserve"))] if req.post && req.path.starts_with("/api/site/") { return site_change(req, auth, now_ms, scratch); } #[cfg(feature = "apps")] if req.post && req.path.starts_with("/api/apps") { return apps_change(req, auth, now_ms, scratch, rand16); }
+    if !req.get { #[cfg(feature = "graphsrv")] if req.post && req.path == "/api/graph/label" { return graph_label(req, st, now_ms, scratch); } #[cfg(feature = "graphsrv")] if req.post && req.path == "/api/graph/forget" { return graph_forget(req, now_ms, scratch); } #[cfg(all(feature = "visitors", feature = "mcserve"))] if req.post && req.path.starts_with("/api/site/") { return site_change(req, auth, now_ms, scratch); } #[cfg(all(feature = "visitors", feature = "mcserve"))] if req.post && req.path.starts_with("/api/messages/") { return messages_change(req, st, now_ms, scratch); } #[cfg(feature = "apps")] if req.post && req.path.starts_with("/api/apps") { return apps_change(req, auth, now_ms, scratch, rand16); }
         return json(scratch, |w| w.raw("{\"error\":\"method not allowed\"}")).with_status(405);
     }
     let limit = |dflt: u32, max: u32| query_u32(req.query, "limit").unwrap_or(dflt).clamp(1, max) as usize;
-    match req.path { #[cfg(feature = "graphsrv")] p if graph_shows_labels(p) => graph_labelled(req, st, scratch), #[cfg(feature = "graphsrv")] "/api/graph/answers" => json(scratch, |w| crate::graphlabel::render_answers(st, w)), #[cfg(feature = "apps")] "/api/apps" => json(scratch, crate::appsapi::render), #[cfg(all(feature = "visitors", feature = "mcserve"))] "/api/site" => json(scratch, crate::siteapi::render),
+    match req.path { #[cfg(feature = "graphsrv")] p if graph_shows_labels(p) => graph_labelled(req, st, scratch), #[cfg(feature = "graphsrv")] "/api/graph/answers" => json(scratch, |w| crate::graphlabel::render_answers(st, w)), #[cfg(feature = "apps")] "/api/apps" => json(scratch, crate::appsapi::render), #[cfg(all(feature = "visitors", feature = "mcserve"))] "/api/site" => json(scratch, crate::siteapi::render), #[cfg(all(feature = "visitors", feature = "mcserve"))] "/api/messages" | "/api/messages/one" => messages_read(req, auth, st, now_ms, scratch),
         "/api/detections" => json(scratch, |w| st.render_detections(limit(200, 500), w)),
         "/api/incidents" => json(scratch, |w| st.render_incidents(limit(50, 500), w)),
         "/api/qsecbit" => json(scratch, |w| st.render_qsecbit(limit(20, 1000), w)),
@@ -2240,4 +2240,54 @@ fn site_change(req: &Req, auth: &mut crate::mcauth::Auth, now_ms: u64, scratch: 
             _ => 400,
         })
     })
+}
+
+/// The messages of a website's form: see `messages`.
+#[cfg(all(feature = "visitors", feature = "mcserve"))]
+fn messages_clock(st: &McState, now_ms: u64) -> Option<u64> {
+    st.clock_synced.then(|| st.epoch_at_ms(now_ms) / 1000)
+}
+#[cfg(all(feature = "visitors", feature = "mcserve"))]
+fn messages_refused(why: &str, scratch: &mut [u8]) -> Response {
+    use crate::messages as m;
+    json(scratch, |w| {
+        w.raw("{\"ok\":false,\"refused\":");
+        w.string(why);
+        w.raw("}");
+    })
+    .with_status(match why {
+        "origin" | "csrf" | m::WRONG | m::NOT_OPEN => 403,
+        "unknown step" | m::NO_SUCH => 404,
+        m::OTHER_KEY | m::DAMAGED => 409,
+        m::NOT_HERE | m::DISK => 503,
+        _ => 400,
+    })
+}
+#[cfg(all(feature = "visitors", feature = "mcserve"))]
+fn messages_change(req: &Req, st: &McState, now_ms: u64, scratch: &mut [u8]) -> Response {
+    use crate::messages as m;
+    let c = crate::actionapi::Ctx { session: req.session, origin: req.origin, host: req.host, csrf: req.csrf, now_ms };
+    let done = match req.path {
+        "/api/messages/open" => m::opened().map(|()| 1),
+        "/api/messages/close" => m::close(&c).map(|()| 1),
+        "/api/messages/answered" | "/api/messages/delete" => m::mark(&c, req.body, req.path.ends_with("delete"), messages_clock(st, now_ms)),
+        _ => Err("unknown step"),
+    };
+    match done {
+        Ok(n) => json(scratch, |w| { let _ = core::fmt::Write::write_fmt(w, format_args!("{{\"ok\":true,\"done\":{}}}", n)); }),
+        Err(why) => messages_refused(why, scratch),
+    }
+}
+#[cfg(all(feature = "visitors", feature = "mcserve"))]
+fn messages_read(req: &Req, auth: &crate::mcauth::Auth, st: &McState, now_ms: u64, scratch: &mut [u8]) -> Response {
+    let c = crate::actionapi::Ctx { session: req.session, origin: req.origin, host: req.host, csrf: req.csrf, now_ms };
+    if req.path == "/api/messages" {
+        return json(scratch, |w| crate::messages::render(&c, req.query, messages_clock(st, now_ms), auth, w));
+    }
+    let mut went = Ok(());
+    let r = json(scratch, |w| went = crate::messages::one(&c, req.query, auth, w));
+    match went {
+        Ok(()) => r,
+        Err(why) => messages_refused(why, scratch),
+    }
 }
