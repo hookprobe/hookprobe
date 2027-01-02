@@ -18,13 +18,17 @@
 //! bit for each right that is a yes or a no. A place with a bit that this kernel does not know stays as it is: it is shown and
 //! does not run, nothing but [`remove`] changes it, and the programs beside it go on.
 //!
+//! **One place for the largest answer.** A place has six numbers, and they are taken. A program has [`app_rights::Kind::Web`] or
+//! [`app_rights::Kind::Service`] and never both (`app-rights`), so the two share the third number, and a bit of byte 51 says which it is.
+//! What the owner agreed to holds one of the two as well: see [`either`].
+//!
 //! **Nothing here is trusted.** The caller checks both signatures of what [`put`] gets and of what [`load`] gives. The
 //! table's hash finds damage. It does not stop someone who writes to the disk; at most such a person makes a package run
 //! that HookProbe signed.
 
 use crate::workload as wl;
 use crate::{BlockDev, BlockErr};
-use app_rights::{Kind, Rights};
+use app_rights::Rights;
 use boot_abi::sha256;
 
 /// Installed programs at most.
@@ -39,8 +43,14 @@ pub const SECTORS: u64 = HEAD + 2 * PLACES as u64 * SLOT;
 const MAGIC: &[u8; 8] = b"HQAPPS1\0";
 const ENTRY: usize = 116;
 const NONE: [u8; 32] = [0; 32];
-/// Byte 51 of a place: the owner agreed to the connection ([`Kind::Line`]). Every other bit belongs to a newer kernel.
+/// Byte 51 of a place: the owner agreed to the connection ([`app_rights::Kind::Line`]).
 const LINE: u8 = 1;
+/// The owner agreed that it hands pages to the website ([`app_rights::Kind::Pages`]).
+const PAGES: u8 = 2;
+/// The third number of the place is the largest answer of [`app_rights::Kind::Service`], not of [`app_rights::Kind::Web`].
+const SERVICE: u8 = 4;
+/// Every other bit belongs to a newer kernel.
+const KNOWN: u8 = LINE | PAGES | SERVICE;
 const _: () = assert!(16 + PLACES * ENTRY + 32 <= 512);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,13 +131,15 @@ impl Table {
         s[8..16].copy_from_slice(&self.number.to_le_bytes());
         for (e, o) in self.programs.iter().zip(s[16..].chunks_exact_mut(ENTRY)) {
             o[..16].copy_from_slice(&e.name);
-            for (k, at) in Kind::ALL.into_iter().zip((16..40).step_by(4)) {
-                o[at..at + 4].copy_from_slice(&e.agreed.get(k).to_le_bytes());
+            let r = &e.agreed;
+            // the six places for amounts are taken: the largest answer is `Service`'s or `Web`'s, and the rest is a yes or a no
+            let (answer, which) = if r.service_kib != 0 { (r.service_kib, SERVICE) } else { (r.web_kib, 0) };
+            for (n, at) in [r.io_pages, r.front_kib, answer, r.store_kib, r.timer_s, r.memory_kib].into_iter().zip((16..40).step_by(4)) {
+                o[at..at + 4].copy_from_slice(&n.to_le_bytes());
             }
             o[40..48].copy_from_slice(&e.floor.to_le_bytes());
-            // the connection is a yes or a no, and the six places for amounts are taken
-            let line = if e.agreed.line != 0 { LINE } else { 0 };
-            o[48..52].copy_from_slice(&[e.runs, e.waits, e.off as u8 + e.by_owner as u8, line | e.newer]);
+            let yes = which | if r.line != 0 { LINE } else { 0 } | if r.pages != 0 { PAGES } else { 0 };
+            o[48..52].copy_from_slice(&[e.runs, e.waits, e.off as u8 + e.by_owner as u8, yes | e.newer]);
             o[52..84].copy_from_slice(&e.holds[0]);
             o[84..116].copy_from_slice(&e.holds[1]);
         }
@@ -144,16 +156,31 @@ impl Table {
         let mut t = Table { number: u64::from_le_bytes(*s[8..].first_chunk()?), ..Table::EMPTY };
         for (e, o) in t.programs.iter_mut().zip(s[16..].chunks_exact(ENTRY)) {
             let n = |i: usize| o[16 + 4 * i..].first_chunk().map(|b| u32::from_le_bytes(*b));
+            let (answer, serves) = (n(2)?, o[51] & SERVICE != 0);
+            // "it is `Service`'s number" about no number: no kernel writes that
+            if serves && answer == 0 {
+                return None;
+            }
             *e = Entry {
                 name: *o.first_chunk()?,
-                agreed: Rights { io_pages: n(0)?, front_kib: n(1)?, web_kib: n(2)?, store_kib: n(3)?, timer_s: n(4)?, memory_kib: n(5)?, line: (o[51] & LINE).into() },
+                agreed: Rights {
+                    io_pages: n(0)?,
+                    front_kib: n(1)?,
+                    web_kib: if serves { 0 } else { answer },
+                    store_kib: n(3)?,
+                    timer_s: n(4)?,
+                    memory_kib: n(5)?,
+                    line: (o[51] & LINE != 0).into(),
+                    pages: (o[51] & PAGES != 0).into(),
+                    service_kib: if serves { answer } else { 0 },
+                },
                 floor: u64::from_le_bytes(*o[40..].first_chunk()?),
                 runs: o[48],
                 waits: o[49],
                 off: o[50] != 0,
                 by_owner: o[50] == 2,
                 holds: [*o[52..].first_chunk()?, *o[84..].first_chunk()?],
-                newer: o[51] & !LINE,
+                newer: o[51] & !KNOWN,
             };
             if !e.valid() || o[50] > 2 {
                 return None;
@@ -250,17 +277,30 @@ fn package<D: BlockDev + ?Sized>(dev: &D, start: u64, t: &Table, place: usize, h
     if m.name == e.name && h.finish() == *e.hash(half) { Ok((m, rights)) } else { Err(Refusal::Damaged) }
 }
 
-/// The rights of either. For the clock the shorter time is the larger right.
-fn either(a: &Rights, b: &Rights) -> Rights {
+/// What was agreed to before, and the rights of the package the owner now says yes to. For the clock the shorter time is
+/// the larger right.
+///
+/// **`Web` and `Service` are never agreed to together:** the table has one place for the largest answer. When `new` has one
+/// of the two, the other is no longer agreed to. So a version from before that had the other one does not come back by
+/// itself when the new one fails: the program is off, and the owner is asked ([`failed`]).
+fn either(before: &Rights, new: &Rights) -> Rights {
+    let (a, b) = (before, new);
     let timer_s = if a.timer_s == 0 || b.timer_s == 0 { a.timer_s.max(b.timer_s) } else { a.timer_s.min(b.timer_s) };
+    let (web_kib, service_kib) = match (b.web_kib, b.service_kib) {
+        (0, 0) => (a.web_kib, a.service_kib),
+        (web, 0) => (a.web_kib.max(web), 0),
+        (_, service) => (0, a.service_kib.max(service)),
+    };
     Rights {
         io_pages: a.io_pages.max(b.io_pages),
         front_kib: a.front_kib.max(b.front_kib),
-        web_kib: a.web_kib.max(b.web_kib),
+        web_kib,
         store_kib: a.store_kib.max(b.store_kib),
         timer_s,
         memory_kib: a.memory_kib.max(b.memory_kib),
         line: a.line.max(b.line),
+        pages: a.pages.max(b.pages),
+        service_kib,
     }
 }
 

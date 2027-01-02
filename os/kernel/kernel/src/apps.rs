@@ -52,8 +52,8 @@ const CPU_MS: u32 = if cfg!(feature = "cm5") { 100 } else { 0 };
 
 /// The largest answer of a program: it has to fit into the 64 KiB of a connection.
 pub const WEB_KIB: u32 = 60;
-/// What this kernel gives one program at most.
-pub const MOST: Rights = Rights { io_pages: abi::IO_PAGES_MAX as u32, front_kib: (abi::FRONT_MAX / 1024) as u32, web_kib: WEB_KIB, store_kib: hal::appdata::BLOCKS * 4, timer_s: 10, memory_kib: (abi::MEMORY_MAX / 1024) as u32, line: 0 };
+/// What this kernel gives one program at most. It gives neither `Pages` nor `Service`: their parts are not built.
+pub const MOST: Rights = Rights { io_pages: abi::IO_PAGES_MAX as u32, front_kib: (abi::FRONT_MAX / 1024) as u32, web_kib: WEB_KIB, store_kib: hal::appdata::BLOCKS * 4, timer_s: 10, memory_kib: (abi::MEMORY_MAX / 1024) as u32, line: 0, pages: 0, service_kib: 0 };
 
 static POLICY: Entry = Entry { name: "app", critical: false, exhausted: Exhausted::Degrade, grace: 1, backoff_ms: 50, backoff_max_ms: 5_000, stable_ms: 10_000, cpu_ms_per_window: CPU_MS, state: StateClass::Volatile };
 
@@ -247,7 +247,7 @@ pub fn page_server(front: &[u8]) -> Result<Program, Why> {
     if front.len() > abi::FRONT_MAX {
         return Err(Why::Memory);
     }
-    begin(PROGRAM, abi::IMAGE_MAX as u64, BUDGET_US, &Rights { io_pages: IO_PAGES, front_kib: MOST.front_kib, web_kib: 0, store_kib: 0, timer_s: 0, memory_kib: 0, line: 0 }, front)
+    begin(PROGRAM, abi::IMAGE_MAX as u64, BUDGET_US, &Rights { io_pages: IO_PAGES, front_kib: MOST.front_kib, web_kib: 0, store_kib: 0, timer_s: 0, memory_kib: 0, line: 0, pages: 0, service_kib: 0 }, front)
 }
 
 /// Start the reader of one form of a public website: as [`page_server`], with exchange memory and nothing else. Ended after that form.
@@ -256,7 +256,7 @@ pub fn form_reader() -> Result<Program, Why> {
     static PROGRAM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/el0_form.elf"));
     /// Room for the longest form, and for what it says.
     const IO_PAGES: u32 = 13;
-    begin(PROGRAM, abi::IMAGE_MAX as u64, BUDGET_US, &Rights { io_pages: IO_PAGES, front_kib: 0, web_kib: 0, store_kib: 0, timer_s: 0, memory_kib: 0, line: 0 }, &[])
+    begin(PROGRAM, abi::IMAGE_MAX as u64, BUDGET_US, &Rights { io_pages: IO_PAGES, front_kib: 0, web_kib: 0, store_kib: 0, timer_s: 0, memory_kib: 0, line: 0, pages: 0, service_kib: 0 }, &[])
 }
 
 fn begin(elf: &'static [u8], mem_max: u64, budget_us: u32, rights: &Rights, front: &[u8]) -> Result<Program, Why> {

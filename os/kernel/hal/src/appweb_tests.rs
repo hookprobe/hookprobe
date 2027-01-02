@@ -55,6 +55,24 @@ fn the_program_says_only_what_the_two_lists_have() {
 }
 
 #[test]
+fn a_status_keeps_its_place_for_ever() {
+    // a program that was built says a number, not a status: what 0 to 7 mean must never change
+    let places: std::vec::Vec<u16> = STATUS.iter().map(|s| s.0).collect();
+    assert_eq!(places, [200, 400, 403, 404, 405, 409, 413, 500, 201, 429, 503]);
+    let words = ["OK", "Bad Request", "Forbidden", "Not Found", "Method Not Allowed", "Conflict", "Content Too Large", "Internal Server Error", "Created", "Too Many Requests", "Service Unavailable"];
+    assert_eq!(STATUS.map(|s| s.1), words);
+    for (place, (status, words)) in STATUS.iter().enumerate() {
+        let (a, _) = Answer::read(&said(place as u8, 0, 2, b"ok"), false, 1024).unwrap();
+        assert_eq!(a.status, (*status, *words));
+        let mut out = [0; HEAD_MAX];
+        let n = head(&a, "heqk.example", "shop", &[7; 16], &mut out).unwrap();
+        let first = std::format!("HTTP/1.1 {status} {words}\r\n");
+        assert!(out[..n].starts_with(first.as_bytes()), "{status}");
+        assert!(!words.is_empty() && words.is_ascii() && STATUS.iter().filter(|s| s.0 == *status).count() == 1);
+    }
+}
+
+#[test]
 fn the_length_that_was_said_is_the_length_that_comes() {
     let first = said(0, 3, 10, b"abcd");
     let (a, _) = Answer::read(&first, true, 10).unwrap();

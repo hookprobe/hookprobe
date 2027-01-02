@@ -11,5 +11,6 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
             let n = r.get(k);
             assert!(n == 0 || (k.limits().0..=k.limits().1).contains(&n));
         }
+        assert!(r.web_kib == 0 || r.service_kib == 0, "never both");
     }
 });

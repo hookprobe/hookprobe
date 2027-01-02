@@ -87,8 +87,11 @@ mod tests {
     use super::*;
     use std::vec::Vec;
 
-    /// Everything, at the format's own limits.
-    const ALL: Rights = Rights { io_pages: 16, front_kib: 1024, web_kib: 1024, store_kib: 16 * 1024, timer_s: 10, memory_kib: 2048, line: 1 };
+    /// What a kernel gives at most when it gives everything: the format's own limits.
+    const ALL: Rights = Rights { io_pages: 16, front_kib: 1024, web_kib: 1024, store_kib: 16 * 1024, timer_s: 10, memory_kib: 2048, line: 1, pages: 1, service_kib: 1024 };
+    /// The two largest packages there are: eight rights each, with `Web` or with `Service`. No package has both.
+    const WEB: Rights = Rights { service_kib: 0, ..ALL };
+    const SERVICE: Rights = Rights { web_kib: 0, ..ALL };
     /// The page server's two rights, and what the first step of the kernel gives.
     const PAGES: Rights = Rights { io_pages: 2, front_kib: 1024, ..Rights::NONE };
 
@@ -110,13 +113,14 @@ mod tests {
 
     #[test]
     fn the_package_comes_back_with_exactly_its_rights() {
-        for r in [Rights::NONE, PAGES, ALL] {
+        for r in [Rights::NONE, PAGES, WEB, SERVICE] {
             let p = app(&r);
             let a = read(&p, &ALL).unwrap();
             assert_eq!((a.rights, a.package.manifest, a.package.elf), (r, manifest(wl::KIND_EL0), &b"\x7fELF"[..]));
             assert_eq!(a.digest(), wl::signed_digest(4, &p[..wl::HEADER_LEN + 4]), "the rights are signed");
         }
-        assert_ne!(read(&app(&PAGES), &ALL).unwrap().digest(), read(&app(&ALL), &ALL).unwrap().digest());
+        assert_ne!(read(&app(&PAGES), &ALL).unwrap().digest(), read(&app(&WEB), &ALL).unwrap().digest());
+        assert_ne!(read(&app(&WEB), &ALL).unwrap().digest(), read(&app(&SERVICE), &ALL).unwrap().digest());
     }
 
     #[test]
@@ -138,9 +142,17 @@ mod tests {
                 Kind::Timer => &mut most.timer_s,
                 Kind::Memory => &mut most.memory_kib,
                 Kind::Line => &mut most.line,
+                Kind::Pages => &mut most.pages,
+                Kind::Service => &mut most.service_kib,
             } = 0;
-            assert_eq!(read(&app(&ALL), &most).unwrap_err(), Refusal::NotYet(k));
+            let asks = if k == Kind::Service { SERVICE } else { WEB };
+            assert_eq!(read(&app(&asks), &most).unwrap_err(), Refusal::NotYet(k));
         }
+        // a kernel that gives neither of the two new rights takes what it took before, and says which right it is
+        let before = Rights { pages: 0, service_kib: 0, ..ALL };
+        assert!(read(&app(&Rights { pages: 0, ..WEB }), &before).is_ok());
+        assert_eq!(read(&app(&Rights { io_pages: 2, pages: 1, ..Rights::NONE }), &before).unwrap_err(), Refusal::NotYet(Kind::Pages));
+        assert_eq!(read(&app(&Rights { io_pages: 2, service_kib: 1, ..Rights::NONE }), &before).unwrap_err(), Refusal::NotYet(Kind::Service));
         assert!(read(&app(&PAGES), &PAGES).is_ok());
         assert_eq!(read(&app(&PAGES), &Rights::NONE).unwrap_err(), Refusal::NotYet(Kind::Io));
     }
@@ -148,12 +160,23 @@ mod tests {
     #[test]
     fn more_than_this_kernel_gives_refuses_the_package() {
         let most = Rights { io_pages: 15, ..ALL };
-        assert_eq!(read(&app(&ALL), &most).unwrap_err(), Refusal::TooMuch(Kind::Io));
+        assert_eq!(read(&app(&WEB), &most).unwrap_err(), Refusal::TooMuch(Kind::Io));
+        let most = Rights { service_kib: 700, ..ALL };
+        assert_eq!(read(&app(&SERVICE), &most).unwrap_err(), Refusal::TooMuch(Kind::Service));
+        assert!(read(&app(&Rights { service_kib: 700, ..SERVICE }), &most).is_ok());
         // a shorter time between two calls is more, a longer one is less
         let clock = |s| Rights { timer_s: s, ..PAGES };
         let most = clock(60);
         assert_eq!(read(&app(&clock(59)), &most).unwrap_err(), Refusal::TooMuch(Kind::Timer));
         assert!(read(&app(&clock(60)), &most).is_ok() && read(&app(&clock(61)), &most).is_ok());
+    }
+
+    #[test]
+    fn the_signer_gets_no_package_that_does_not_fit() {
+        let m = manifest(wl::KIND_EL0);
+        assert_eq!(header(&m, &ALL, 4).unwrap_err(), Refusal::Rights(app_rights::Refusal::TooMany), "nine rights, eight places");
+        let both = Rights { io_pages: 2, web_kib: 8, service_kib: 8, ..Rights::NONE };
+        assert_eq!(header(&m, &both, 4).unwrap_err(), Refusal::Rights(app_rights::Refusal::Both));
     }
 
     #[test]

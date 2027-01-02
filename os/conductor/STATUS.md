@@ -297,7 +297,7 @@ Design accepted by the operator 2026-12-29: `docs/design/hsde-architecture-2026-
 | Part | State |
 |---|---|
 | What a program may do | ADR 0095, **accepted by the operator 2026-12-29**. The kernel session has reviewed it: no rule changes, two sentences added |
-| Reader and writer of the rights | `app-rights`, built and tested on the build host, fuzzed. The kernel's `hal::apps` reads it. **A sixth right, `Memory` (64 KiB to 2 MiB beside the program), accepted by the operator 2026-12-30:** built on `agent/app-rights-memory`; it lands with the kernel's half |
+| Reader and writer of the rights | `app-rights`, built and tested on the build host, fuzzed. The kernel's `hal::apps` reads it. **A sixth right, `Memory` (64 KiB to 2 MiB beside the program), accepted by the operator 2026-12-30:** built on `agent/app-rights-memory`; it lands with the kernel's half. **`Pages` (8) and `Service` (9), 2027-01-02:** in the format, the signer and the table of installed programs (ADR 0095 A2, A3). Nine kinds, eight places in one package; `Web` and `Service` never together. No kernel gives either yet |
 | Enforcing the rights, installing without a restart | Not started. The kernel session creates `feat/apps` with the operator's yes (2026-12-29): the rights check and giving memory back first, installing at run time after both (KR-14) |
 | A kit to write programs, with an example | Not started. Waits for the exchange memory's layout |
 

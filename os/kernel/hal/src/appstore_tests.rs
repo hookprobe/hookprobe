@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::vec::Vec;
 
 const AT: u64 = 7;
-const MOST: Rights = Rights { io_pages: 16, front_kib: 1024, web_kib: 1024, store_kib: 16 * 1024, timer_s: 10, memory_kib: 2048, line: 1 };
+const MOST: Rights = Rights { io_pages: 16, front_kib: 1024, web_kib: 1024, store_kib: 16 * 1024, timer_s: 10, memory_kib: 2048, line: 1, pages: 1, service_kib: 1024 };
 const SMALL: Rights = Rights { io_pages: 2, front_kib: 100, ..Rights::NONE };
 const LARGE: Rights = Rights { io_pages: 2, front_kib: 200, ..Rights::NONE };
 
@@ -217,7 +217,7 @@ fn what_a_version_does_not_use_is_no_longer_agreed_to() {
     let mut d = with("pages", 3, &LARGE);
     bring(&mut d, "pages", 4, &other).unwrap();
     agree(&mut d, "pages");
-    assert_eq!(table(&d, AT).unwrap().programs[0].agreed, Rights { io_pages: 2, front_kib: 200, web_kib: 50, store_kib: 0, timer_s: 60, memory_kib: 300, line: 1 });
+    assert_eq!(table(&d, AT).unwrap().programs[0].agreed, Rights { io_pages: 2, front_kib: 200, web_kib: 50, store_kib: 0, timer_s: 60, memory_kib: 300, line: 1, pages: 0, service_kib: 0 });
     assert_eq!((failed(&mut d, AT, &name("pages")), runs(&d, "pages")), (Ok(true), Some(3)));
     assert_eq!(either(&Rights { timer_s: 60, ..SMALL }, &Rights { timer_s: 30, ..SMALL }).timer_s, 30, "the shorter time is more");
 }
@@ -283,6 +283,80 @@ fn a_table_reads_back_and_no_changed_bit_does() {
     }
 }
 
+/// One place of the table as it lies on the disk: the third number, and the byte with a bit for each yes.
+fn on_disk(d: &Disk, place: usize) -> (u32, u8) {
+    let s = table(d, AT).unwrap().write();
+    let o = &s[16 + place * ENTRY..];
+    (u32::from_le_bytes(o[24..28].try_into().unwrap()), o[51])
+}
+
+#[test]
+fn pages_is_a_yes_and_service_has_its_number_where_the_largest_answer_lies() {
+    // a program that serves accounts, with its five rights, and one that hands pages to the website
+    let serves = Rights { io_pages: 16, service_kib: 700, store_kib: 16 * 1024, timer_s: 60, memory_kib: 2048, ..Rights::NONE };
+    let hands = Rights { io_pages: 4, web_kib: 50, line: 1, pages: 1, ..Rights::NONE };
+    let mut d = with("serves", 1, &serves);
+    bring(&mut d, "hands", 1, &hands).unwrap();
+    agree(&mut d, "hands");
+    let t = table(&d, AT).unwrap();
+    assert_eq!((t.programs[0].agreed, t.programs[1].agreed), (serves, hands));
+    assert_eq!((t.programs[0].newer, t.programs[1].newer), (0, 0), "this kernel knows both");
+    assert_eq!((on_disk(&d, 0), on_disk(&d, 1)), ((700, 4), (50, 1 | 2)));
+    assert_eq!((runs(&d, "serves"), runs(&d, "hands")), (Some(1), Some(1)));
+    // what a kernel from before wrote for `Web` and `Line` is what this one writes
+    assert_eq!(on_disk(&with("old", 1, &Rights { pages: 0, ..hands }), 0), (50, 1));
+
+    // each of the two is asked for on its own
+    for more in [Rights { pages: 1, ..SMALL }, Rights { service_kib: 1, ..SMALL }] {
+        let mut d = with("pages", 3, &SMALL);
+        assert_eq!(bring(&mut d, "pages", 4, &more), Ok(Put::Waits));
+        assert_eq!(runs(&d, "pages"), Some(3));
+        agree(&mut d, "pages");
+        assert_eq!((runs(&d, "pages"), bring(&mut d, "pages", 5, &SMALL)), (Some(4), Ok(Put::Runs)), "less asks nobody");
+    }
+    // a larger answer is more, a smaller one is not
+    let mut d = with("serves", 1, &serves);
+    assert_eq!(bring(&mut d, "serves", 2, &Rights { service_kib: 699, ..serves }), Ok(Put::Runs));
+    assert_eq!(bring(&mut d, "serves", 3, &Rights { service_kib: 701, ..serves }), Ok(Put::Waits));
+
+    // "it is the number of `Service`" about no number: no kernel writes that
+    let mut s = table(&d, AT).unwrap().write();
+    s[16 + 24..16 + 28].fill(0);
+    let h = sha256::digest(&s[..480]);
+    s[480..].copy_from_slice(&h);
+    assert_eq!(Table::read(&s), None);
+}
+
+#[test]
+fn from_web_to_service_the_owner_agrees_to_one_of_the_two() {
+    let web = Rights { io_pages: 2, web_kib: 50, ..Rights::NONE };
+    let service = Rights { io_pages: 2, service_kib: 40, ..Rights::NONE };
+    for (old, new) in [(web, service), (service, web)] {
+        let mut d = with("shop", 3, &old);
+        worked(&mut d, AT, &name("shop")).unwrap();
+        assert_eq!(bring(&mut d, "shop", 4, &new), Ok(Put::Waits), "a smaller number of the other right is still the other right");
+        agree(&mut d, "shop");
+        // the table has one place for the two, so what was agreed to is the new one alone
+        assert_eq!((table(&d, AT).unwrap().programs[0].agreed, runs(&d, "shop")), (new, Some(4)));
+        // and the version before does not come back by itself: the program is off
+        assert_eq!((failed(&mut d, AT, &name("shop")), runs(&d, "shop")), (Ok(false), None));
+        assert_eq!(bring(&mut d, "shop", 5, &old), Ok(Put::Waits), "the owner is asked");
+    }
+    // a package without either keeps what the version before may come back with
+    let mut d = with("shop", 3, &service);
+    bring(&mut d, "shop", 4, &Rights { io_pages: 3, ..Rights::NONE }).unwrap();
+    agree(&mut d, "shop");
+    assert_eq!(table(&d, AT).unwrap().programs[0].agreed, Rights { io_pages: 3, service_kib: 40, ..Rights::NONE });
+    assert_eq!((failed(&mut d, AT, &name("shop")), runs(&d, "shop")), (Ok(true), Some(3)));
+    // the rule itself, not only what the table keeps of it: the new one of the two stands alone
+    assert_eq!((either(&web, &service), either(&service, &web)), (service, web));
+    // the same right twice: the larger number stays for the way back
+    assert_eq!(either(&service, &Rights { service_kib: 9, ..service }), service);
+    assert_eq!(either(&web, &Rights { web_kib: 90, ..web }).web_kib, 90);
+    assert_eq!(either(&web, &Rights { web_kib: 9, ..web }), web);
+    assert_eq!(either(&Rights { pages: 1, ..web }, &web).pages, 1);
+}
+
 /// The bytes that an older kernel finds after a newer one: a program with a yes that the older one does not know.
 fn from_a_newer_kernel(d: &mut Disk, n: &str, bit: u8) {
     let t = table(d, AT).unwrap();
@@ -295,7 +369,7 @@ fn from_a_newer_kernel(d: &mut Disk, n: &str, bit: u8) {
 
 #[test]
 fn what_a_newer_kernel_agreed_to_is_kept_and_does_not_run() {
-    for bit in [2, 0x80] {
+    for bit in [8, 0x80] {
         let mut d = with("pages", 3, &SMALL);
         bring(&mut d, "clock", 9, &SMALL).unwrap();
         agree(&mut d, "clock");

@@ -126,7 +126,7 @@ that it can hold for them, and it does not allow them.
 the software factory's proposal with the kernel session's rules. **Built as a library (2027-01-02):** the right in the manifest, what kernel and program write to each other, when
 the connection opens and ends, the questions and the time limits (`hal/src/appline.rs`, `appwire.rs`), with a program that lies and another side that fails in the tests. **Not built:** the network connection
 itself, the owner's page for address and password, rules 7 and 8. **No kernel gives the right yet.** The number is taken here so that nobody takes it twice: **right 7,
-commands 7 and 8.** (`Pages`, handing pages to a website, is a separate proposal and is meant to get right 8.)
+commands 7 and 8.** (`Pages`, handing pages to a website, is right 8: A2 below.)
 
 **What for:** the sign-in of ADR 0092 on a cloud machine keeps its list of changes in an external database. The program that speaks to the database gets this right.
 It is an ordinary signed program, so it has its own memory, its own budget and no key of the sign-in.
@@ -164,6 +164,10 @@ run on a real cloud machine yet.
 136 bytes at offset 72 of the manifest, described and built in `os/conductor/app-rights`: `read` for the kernel, `write` for the signer, `more_than` for D4.
 `no_std`, no allocation, no unsafe code, no dependency. One set of rights has exactly one form.
 
+**Nine kinds, eight places (2027-01-02).** The format knows nine kinds since A2 and A3, and one package has room for eight. No package needs all nine:
+`Web` and `Service` are never in one package. The signer is refused a set that does not fit (`TooMany`, `Both`), and the kernel refuses the same bytes. No right
+is ever left out without a word. The format itself did not change: a kernel from before refuses a package with right 8 or 9 as an unknown kind.
+
 ## Threats
 
 | Attack | Answer |
@@ -193,15 +197,17 @@ run on a real cloud machine yet.
 2. **D3:** a program's page is a stranger to Mission Control, even where a closer tie would be more comfortable.
 3. **D4:** an update that wants more waits for the owner, also when it repairs a fault.
 
-## Proposed 2026-12-30, not decided: one more right, `Pages`
+## A2. The right `Pages`: handing pages to the website (decided 2027-01-02)
 
-**Status:** 🟡 Proposed by the Conductor. The operator decides. Until then no program may do it, and the format does not know it. The way itself was proposed by the software factory; the kernel session agrees with three conditions (both on #1815, 2026-12-30). Nothing of it is built.
+**Status:** ✅ **Decided by the operator, 2 January 2027,** as the software factory reports, which asked. Proposed by the Conductor on 2026-12-30; the way itself was proposed by the software factory, and the kernel session agreed with three conditions (both on #1815, 2026-12-30). **Built (2027-01-02):** the right in the manifest (number 8), the signer's name for it (`pages=1`), and its yes in the table of installed programs. **Not built:** everything the kernel does for it. **No kernel gives the right yet,** so a package that has it is refused as "not yet".
+
+**One thing is simpler than the proposal** *(software factory, 2027-01-02)*: the right is a yes or a no, with the amount 1, like `Line`. The limit of 2 MiB is the kernel's and the same for every program. The sentence that the owner reads has no amount in it, and the table of installed programs has no place for one more number.
 
 **What for.** The website's pages are one package, signed on another computer. A program should be able to add pages, such as a new article, without a new signature.
 
 | Right | Amount | What the kernel checks |
 |---|---|---|
-| `Pages` | 1 KiB to 2 MiB | Keeps a second, small page package that this program hands over, beside the signed one |
+| `Pages` | 1 (a yes) | Keeps a second, small page package that this program hands over, beside the signed one. 2 MiB at most, for every program |
 
 - **The signed package lists what the second may bring,** each path with its content type. Anything else in it refuses the whole second package.
 - **Pages only:** no redirect and no header lines.
@@ -212,4 +218,27 @@ run on a real cloud machine yet.
 
 **What stays:** a program that is taken over can write what it likes on those pages. On a cloud machine the device's secret lies on the same disk (ADR 0097), so there the seal finds damage, not somebody who has the disk; and an older second package made under the same signed one can be put back.
 
-**For the operator to decide:** add `Pages`, as above, or not. (Number 6 of the format is `Memory`, which the operator accepted on 2026-12-30; it comes with the kernel's part.)
+## A3. The right `Service`: serving people who have an account (decided 2027-01-02)
+
+**Status:** ✅ **Decided by the operator, 2 January 2027,** as the software factory reports, which proposed it and asked. **Built (2027-01-02):** the right in the manifest (number 9), the signer's name for it (`service=` with the KiB), and its place in the table of installed programs. **Not built:** everything the kernel does for it, which is the software factory's to describe here when it is. **No kernel gives the right yet.**
+
+The sentence that the owner reads: *"Serves the people who have an account on this machine, and receives what their devices report."*
+
+| Right | Amount | What the format and the table hold |
+|---|---|---|
+| `Service` | 1 to 1,024 KiB an answer. It needs `Io` | The largest answer, as with `Web` |
+
+- **Never together with `Web`.** `Web` answers the machine's owner inside Mission Control (D3); `Service` answers people with an account. A package with both is refused, by the signer and by the kernel.
+- **Why a right of its own:** it is another group of people, and the owner should read that as a sentence of its own.
+- **The table of installed programs** has six numbers for each program, and they were taken. `Web` and `Service` share the third, "the largest answer", and one bit says which of the two it is. `Pages` and `Line` are one bit each.
+- **A change from one to the other asks the owner** (D4), in either direction and also when the number gets smaller. What the owner agreed to is then the new one alone, because the table holds one of the two. So, unlike with other rights, **the version before does not come back by itself** when the new one fails: the program is off until the owner decides.
+
+## Rights by number
+
+| Number | Right | Since |
+|---|---|---|
+| 1 to 5 | `Io`, `Front`, `Web`, `Store`, `Timer` | D2, 2026-12-29 |
+| 6 | `Memory` | 2026-12-30 |
+| 7 | `Line` | A1, 2027-01-02 |
+| 8 | `Pages` | A2, 2027-01-02 |
+| 9 | `Service` | A3, 2027-01-02 |
