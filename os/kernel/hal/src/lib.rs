@@ -1188,9 +1188,6 @@ pub mod pagestore;
 pub mod appweb;
 #[cfg(any(test, feature = "programs"))]
 pub mod appdata;
-/// ADR 0097 A1: what the two stores of installed programs write sector by sector, in large pieces (`cloud`).
-#[cfg(any(test, all(feature = "programs", feature = "pagestore")))]
-pub mod gather;
 /// ADR 0061 M3/D3 (gap PS-27): the runtime frame pool's free bitmap. Behind the `framemap` feature (the kernel's bench
 /// `framefree`); the host tests always build it.
 #[cfg(any(test, feature = "framemap"))]
@@ -1245,3 +1242,6 @@ mod fuzzsweep_kernel; // PS-38: the kernel crate's self-contained EL1 parsers, s
 mod fuzzsweep_arch; // PS-38: the arch crate's IPv6 router and reject builder, swept on the host
 #[cfg(test)]
 extern crate self as hal; // fuzzsweep_arch compiles arch files that name `hal::`
+/// ADR 0097 A1: what the two stores of installed programs write sector by sector, in large pieces (`cloud`).
+#[cfg(any(test, all(feature = "programs", feature = "pagestore")))]
+pub mod gather;

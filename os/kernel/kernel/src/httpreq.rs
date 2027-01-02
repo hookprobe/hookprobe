@@ -36,9 +36,6 @@ pub struct Req<'a> {
 
 /// Largest accepted request body (the login form and ADR 0053 action forms).
 pub const MAX_BODY: usize = 1024;
-/// The owner's setting for the database of accounts has a whole certificate in it. What is left of the 4 KiB is for the head of the request.
-#[cfg_attr(not(feature = "accounts"), allow(dead_code))]
-pub const DATABASE_MAX: usize = 3072;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum ParseErr {
@@ -173,3 +170,7 @@ pub fn form_get<'b, const N: usize>(body: &[u8], key: &str, buf: &'b mut [u8; N]
     }
     core::str::from_utf8(&buf[..n]).ok()
 }
+
+/// The owner's setting for the database of accounts has a whole certificate in it. What is left of the 4 KiB is for the head of the request.
+#[cfg_attr(not(feature = "accounts"), allow(dead_code))]
+pub const DATABASE_MAX: usize = 3072;
