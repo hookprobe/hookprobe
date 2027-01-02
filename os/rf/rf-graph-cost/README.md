@@ -33,7 +33,7 @@ Records and what they are counted as:
 | A Remote ID sender heard | The sender (by keyed hash, never the claimed bytes), the sensor | observed-by |
 | A rule firing on aggregates | The detection, each aggregate, the sensor | fired-on and observed-by, one each per aggregate |
 | A correlator's hypothesis | The explanation | rests-on to each detection or sender, written `Inferred` |
-| An operational condition (OP-01 to OP-14) | The alert, and for OP-12 the aggregate | to the sensor and the aggregate (an edge the draft does not have, see below) |
+| An operational condition (OP-01 to OP-14) | The alert, and for OP-12 the aggregate | to the sensor and the aggregate (*about*, which the draft did not have, see below) |
 
 Two ways to store a routine aggregate that nothing refers to:
 
@@ -120,8 +120,10 @@ busy scene past its share and the flood together removed none of their entries.
 
 ## What this says for the vocabulary amendment (backlog G-1)
 
-These are the model's findings. The decisions are the operator's; they are the open points
-of Amendment A9.3.
+These are the model's findings. The operator decided on them on
+2027-01-02, as Amendment A9.3 states. One thing differs from the model since: RF
+detections stay in the kernel (A9.3 point 2), and the figures here still count them as
+nodes.
 
 1. **Store aggregates on use.** One node a window cannot be held for a week.
 2. **One device's share per sensor** holds the quiet scene at one-minute windows and the

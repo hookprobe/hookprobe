@@ -119,8 +119,8 @@ pub enum EdgeKind {
     /// Hypothesis → what it rests on. ADR 0089 D1 (`rests on`), always `Inferred`.
     RestsOn = 3,
     /// Operational alert → the sensor, and the observation where there is one.
-    /// **Not in the draft's list.** The draft gives an operational alert no edge, and a
-    /// node lives only while an edge points at it, so the model has to count one.
+    /// The draft gave an operational alert no edge, and a node lives only while an edge
+    /// points at it, so the model counted one. Amendment A9 has it since (A9.2, A9.3).
     About = 4,
     /// Stands for what other writers hold.
     Other = 5,
