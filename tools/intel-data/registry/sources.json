@@ -11608,6 +11608,60 @@
    "notes": "Page read 2026-11-23, no download. Licence: MIT-0 text worded for 'the Software'; acknowledgement says KDDI Research collected and supplied the data (see the licence entry). personal_data unknown: real households, and the page publishes a device/MAC list; flows include remote endpoints. Not HookProbe telemetry."
   },
   {
+   "api_endpoint": null,
+   "category": "benign_baseline",
+   "machine_readable": true,
+   "update_frequency": "static",
+   "labels_available": true,
+   "collaboration_route": null,
+   "collections": [
+    "network_intelligence"
+   ],
+   "priority": 3,
+   "acquisition": null,
+   "verified_on": "2027-01-02",
+   "verification_status": "verified",
+   "id": "unsw-iot-traces-2016",
+   "name": "UNSW IoT Traffic Traces 2016 (20 daily captures, whole laboratory)",
+   "organisation": "UNSW Sydney IoT Traffic Analytics Research Group",
+   "country": "AU",
+   "geographic_coverage": "One laboratory in Sydney, the same as unsw-iotraffic",
+   "source_url": "https://iotanalytics.unsw.edu.au/iottraces.html",
+   "download_url": "https://iotanalytics.unsw.edu.au/iottraces.html",
+   "description": "20 daily packet captures of a whole laboratory network, with a device list by hardware address: smart-home devices, and seven devices that people use (a tablet, two Android phones, an iPhone, a laptop, a MacBook, one listed as \"MacBook/Iphone\").",
+   "subcategories": [
+    "benign",
+    "device_behaviour",
+    "computers",
+    "smartphones"
+   ],
+   "data_format": [
+    "pcap (tar.gz)",
+    "csv"
+   ],
+   "records": "HTTP Content-Length 2027-01-02 (headers only): 20 tar.gz, 10,105,428,071 bytes in all (28,960,990 to 4,105,428,276 a day). CSV files not sized.",
+   "collection_period": "2016-09-23 to 2016-10-12",
+   "publication_date": "2018 (IEEE TMC paper, Sivanathan et al.)",
+   "last_update": null,
+   "label_quality": "Device names by hardware address. No attack labels.",
+   "known_limitations": "Not independent of unsw-iotraffic: same laboratory, and all 20 days lie inside its period (from 2016-09-22). Seven personal devices of a laboratory are not a household and give no rate. Whether the captures hold DHCP was not checked.",
+   "license_id": "unsw-iotanalytics-mit0-terms",
+   "license_class": "RESEARCH",
+   "commercial_use": "unclear",
+   "training_use": "unclear",
+   "redistribution": "unclear",
+   "attribution": "Cite the IEEE TMC 2018 paper ('Cite our data' on the page).",
+   "personal_data": "raw_ips",
+   "sensitivity": "medium",
+   "access": "public_download",
+   "recommended_use": "Evaluation only, never training, while the licence over the data is unclear. Questions about computers and phones, as single cases.",
+   "evidence": [
+    "https://iotanalytics.unsw.edu.au/iottraces.html",
+    "https://iotanalytics.unsw.edu.au/resources/List_Of_Devices.txt"
+   ],
+   "notes": "Entered late: K-NIR used this set from 2026-12-17 on (graph budget, runs 1 to 3; app identity, 2026-12-25; see docs/research/knir-*), before it had an entry here. intel-data read the page, the device list and the file headers on 2027-01-02; no download. Licence: the page shows the same MIT-0 text, worded for 'the Software', as the group's other pages; treated alike (evaluation only). People used seven of the devices: counts only, no name, address or destination leaves the data. Each further use needs a plan that names the earlier reads."
+  },
+  {
    "id": "unsw-iotraffic",
    "name": "UNSW-IoTraffic (UNSW IoT traffic data with packets, flows, and protocols)",
    "organisation": "UNSW Sydney (Wannigama, Sivanathan, Habibi Gharakheili)",

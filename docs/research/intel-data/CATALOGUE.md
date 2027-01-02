@@ -5,7 +5,7 @@
 > RESEARCH = research/non-commercial; COMMERCIAL = paid licence; RESTRICTED = agreement/membership; UNKNOWN = not verified.
 > Gate columns are `licensing.decide()` for each purpose: ✅ allowed, — denied.
 
-Sources: COMMERCIAL 18, OPEN 104, RESEARCH 23, RESTRICTED 33, UNKNOWN 54 — total 232.
+Sources: COMMERCIAL 18, OPEN 104, RESEARCH 24, RESTRICTED 33, UNKNOWN 54 — total 233.
 
 ## attack_simulation
 
@@ -42,6 +42,7 @@ Sources: COMMERCIAL 18, OPEN 104, RESEARCH 23, RESTRICTED 33, UNKNOWN 54 — tot
 | `tranco` | [Tranco top-sites list](https://tranco-list.eu/) | KU Leuven DistriNet / TU Delft et al. / BE | UNKNOWN | — | — | — | public_download | 3 | verified |
 | `unsw-data2025-iot-flows` | [DATA2025v1/v2 IoT Custom Flow datasets and encoder models (UNSW, Dryad)](https://datadryad.org/dataset/doi:10.5061/dryad.7h44j1098) | UNSW Sydney (Sivanathan, Habibi Gharakhe / AU | OPEN | ✅ | ✅ | ✅ | public_download | 3 | verified |
 | `unsw-iot-homes-ipfix` | [UNSW IPFIX ML Instances (12 home networks, KDDI Research)](https://iotanalytics.unsw.edu.au/homedataset.html) | UNSW Sydney IoT Traffic Analytics Resear / AU | RESEARCH | — | ✅ | — | public_download | 3 | verified |
+| `unsw-iot-traces-2016` | [UNSW IoT Traffic Traces 2016 (20 daily captures, whole laboratory)](https://iotanalytics.unsw.edu.au/iottraces.html) | UNSW Sydney IoT Traffic Analytics Resear / AU | RESEARCH | — | ✅ | — | public_download | 3 | verified |
 | `mawi-wide` | [MAWI Working Group Traffic Archive (WIDE backbone)](https://mawi.wide.ad.jp/mawi/) | MAWI Working Group, WIDE Project / JP | RESEARCH | — | — | — | public_download | 2 | verified |
 | `caida-anonymized-passive-traces` | [CAIDA Anonymized Internet Traces (passive_dataset)](https://www.caida.org/catalog/datasets/passive_dataset/) | CAIDA, UC San Diego / US | RESTRICTED | — | — | — | agreement | 1 | partially_verified |
 | `ctu-sme-11` | [CTU-SME-11: small-business network, 11 devices, 7 days](https://zenodo.org/records/7958259) | Stratosphere Laboratory, Czech Technical / CZ | OPEN | ✅ | ✅ | ✅ | public_download | 1 | verified |
