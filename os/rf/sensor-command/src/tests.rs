@@ -94,8 +94,13 @@ fn what_the_layout_does_not_allow_is_refused() {
     assert_eq!(encode(&Command { header, order: Order::Restart }, &mut [0u8; HEADER_LEN - 1]), None);
 
     let (mut time, len) = written(Order::Time { echo_seq: 0, wall_us: NOON, uncertainty_us: 1, source: TimeSource::Rtc }, 0);
-    time[44] = 5;
+    time[44] = 7;
     assert_eq!(decode(&time[..len]), Err(Refusal::Malformed(Field::Time)));
+    for (wire, source) in [(5, TimeSource::Owner), (6, TimeSource::Node)] {
+        let order = Order::Time { echo_seq: 3, wall_us: 40_000_000, uncertainty_us: 0, source };
+        let (bytes, len) = written(order, 1);
+        assert_eq!((bytes[44], decode(&bytes[..len]).map(|c| c.order)), (wire, Ok(order)));
+    }
 }
 
 #[test]

@@ -140,6 +140,7 @@ fn every_scene_ends_as_it_should() {
     }
     node.check().unwrap();
     assert_eq!(node.wrong_times, 0);
+    assert!(node.node_times > 100, "{}: the node's own clock, over each of its channels", node.node_times);
     // the first life: a call with no answer, a channel, and after the silence another
     assert_eq!((links[0].asked, links[0].unanswered, links[0].opened, links[0].closed), (3, 1, 2, 1));
     // a forged answer to each of the two calls, and the three datagrams that were no command

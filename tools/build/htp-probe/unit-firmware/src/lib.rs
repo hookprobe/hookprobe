@@ -280,6 +280,8 @@ impl<const N: usize> Main<N> {
                     TimeSource::Sntp => Source::Sntp,
                     TimeSource::Ptp => Source::Ptp,
                     TimeSource::Gnss => Source::Gnss,
+                    TimeSource::Owner => Source::Owner,
+                    TimeSource::Node => Source::Node,
                 };
                 // a fix that is no better than what the clock has is not taken, and that is no fault
                 let _ = self.clock.offer(
@@ -362,6 +364,8 @@ impl<const N: usize> Main<N> {
         self.channel = Some(Channel { tx: RecordTx::new(session.send, ms(now), RekeyPolicy::DEFAULT), rx, own: to, node });
         self.call = None;
         self.unit.link_up();
+        // the node may have started again, and its own clock with it
+        self.clock.forget_node_time();
         board.mark(Mark::Opened);
         if let Some(status) = board.linked() {
             self.unit.set_update(status);
@@ -410,6 +414,8 @@ fn stated(clock: &Clock, mono_us: u64) -> UnitTime {
         Source::Sntp => TimeSource::Sntp,
         Source::Ptp => TimeSource::Ptp,
         Source::Gnss => TimeSource::Gnss,
+        Source::Owner => TimeSource::Owner,
+        Source::Node => TimeSource::Node,
     };
     // the record keeps the top value for "no bound"
     let uncertainty_us = u32::try_from(s.uncertainty_us).ok().filter(|u| *u != u32::MAX);

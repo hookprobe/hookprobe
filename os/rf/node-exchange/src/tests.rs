@@ -99,7 +99,7 @@ fn a_record_that_cannot_be_is_not_read() {
     assert_eq!(head(&with(0, 1)), None);
     assert_eq!(head(&with(16, 4)), None, "a number below the lowest held");
     assert_eq!(head(&frame(1, u64::MAX, 0, &floor(0))), None);
-    for (at, v, field) in [(1, 0, Field::Kind), (1, 4, Field::Kind), (56, 0, Field::Unit), (56, 3, Field::Unit), (57, 0, Field::Time), (57, 5, Field::Time), (60, 1, Field::Reserved), (62, 1, Field::Reserved), (63, 1, Field::Reserved), (59, 0xFF, Field::Share)] {
+    for (at, v, field) in [(1, 0, Field::Kind), (1, 4, Field::Kind), (56, 0, Field::Unit), (56, 3, Field::Unit), (57, 0, Field::Time), (57, 5, Field::Time), (57, 6, Field::Time), (60, 1, Field::Reserved), (62, 1, Field::Reserved), (63, 1, Field::Reserved), (59, 0xFF, Field::Share)] {
         assert_eq!(body(&with(at, v)), Err(field), "byte {at} as {v}");
     }
     for (bad, field) in [
@@ -109,6 +109,8 @@ fn a_record_that_cannot_be_is_not_read() {
         (Summary { start_us: u64::MAX, ..floor(0) }, Field::Time),
         (Summary { steady_us: u64::MAX, ..floor(0) }, Field::Time),
         (Summary { source: TimeSource::None, ..floor(0) }, Field::Time),
+        (Summary { source: TimeSource::Node, ..floor(0) }, Field::Time),
+        (Summary { source: TimeSource::Owner, ..floor(0) }, Field::Time),
         (Summary { detail: Detail::Floor { covered_pm: 0 }, ..floor(0) }, Field::Share),
         (Summary { detail: Detail::Occupancy { peak_cdb: 0, occupancy_pm: 1_001 }, ..floor(0) }, Field::Share),
         (span(Some(1_001), false), Field::Share),

@@ -127,7 +127,7 @@ impl<const S: usize, const W: usize> Compare<S, W> {
             Event::Span(m) => {
                 self.stats.spans += 1;
                 let (low_hz, high_hz) = band(m.span.centre_hz, m.span.width_hz);
-                let stretch = Stretch::of(&m.stamp, m.window_us as u64, self.cfg.drift_ppm);
+                let stretch = Stretch::of(&m.stamp, m.window_us as u64, self.cfg.drift_ppm).filter(|_| m.stamp.source.scale() == Some(self.scale));
                 let s = &mut self.sensors[sensor];
                 s.measures = true;
                 if let Some(old) = s.spans[s.next_span] {
@@ -439,6 +439,40 @@ mod tests {
             let mut c = site();
             c.sensors[1].band = band;
             assert_eq!(ask_with(c, &[]) != OtherOnAir::NotCovered, covered, "{band:?}");
+        }
+    }
+
+    #[test]
+    fn sensors_are_lined_up_on_one_clock_and_the_other_counts_as_none() {
+        let on = |source| Stamp { source, ..at(10 * SECOND, 2_000) };
+        for (node, source, lined_up) in [(false, Source::Sntp, true), (false, Source::Owner, true), (false, Source::Node, false), (true, Source::Node, true), (true, Source::Sntp, false)] {
+            let mut c = Compare::<2, 4>::new(CONFIG, [BAND; 2]).unwrap();
+            if node {
+                c = c.on_node_time();
+            }
+            give(&mut c, 1, &[span_at(on(source), CARRIER, true), steady_at(on(source), CARRIER)]);
+            give(&mut c, 0, &[span_at(on(source), CARRIER, true), steady_at(on(source), CARRIER)]);
+            let mut out = Vec::new();
+            c.finish_on_air(|x| out.push(x));
+            let found: Vec<_> = out.iter().map(|x| matches!(x.others[1 - x.sensor], OtherOnAir::Fired(_))).collect();
+            assert_eq!(found, [lined_up; 2], "{node} {source:?}");
+            // what it dropped is placed on that clock, or nowhere
+            c.on_event(0, &Event::Dropped(Dropped { boot: 1, from_us: 0, until_us: 9, observations: 1, stamp: on(source) }), |_| panic!());
+            assert_eq!((c.sensors[0].dropped[0].is_some(), c.stats().unplaced), (lined_up, !lined_up as u64));
+            // and so is when a record was written
+            let time = sensor_ingest::UnitTime {
+                mono_us: 5,
+                wall_us: Some(10 * SECOND),
+                uncertainty_us: Some(2_000),
+                source: match source {
+                    Source::Node => sensor_ingest::TimeSource::Node,
+                    _ => sensor_ingest::TimeSource::Sntp,
+                },
+            };
+            let header = sensor_ingest::Header { minor: 0, key_ref: 1, boot: 1, seq: 1, time };
+            let record = sensor_ingest::Record { header, body: sensor_ingest::Body::Heartbeat(sensor_ingest::Heartbeat { dropped: 0, buffered: 0 }) };
+            c.on_record(1, &sensor_ingest::Accepted { record, new_boot: false, raised: sensor_ingest::OpSet::EMPTY });
+            assert_eq!(c.sensors[1].timed, lined_up);
         }
     }
 

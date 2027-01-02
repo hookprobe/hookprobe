@@ -129,7 +129,7 @@ Against a simulated unit (`tests/simulated_unit.rs`), with made-up limits of 320
 | A record of one sensor through another's channel | Refused there; still taken through its own |
 | One sensor sends 2,000 records a second for ten seconds | 519 taken, 19,481 refused; another sensor's 50 records all taken |
 | 1,000 records over the size limit | Refused unread; the rate is not spent |
-| 60,000 records, about half of them damaged or repeated | 30,046 taken, none twice; a refused one never changed the table |
+| 60,000 records, about half of them damaged or repeated | 30,059 taken, none twice; a refused one never changed the table |
 
 `rf-fuzz` holds the same properties as a check for any input, with twelve seeds;
 `tools/fuzz/heqk-rf` has its libFuzzer target.

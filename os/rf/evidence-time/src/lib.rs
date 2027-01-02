@@ -6,9 +6,8 @@
 //!
 //! Time for evidence records: what a sensor's clock says, as an estimate of common
 //! time with a bound on how wrong it can be. Backlog item T-1 at its first validation
-//! level, written to ADR draft `evidence-time` ("evidence time carries its uncertainty"). **That
-//! draft has not been ratified**; this is a model of it to test against, not the time
-//! service.
+//! level, written to ADR 0101 ("evidence time carries its uncertainty and its trust"). This
+//! is a model of it to test against, not the time service.
 //!
 //! - **D1.** A [`Stamp`] holds the sensor's own monotonic time, an estimate of common
 //!   time, a bound on the error of that estimate, and where the clock was set from
@@ -18,6 +17,10 @@
 //!   marks as authenticated narrows it. ([`Clock`])
 //! - **D3.** Two events are in order only if their bounds say so; otherwise they may be
 //!   the same moment, and the answer carries both bounds. ([`relate`], [`Span`])
+//! - **D5, D6.** An answer gives a bound only once it is confirmed, and nothing expires by
+//!   a time that is not. ([`trust`])
+//! - **D6.** The sensors of one node share the node's own clock, which needs no date
+//!   ([`Source::Node`], [`Scale`]); the node puts the date on afterwards ([`Clock::date`]).
 //! - Condition OP-04 of the evidence schema, "sensor clock unsynchronised, or time
 //!   uncertainty above the configured bound", is [`Clock::condition`].
 //!
@@ -26,10 +29,10 @@
 //! A stamp's bound holds if three things do, and this crate can check none of them:
 //!
 //! 1. The oscillator drifts no more than [`Config::drift_ppm`]. No figure is built in.
-//!    Where heqk's figure comes from is open in the draft (a measurement on the CM5).
+//!    heqk's figure comes from a run on a CM5 that has not been made.
 //! 2. A reading marked authenticated was true to within the uncertainty it stated.
-//!    Whether heqk's strict SNTP counts as authenticated is not decided here: the
-//!    caller says.
+//!    [`Clock`] takes the caller's word. [`trust::TrustedClock`] decides it by D5: heqk's
+//!    strict SNTP alone does not count.
 //! 3. The monotonic time handed in is the oscillator's, read when the event happened.
 //!
 //! When two authenticated readings cannot both be true, the clock says so
@@ -48,7 +51,7 @@
 //! ## Not here
 //!
 //! No clock is read and no time protocol is spoken: the caller hands in monotonic
-//! times and readings. Nothing in `os/rf` attaches a stamp to a record yet, and the
+//! times and readings. No evidence record carries a stamp yet, and the
 //! record formats are the kernel owner's. Not called by the kernel.
 //!
 //! `no_std`, no heap, no floating point. Times are microseconds; common time is
@@ -56,12 +59,15 @@
 
 use rf_evidence::Provenance;
 
+pub mod trust;
+
 /// A bound that is no bound: the estimate may be wrong by any amount.
 pub const UNBOUNDED: u64 = u64::MAX;
 /// The largest drift a configuration may state: one part in ten.
 pub const MAX_DRIFT_PPM: u32 = 100_000;
 
-/// Where the clock was last set from. The list is ADR draft `evidence-time` D1's.
+/// Where the clock was last set from. The list is ADR 0101 D1's, and the
+/// node of D6.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
     /// Never set.
@@ -74,6 +80,34 @@ pub enum Source {
     Ptp,
     /// A satellite receiver. No heqk platform has one today.
     Gnss,
+    /// The owner typed it in.
+    Owner,
+    /// The monotonic clock of the sensor's own node, in that node's present start. It is
+    /// no date, and it means nothing to another node. See [`Scale`].
+    ///
+    /// The sensor's clock is then held against another oscillator, not against true
+    /// time. So its [`Config::drift_ppm`] has to be **the sum** of what the two may drift.
+    Node,
+}
+
+/// What an estimate counts. Two that count different things cannot be compared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scale {
+    /// Microseconds since the Unix epoch.
+    Common,
+    /// Microseconds of one node's monotonic clock.
+    Node,
+}
+
+impl Source {
+    /// `None` for a clock that was never set.
+    pub const fn scale(self) -> Option<Scale> {
+        match self {
+            Source::None => None,
+            Source::Node => Some(Scale::Node),
+            Source::Rtc | Source::Sntp | Source::Ptp | Source::Gnss | Source::Owner => Some(Scale::Common),
+        }
+    }
 }
 
 /// Why [`Clock::new`] refused a configuration.
@@ -210,14 +244,15 @@ pub struct Stats {
 pub struct Stamp {
     /// The sensor's own monotonic time.
     pub mono_us: u64,
-    /// The estimate of common time. `None` if the clock was never set.
+    /// The estimate of common time, or of the node's time if `source` is
+    /// [`Source::Node`]. `None` if the clock was never set.
     pub wall_us: Option<u64>,
     /// The moment was within this of `wall_us`. [`UNBOUNDED`] if nothing bounds it.
     pub uncertainty_us: u64,
     pub source: Source,
 }
 
-/// A stretch of common time, both ends included.
+/// A stretch of common time, or of the node's, both ends included.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Interval {
     pub earliest_us: u64,
@@ -242,12 +277,13 @@ pub enum Relation {
     After,
     /// Neither: they may have been the same moment.
     Overlapping(Overlap),
-    /// One of them has no bound, so nothing can be said.
+    /// One of them has no bound, or they are on different [`Scale`]s, so nothing can be
+    /// said.
     Unknown,
 }
 
 /// The stretch in which two moments may both have been, with the bound of each: what a
-/// record that joins the two has to carry (ADR draft `evidence-time` D3).
+/// record that joins the two has to carry (ADR 0101 D3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Overlap {
     pub from_us: u64,
@@ -258,6 +294,9 @@ pub struct Overlap {
 
 /// Compare two moments, from any two clocks.
 pub fn relate(a: &Stamp, b: &Stamp) -> Relation {
+    if a.source.scale() != b.source.scale() {
+        return Relation::Unknown;
+    }
     let (Some(ia), Some(ib)) = (a.interval(), b.interval()) else { return Relation::Unknown };
     if ia.latest_us < ib.earliest_us {
         Relation::Before
@@ -290,8 +329,12 @@ pub struct SpanOverlap {
 }
 
 impl Span {
-    /// `None` if either end has no bound.
+    /// `None` if either end has no bound, or they are on different [`Scale`]s. Only spans
+    /// on one scale may be handed to [`Span::overlap`].
     pub fn new(start: &Stamp, end: &Stamp) -> Option<Span> {
+        if start.source.scale() != end.source.scale() {
+            return None;
+        }
         Some(Span { start: start.interval()?, end: end.interval()? })
     }
 
@@ -333,6 +376,40 @@ impl Clock {
 
     pub fn stats(&self) -> Stats {
         self.stats
+    }
+
+    /// Where it was last set from.
+    pub fn source(&self) -> Source {
+        self.anchor.map_or(Source::None, |a| a.source)
+    }
+
+    /// As if it had never been set. The counts stay.
+    pub fn forget(&mut self) {
+        self.anchor = None;
+    }
+
+    /// For a sensor whose channel to its node was opened anew: the node may have started
+    /// again, and its clock with it, so the node's time from before means nothing now. A
+    /// date stays.
+    pub fn forget_node_time(&mut self) {
+        if self.source() == Source::Node {
+            self.forget();
+        }
+    }
+
+    /// For a node: the date of a moment one of its sensors stamped on this node's own
+    /// clock, by this clock, in **the same start of the node**. The bounds add up, and the
+    /// drift of this clock is taken over both. A stamp that is not on the node's clock
+    /// comes back as it is.
+    pub fn date(&self, at: &Stamp) -> Stamp {
+        let (Source::Node, Some(node_us)) = (at.source, at.wall_us) else { return *at };
+        let within = u32::try_from(at.uncertainty_us);
+        let mut dated = self.stamp(node_us, within.unwrap_or(0));
+        if within.is_err() {
+            dated.uncertainty_us = UNBOUNDED;
+        }
+        dated.mono_us = at.mono_us;
+        dated
     }
 
     pub fn state(&self) -> State {
@@ -388,13 +465,16 @@ impl Clock {
     /// - After that, a reading is taken if it is more certain than the clock has
     ///   become. One that cannot be true together with the clock is taken too, flagged,
     ///   with a bound that holds both.
+    /// - A reading on the other [`Scale`] has nothing to be compared with: a sound one
+    ///   starts the clock again on its scale.
     pub fn offer(&mut self, mono_us: u64, reading: Reading) -> Result<Taken, Refusal> {
         if reading.source == Source::None {
             self.stats.refused_no_source = self.stats.refused_no_source.saturating_add(1);
             return Err(Refusal::NoSource);
         }
         let now = self.stamp(mono_us, 0);
-        let step_us = now.wall_us.map(|wall| {
+        let other_scale = now.source.scale() != reading.source.scale();
+        let step_us = now.wall_us.filter(|_| !other_scale).map(|wall| {
             let step = reading.wall_us as i128 - wall as i128;
             step.clamp(i64::MIN as i128, i64::MAX as i128) as i64
         });
@@ -411,7 +491,7 @@ impl Clock {
             self.stats.taken_provisional = self.stats.taken_provisional.saturating_add(1);
             return Ok(Taken { step_us, provisional: true, disagreed: false });
         }
-        if !synchronised {
+        if !synchronised || other_scale {
             self.anchor = anchor(reading.uncertainty_us);
             self.stats.taken = self.stats.taken.saturating_add(1);
             return Ok(Taken { step_us, provisional: false, disagreed: false });

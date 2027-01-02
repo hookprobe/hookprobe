@@ -47,7 +47,7 @@
 //! | Self-test | none |
 //! | Offer update | version counter (4), image length in bytes (4, not zero), measurement (32) |
 //! | Restart | none |
-//! | Time | the sequence number of the record answered (8), common time in microseconds since the Unix epoch (8, not zero), its uncertainty in microseconds (4, not all ones), source (1: 1 RTC, 2 SNTP, 3 PTP, 4 GNSS), reserved (3) |
+//! | Time | the sequence number of the record answered (8), common time in microseconds since the Unix epoch, or with source 6 the node's monotonic time (8, not zero), its uncertainty in microseconds (4, not all ones), source (1: 1 RTC, 2 SNTP, 3 PTP, 4 GNSS, 5 the owner, 6 the node's own clock), reserved (3) |
 //!
 //! A command is one datagram: its length is the header's and the body's and nothing
 //! more. A minor version above the one known here may have used the reserved bytes and
@@ -100,6 +100,11 @@ pub enum Order {
     /// The node's answer to the unit's record numbered `echo_seq`: when the node wrote
     /// this, common time was `wall_us`, to within `uncertainty_us`. `source` is never
     /// [`TimeSource::None`].
+    ///
+    /// With [`TimeSource::Node`] it is the node's own monotonic clock instead (ADR 0101
+    /// D6): a node needs no date to give its units a time they can be compared by. The unit
+    /// holds it only as long as the channel it came over, so a node that started again is
+    /// never read on its old clock. A node hands out this or a date, and always the same.
     Time { echo_seq: u64, wall_us: u64, uncertainty_us: u32, source: TimeSource },
 }
 
@@ -150,6 +155,8 @@ fn source_of(wire: u8) -> Option<TimeSource> {
         2 => Some(TimeSource::Sntp),
         3 => Some(TimeSource::Ptp),
         4 => Some(TimeSource::Gnss),
+        5 => Some(TimeSource::Owner),
+        6 => Some(TimeSource::Node),
         _ => None,
     }
 }
@@ -161,6 +168,8 @@ fn source_wire(source: TimeSource) -> Option<u8> {
         TimeSource::Sntp => Some(2),
         TimeSource::Ptp => Some(3),
         TimeSource::Gnss => Some(4),
+        TimeSource::Owner => Some(5),
+        TimeSource::Node => Some(6),
     }
 }
 
