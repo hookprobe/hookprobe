@@ -14,6 +14,7 @@ import AppShell from './AppShell';
 import AdminTabs from './AdminTabs';
 import RestartButton from './RestartButton';
 import Answer from './Answer';
+import { whyFailed } from '../store/actions';
 import { substrate } from '../store/mock';
 import { healthChecked } from '../store/health';
 import { configView, refreshConfig, restNote, type ConfigView } from '../store/configState';
@@ -72,7 +73,7 @@ const ConfigurationApp: Component = () => {
   const rollBack = async (to: number) => {
     setMsg('');
     if (!(await approve({ title: `Roll back to configuration generation ${to}?`, body: 'The previous verified bundle kept on the device comes back. If its internet or Wi-Fi settings no longer match your line, the device may go offline until you fix them.', confirm: 'Roll back', destructive: true }))) return;
-    try { setMsg((await rollbackPack('config', to)).text); } catch (e) { setMsg(e instanceof Error ? e.message : String(e)); }
+    try { setMsg((await rollbackPack('config', to)).text); } catch (e) { setMsg(whyFailed(e)); }
     void refreshConfig(); void refreshUploads();
   };
 
@@ -98,7 +99,7 @@ const ConfigurationApp: Component = () => {
               <span class="prow"><span>Internet file</span><span>{floorRow('wan')}</span></span>
               <span class="prow"><span>Wi-Fi file</span><span>{floorRow('wifi')}</span></span>
               <span class="prow"><span>Firewall file</span><span>{floorRow('policy')}</span></span>
-              <span class="prow"><span>Automatic rollback</span><span>{c()?.auto_rollback ? 'on (bundles only)' : 'off'}</span></span>
+              <span class="prow"><span>Automatic rollback</span><span>{!c() ? '—' : c()!.auto_rollback ? 'on (bundles only)' : 'off'}</span></span>
               <Show when={c()?.live && c()!.live!.phase !== 'idle'}><span class="prow"><span>Now</span><span>{c()!.live!.phase}</span></span></Show>
               <div class="l0-card-foot"><a class="hp-btn" href="/network/wan/advanced">Change settings</a></div>
             </div>
@@ -136,7 +137,7 @@ const ConfigurationApp: Component = () => {
 
             <div class="pcard" aria-label="Recent changes">
               <p class="l0-label">Recent changes (journal)</p>
-              <For each={[...journal()].reverse().slice(0, 8)} fallback={<p class="pcard-note" style={{ margin: 0 }}>Nothing recorded yet.</p>}>{(r) => (
+              <For each={[...journal()].reverse().slice(0, 8)} fallback={<p class="pcard-note" style={{ margin: 0 }}>{sample() || uploadView() ? 'Nothing recorded yet.' : 'Checking…'}</p>}>{(r) => (
                 <span class="prow"><span>{TYPE[r.type] ?? r.type} · {describe(r.detail)}</span><span class={r.result === 'ok' ? '' : 'cfg-refused'}>{r.result === 'ok' ? 'applied' : r.result}</span></span>
               )}</For>
               <div class="l0-card-foot">

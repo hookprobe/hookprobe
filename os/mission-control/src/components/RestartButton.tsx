@@ -4,7 +4,7 @@
  * configuration applies on the way up. A device without the endpoint, or a refusal, is said plainly.
  */
 import { type Component, Show, createSignal } from 'solid-js';
-import { post } from '../store/actions';
+import { post, whyFailed } from '../store/actions';
 import { approve } from '../store/approve';
 import Answer from './Answer';
 import { refusedText } from '../store/refused';
@@ -23,7 +23,7 @@ const RestartButton: Component<{ sample?: boolean; primary?: boolean; label?: st
         : /HTTP 404/.test(o.refused ?? '') ? 'This device cannot be restarted from Mission Control yet. Power-cycle it instead.'
         : refusedText(o.refused));
     } catch (e) {
-      setMsg(e instanceof Error ? e.message : String(e));
+      setMsg(whyFailed(e));
     } finally { setBusy(false); }
   };
   return (

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
-/** timing — three small helpers for answers that come too often, too late, or with nothing new. */
+/** timing — small helpers for answers that come too often, too late, or with nothing new. */
 
 /** Runs `f` at once, and then at most once every `ms`: calls in between become one more run at the end of the wait. */
 export function atMostEvery(ms: number, f: () => void): () => void {
@@ -12,6 +12,11 @@ export function atMostEvery(ms: number, f: () => void): () => void {
     waiting = true;
     setTimeout(() => { waiting = false; last = Date.now(); f(); }, wait);
   };
+}
+
+/** Reads again until the device has answered once. Until then a page must not say "none" or "0": only the device can know that. */
+export function untilAnswered(read: () => Promise<unknown>, known: () => boolean, ms = 10_000): void {
+  void read().then(() => { if (!known()) setTimeout(() => untilAnswered(read, known, ms), ms); });
 }
 
 /** Whether `named` holds an item that `held` does not. For a stream that names its newest items with every event,

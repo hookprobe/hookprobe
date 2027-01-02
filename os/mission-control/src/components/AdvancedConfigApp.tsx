@@ -16,6 +16,7 @@
 import WifiDriverStatus from './WifiDriverStatus';
 import WifiCalibration from './WifiCalibration';
 import { type Component, For, Show, createEffect, createMemo, createSignal, onMount, untrack } from 'solid-js';
+import { whyFailed } from '../store/actions';
 import { substrate } from '../store/mock';
 import { healthChecked } from '../store/health';
 import { networkView, startNetworkLive } from '../store/networkLive';
@@ -181,7 +182,7 @@ const AdvancedConfigApp: Component<{ path?: string }> = (props) => {
       const sig = sec() === 'firewall' ? await signPolicy(genNum(), txt) : await signPack(sec() === 'internet' ? PACKS.wan : PACKS.wifi, genNum(), txt);
       setSigned({ txt, sig });
       setStep(sample() ? 'card' : 'upload');
-    } catch (e) { setMsg(e instanceof Error ? e.message : String(e)); }
+    } catch (e) { setMsg(whyFailed(e)); }
   };
 
   const [staged, setStaged] = createSignal(true);
@@ -195,7 +196,7 @@ const AdvancedConfigApp: Component<{ path?: string }> = (props) => {
       setMsg(`${r.text} The previous generation is kept: Administration → Signed packs can roll back to it.`);
       setStep('done');
     } catch (e) {
-      const m = e instanceof Error ? e.message : String(e);
+      const m = whyFailed(e);
       // "type" = this kernel does not accept this file over the network yet (ADR 0058 D1 not served):
       // only then is the boot card the way. Any other refusal (signature, generation…) is the answer.
       if (/: type$/.test(m)) { setMsg(`The device answered that it doesn't accept ${FILE[sec()].name} over the network yet.`); setStep('card'); }
@@ -287,7 +288,7 @@ const AdvancedConfigApp: Component<{ path?: string }> = (props) => {
         (st) => setBPhase(st === 'activate' || st === 'done' ? 3 : 2));
       setBLive(!!r.live); setBNeedsConfirm(!!r.needsConfirm); setBMsg(r.text); setBStep('done'); setBPhase(r.live ? 4 : 3);
       void refreshConfig(); void refreshUploads(); // the trial banner (and its Keep button) and the next generation, now
-    } catch (e) { setBPhase(0); setBMsg(e instanceof Error ? e.message : String(e)); }
+    } catch (e) { setBPhase(0); setBMsg(whyFailed(e)); }
   };
 
   const startApply = () => { setStep('review'); setSigned(null); setMsg(''); setOpen(true); };

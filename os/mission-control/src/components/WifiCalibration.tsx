@@ -6,7 +6,7 @@
  */
 import { type Component, For, Show, createSignal, onMount } from 'solid-js';
 import { calView, startCalibration, refreshCalibration, windowLabel, recordText } from '../store/wifiCalibration';
-import { post } from '../store/actions';
+import { post, whyFailed } from '../store/actions';
 import { approve } from '../store/approve';
 import Answer from './Answer';
 import { refusedText } from '../store/refused';
@@ -29,7 +29,7 @@ const WifiCalibration: Component = () => {
       setMsg(o.ok ? 'Queued. The result appears below.' : refusedText(o.refused));
       setTimeout(refreshCalibration, 3000);
     } catch (e) {
-      setMsg(e instanceof Error ? e.message : String(e));
+      setMsg(whyFailed(e));
     } finally { setBusy(false); }
   };
   return (

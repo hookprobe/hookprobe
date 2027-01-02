@@ -9,7 +9,7 @@
 import { type Component, For, Show, createEffect, createSignal } from 'solid-js';
 import { cap } from '../store/capabilities';
 import { formatTime } from '../store/api';
-import { post } from '../store/actions';
+import { post, whyFailed } from '../store/actions';
 import { LABEL_CAP, VERDICTS, labelText, parseLabel, reasonText, reasonsFor, type OwnerLabel as Label, type Reason, type Verdict } from '../store/ownerLabel';
 import Answer from './Answer';
 
@@ -39,7 +39,7 @@ const OwnerLabel: Component<{ target: string; label: unknown; compact?: boolean 
       setStored(a.label); setEditing(false); setVerdict(null);
       setNote(a.kept === 'until restart' ? 'Stored on this device until it restarts.' : 'Stored on this device.');
     } catch (e) {
-      setNote(`Not stored: ${e instanceof Error ? e.message : String(e)}`);
+      setNote(`Not stored: ${whyFailed(e)}`);
     } finally { setBusy(false); }
   };
   const pick = (v: Verdict) => (v === 'unsure' ? void store(v, 'other') : setVerdict(v));

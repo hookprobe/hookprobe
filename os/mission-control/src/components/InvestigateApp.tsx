@@ -36,7 +36,7 @@ import { CAMERA, sampleWhen } from '../store/sampleClock';
  *  does not say when it cut the list, so a full page is shown as capped (AB-10). */
 const DEVICE_REPORT_CAP = 32;
 type Tone = 'green' | 'amber' | 'red' | 'blue' | 'purple' | 'cyan' | 'orange' | 'grey';
-import { formatTime, formatBytes, mitreName, mitreLabel, mitreTactic, type ProcessTreeNode } from '../store/api';
+import { formatTime, formatBytes, mitreName, mitreLabel, mitreTactic, whyUnread, type ProcessTreeNode } from '../store/api';
 import AppShell from './AppShell';
 import { incidentHref, traceHref } from '../store/routes';
 import { sourceText, standIn } from '../store/sourceName';
@@ -190,7 +190,7 @@ const InvestigateApp: Component = () => {
         </div>
         <div class="hp-terminal-body inv-plan-body">
           <Show when={reportsStatus() !== 'loading'} fallback={<LiveState kind="loading" label="Loading reports…" />}>
-            <Show when={reportsStatus() !== 'error'} fallback={<LiveState kind="error" label="Report list unavailable" reason={reportsError() ?? undefined} />}>
+            <Show when={reportsStatus() !== 'error'} fallback={<LiveState kind="error" label="Report list unavailable" reason={whyUnread(reportsError())} />}>
               <Show when={reports().length > 0} fallback={<LiveState kind="empty" label="No executive reports generated yet on this device" />}>
                 <ul class="inv-reports-list">
                   <For each={reports()}>
@@ -236,7 +236,7 @@ const InvestigateApp: Component = () => {
           </form>
 
           <Show when={graphStatus() !== 'loading'} fallback={<LiveState kind="loading" label="Loading subgraph…" />}>
-            <Show when={graphStatus() !== 'error'} fallback={<LiveState kind="error" label="Node not found or unavailable" reason={graphError() ?? undefined} />}>
+            <Show when={graphStatus() !== 'error'} fallback={<LiveState kind="error" label="Node not found or unavailable" reason={whyUnread(graphError())} />}>
               {(() => {
                 const g = graphResult();
                 if (!g) return <LiveState kind="empty" label="No node explored yet" />;
@@ -267,7 +267,7 @@ const InvestigateApp: Component = () => {
 
           <div class="inv-hyp-label" style={{ 'margin-top': 'var(--hp-space-12)' }}>Retention &amp; storage</div>
           <Show when={evidenceStatsStatus() !== 'loading'} fallback={<LiveState kind="loading" label="Loading evidence stats…" />}>
-            <Show when={evidenceStatsStatus() !== 'error'} fallback={<LiveState kind="error" label="Evidence stats unavailable" reason={evidenceStatsError() ?? undefined} />}>
+            <Show when={evidenceStatsStatus() !== 'error'} fallback={<LiveState kind="error" label="Evidence stats unavailable" reason={whyUnread(evidenceStatsError())} />}>
               {(() => {
                 const s = evidenceStats();
                 if (!s) return <LiveState kind="empty" label="No evidence stats yet" />;
@@ -317,7 +317,7 @@ const InvestigateApp: Component = () => {
                 </a>
               }>
               <Show when={queueStatus() !== 'loading'} fallback={<LiveState kind="loading" label="Loading incidents…" />}>
-                <Show when={queueStatus() !== 'error' || queueKnown()} fallback={<LiveState kind="error" label="Incident queue unavailable" reason={queueError() ?? undefined} />}>
+                <Show when={queueStatus() !== 'error' || queueKnown()} fallback={<LiveState kind="error" label="Incident queue unavailable" reason={whyUnread(queueError())} />}>
                   <Show when={incidents().length > 0} fallback={<LiveState kind="empty" label="No incidents yet" reason="Nothing has correlated into an incident on this device yet." />}>
                     <div class="l0-chips" role="group" aria-label="Priority">
                       <For each={priorities()}>{(p) => (
@@ -363,7 +363,7 @@ const InvestigateApp: Component = () => {
           }>
           <Show when={selectedId() !== null || (queueStatus() === 'loading')} fallback={
             <div class="inv-detail">
-              <Show when={queueKnown()} fallback={<LiveState kind="error" label="Incidents unavailable" reason={queueError() ?? undefined} />}>
+              <Show when={queueKnown()} fallback={<LiveState kind="error" label="Incidents unavailable" reason={whyUnread(queueError())} />}>
                 <LiveState kind="empty" label="Nothing to investigate" reason="Incidents appear here by themselves as soon as the device links detections into one." />
               </Show>
               {everywhere()}
@@ -375,7 +375,7 @@ const InvestigateApp: Component = () => {
           >
             <Show
               when={detailStatus() !== 'error' && detail() !== null}
-              fallback={<div class="inv-detail"><LiveState kind="error" label="Incident detail unavailable" reason={detailError() ?? undefined} /></div>}
+              fallback={<div class="inv-detail"><LiveState kind="error" label="Incident detail unavailable" reason={whyUnread(detailError())} /></div>}
             >
               {(() => {
                 const d = detail()!;
@@ -483,7 +483,7 @@ const InvestigateApp: Component = () => {
                       {/* Attack Timeline — real GET /api/incidents/:id/timeline (ts-ordered narrative) */}
                       <Panel ctx="timeline" title="ATTACK TIMELINE">
                         <Show when={timelineStatus() !== 'loading'} fallback={<LiveState kind="loading" label="Loading timeline…" />}>
-                          <Show when={timelineStatus() !== 'error'} fallback={<LiveState kind="error" label="Timeline unavailable" reason={timelineError() ?? undefined} />}>
+                          <Show when={timelineStatus() !== 'error'} fallback={<LiveState kind="error" label="Timeline unavailable" reason={whyUnread(timelineError())} />}>
                             <Show when={timelineEvents().length > 0} fallback={<LiveState kind="empty" label="No timeline events yet" reason="No detection/flow/process/response nodes have linked into this incident's subgraph yet." />}>
                               <ul class="inv-story">
                                 <For each={timelineEvents()}>
@@ -504,7 +504,7 @@ const InvestigateApp: Component = () => {
                       {/* Process Tree — real GET /api/incidents/:id/processes (spawned_by walk) */}
                       <Panel ctx="processes" title={`PROCESS TREE${processStatus() === 'live' ? ` (${processCount()})` : ''}`}>
                         <Show when={processStatus() !== 'loading'} fallback={<LiveState kind="loading" label="Loading process tree…" />}>
-                          <Show when={processStatus() !== 'error'} fallback={<LiveState kind="error" label="Process tree unavailable" reason={processError() ?? undefined} />}>
+                          <Show when={processStatus() !== 'error'} fallback={<LiveState kind="error" label="Process tree unavailable" reason={whyUnread(processError())} />}>
                             <Show when={processRoots().length > 0} fallback={cap('host_telemetry').state === 'granted'
                               ? <LiveState kind="empty" label="No host process telemetry linked yet" reason="No process activity from an endpoint agent has been linked to this incident yet." />
                               : <LiveState kind="empty" label="This device does not see processes" reason="Process trees need an endpoint agent on each computer. This device watches the network, so this panel stays empty; the timeline and evidence above are what it saw." />}>
@@ -544,7 +544,7 @@ const InvestigateApp: Component = () => {
                       </div>
                       <div class="hp-terminal-body inv-plan-body">
                         <Show when={reportDetailStatus() !== 'loading'} fallback={<LiveState kind="loading" label="Loading report…" />}>
-                          <Show when={reportDetailStatus() !== 'error'} fallback={<LiveState kind="error" label="Report unavailable" reason={reportDetailError() ?? undefined} />}>
+                          <Show when={reportDetailStatus() !== 'error'} fallback={<LiveState kind="error" label="Report unavailable" reason={whyUnread(reportDetailError())} />}>
                             <Show
                               when={reportDetail() !== null}
                               fallback={<LiveState kind="empty" label="No executive report generated yet for this incident" reason="Report generation (EvidenceGraph::generate_report) is a separate step from incident correlation and hasn't run for this incident yet." />}

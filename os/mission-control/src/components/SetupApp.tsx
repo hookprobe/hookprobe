@@ -12,6 +12,7 @@
  * No `/api/provision/launch` is used: heqk does not serve it (gap G48).
  */
 import { type Component, For, Show, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
+import { whyFailed } from '../store/actions';
 import { substrate, deviceStats } from '../store/mock';
 import { healthChecked, loadHealth } from '../store/health';
 import { networkState, networkView, startNetworkLive } from '../store/networkLive';
@@ -85,7 +86,7 @@ const SetupApp: Component = () => {
       const r = await enroll({ public_key: p.publicKey, proof: p.proof, owner_key: k });
       if (!r.ok) { setEnrollMsg(refusedText(r.refused)); if (/DataVolume|no (artifact|configuration) store/i.test(r.refused ?? '')) setNoBundle(true); void refreshAnchor(); }
       else setEnrollMsg('Done: the device now trusts this signing key.');
-    } catch (e) { setEnrollMsg(e instanceof Error ? e.message : String(e)); }
+    } catch (e) { setEnrollMsg(whyFailed(e)); }
   };
   // While waiting for the restart and the trial, keep reading /api/config.
   onMount(() => { const t = setInterval(() => { if (bundleDone()) void refreshConfig(); }, 5000); onCleanup(() => clearInterval(t)); });
@@ -126,7 +127,7 @@ const SetupApp: Component = () => {
       setBusy('Sending them to the device…');
       const r = await uploadPack('config', new File([new Uint8Array(sig), new Uint8Array(b)], 'config.pack'), () => askOwnerKey('Send your settings to the device?', 'The device checks your signature before anything changes.', 'Send'), () => undefined);
       setBundleLive(!!r.live); setBundleDone(r.text); setBusy(''); go('done');
-    } catch (e) { setBusy(e instanceof Error ? e.message : String(e)); go('review'); }
+    } catch (e) { setBusy(whyFailed(e)); go('review'); }
   };
 
   const launch = async () => {
@@ -151,12 +152,12 @@ const SetupApp: Component = () => {
           const r = await uploadPack(type, new File([new Uint8Array(sig), new Uint8Array(txt)], `${type}.pack`), () => askOwnerKey('Send your settings to the device?', 'The device checks your signature before anything changes.', 'Send'), () => undefined);
           res.push({ name, txt, sig, sigName, result: r.staged ? 'staged for the next restart' : 'applied', staged: true });
         } catch (e) {
-          const m = e instanceof Error ? e.message : String(e);
+          const m = whyFailed(e);
           const unknown = /: type$/.test(m);
           res.push({ name, txt, sig, sigName, result: unknown ? 'the device can’t take it over the network yet' : m, staged: false, unknown });
         }
       } catch (e) {
-        res.push({ name, txt, sig: new Uint8Array(), sigName, result: e instanceof Error ? e.message : String(e), staged: false });
+        res.push({ name, txt, sig: new Uint8Array(), sigName, result: whyFailed(e), staged: false });
       }
     }
     setOuts(res); setBusy(''); go('done');

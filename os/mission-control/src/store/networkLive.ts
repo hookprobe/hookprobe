@@ -5,6 +5,9 @@
  */
 import { createSignal } from 'solid-js';
 import { fetchJson } from './api';
+import { healthChecked } from './health';
+import { substrate } from './mock';
+import { untilAnswered } from './timing';
 
 export interface NetworkView {
   available: boolean;
@@ -37,6 +40,6 @@ async function read(): Promise<void> {
 let timer: ReturnType<typeof setInterval> | null = null;
 export function startNetworkLive(): void {
   if (timer) return;
-  void read();
+  untilAnswered(read, () => networkState() === 'live' || (healthChecked() && !substrate()));
   timer = setInterval(() => void read(), 30_000);
 }

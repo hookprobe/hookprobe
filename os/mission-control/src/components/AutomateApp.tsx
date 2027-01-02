@@ -11,11 +11,11 @@
  * With no device answering, the wireframe's sample playbooks render under the Sample-data banner.
  */
 import { type Component, For, Show, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
-import { substrate, qsecbit, qsecbitShown, qsecbitGauge } from '../store/mock';
+import { substrate, qsecbit, qsecbitKnown, qsecbitShown, qsecbitGauge } from '../store/mock';
 import { healthChecked } from '../store/health';
-import { detections, startDetectLive } from '../store/detectLive';
-import { incidents, startInvestigateLive, toReview } from '../store/investigateLive';
-import { protectiveActions, refreshActions } from '../store/actions';
+import { detections, detectKnown, startDetectLive } from '../store/detectLive';
+import { incidents, queueKnown, startInvestigateLive, toReview } from '../store/investigateLive';
+import { actionsView, protectiveActions, refreshActions } from '../store/actions';
 import { enforcement, refreshProtect } from '../store/protectLive';
 import { alertHook, hookForm, validIpv4, refreshAlertHook, saveAlertHook, SEVERITY, type AlertHookSettings } from '../store/alertHook';
 import AppShell from './AppShell';
@@ -84,13 +84,13 @@ const AutomateApp: Component = () => {
   const hook = () => alertHook();
 
   const liveStages = createMemo<Stage[]>(() => [
-    { name: 'Detect', state: detections().length ? 'done' : 'idle', auto: true, count: String(detections().length), why: 'Every frame is checked both ways against the signed rule set; each match is recorded as a detection.' },
-    { name: 'Validate', state: incidents().length ? 'done' : 'idle', auto: true, count: `${incidents().length} incident${incidents().length === 1 ? '' : 's'}`, why: 'Detections are correlated per source into incidents with a deterministic explanation. No AI model decides.' },
-    { name: 'Contain', state: acting() ? 'active' : 'idle', auto: true, count: `${acting()} in force`, why: 'Only a confirmed scan, a malformed frame, an L1/L2 flood or resource exhaustion is acted on, and every action reverts on its own. A legitimate connection always passes.' },
-    { name: 'Notify', state: hook()?.configured ? (hook()!.sent ? 'done' : 'idle') : 'idle', auto: true, count: hook()?.configured ? `${hook()!.sent} sent` : 'off', why: hook()?.configured ? `Alerts at or above ${SEVERITY[hook()!.min_severity ?? 2]} go to ${hook()!.target} (${hook()!.format}), at most ${hook()!.max_per_hour} an hour.` : 'No alert destination is set. Add one to get alerts on your phone or in your own system.' },
+    { name: 'Detect', state: detections().length ? 'done' : 'idle', auto: true, count: detectKnown() ? String(detections().length) : '—', why: 'Every frame is checked both ways against the signed rule set; each match is recorded as a detection.' },
+    { name: 'Validate', state: incidents().length ? 'done' : 'idle', auto: true, count: queueKnown() ? `${incidents().length} incident${incidents().length === 1 ? '' : 's'}` : '—', why: 'Detections are correlated per source into incidents with a deterministic explanation. No AI model decides.' },
+    { name: 'Contain', state: acting() ? 'active' : 'idle', auto: true, count: enforcement() && actionsView() ? `${acting()} in force` : '—', why: 'Only a confirmed scan, a malformed frame, an L1/L2 flood or resource exhaustion is acted on, and every action reverts on its own. A legitimate connection always passes.' },
+    { name: 'Notify', state: hook()?.configured ? (hook()!.sent ? 'done' : 'idle') : 'idle', auto: true, count: !hook() ? '—' : hook()!.configured ? `${hook()!.sent} sent` : 'off', why: hook()?.configured ? `Alerts at or above ${SEVERITY[hook()!.min_severity ?? 2]} go to ${hook()!.target} (${hook()!.format}), at most ${hook()!.max_per_hour} an hour.` : 'No alert destination is set. Add one to get alerts on your phone or in your own system.' },
     { name: 'Recover', state: protectiveActions().length ? 'active' : 'idle', auto: true, count: 'automatic', why: 'Every protective action has a time limit and ends by itself; nothing needs undoing by hand.' },
-    { name: 'Verify', state: 'done', auto: true, count: `QSecBit ${qsecbitShown()}`, why: 'The resilience score is recomputed continuously over the recent risk window.' },
-    { name: 'Close', state: openInc() ? 'waiting' : 'done', auto: false, count: `${openInc()} open`, why: 'Incidents stay open until you acknowledge them in Investigate.' },
+    { name: 'Verify', state: qsecbitKnown() ? 'done' : 'idle', auto: true, count: `QSecBit ${qsecbitShown()}`, why: 'The resilience score is recomputed continuously over the recent risk window.' },
+    { name: 'Close', state: openInc() ? 'waiting' : queueKnown() ? 'done' : 'idle', auto: false, count: queueKnown() ? `${openInc()} open` : '—', why: 'Incidents stay open until you acknowledge them in Investigate.' },
   ]);
   const stages = () => (sample() ? SAMPLE_STAGES[book()] ?? SAMPLE_STAGES[0] : liveStages());
   const sel = () => stages()[stage()] ?? stages()[0];

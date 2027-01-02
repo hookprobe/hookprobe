@@ -8,7 +8,7 @@
  */
 import { type Component, For, Show, createMemo, createSignal, onMount } from 'solid-js';
 import { deviceStats, substrate } from '../store/mock';
-import { startStory, storyEvents, storySource, dayKey, dayLabel, hhmm, isUnsynced, type StoryCat, type StoryEvent } from '../store/story';
+import { startStory, storyEvents, storyKnown, storySource, dayKey, dayLabel, hhmm, isUnsynced, type StoryCat, type StoryEvent } from '../store/story';
 import { csvFile } from '../store/csv';
 import { stixBundle } from '../store/stix';
 import { mitreName } from '../store/api';
@@ -137,7 +137,7 @@ const TimelineApp: Component = () => {
               </div>
             </div>
             <Show when={days().length > 0} fallback={
-              <p class="l0-muted">{storySource() === 'loading' ? 'Loading…' : find().trim() && storyEvents().length > 0 ? 'No event matches.' : 'Nothing to show yet. Events appear here as they happen.'}</p>
+              <p class="l0-muted">{find().trim() && storyEvents().length > 0 ? 'No event matches.' : !storyKnown() ? 'Loading…' : 'Nothing to show yet. Events appear here as they happen.'}</p>
             }>
               <For each={days()}>{([key, items]) => (
                 <div class="tl-day">
