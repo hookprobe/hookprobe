@@ -134,8 +134,8 @@ pub const CMD_CONFIRMED: u32 = 28;
 pub const CMD_OWNER_ASKED: u32 = 29;
 /// -> `user:u64`, the person whom the owner key alone may let in again (nothing: not known yet)
 pub const CMD_WAY_BACK: u32 = 30;
-/// `token[32]` -> the change that waits for a second admin, for an admin: `digest[32] by:u64 known:u8 opened_by:u64 opened_at:u64` + the
-/// operation as in `CMD_ASK_CHANGE`. `known` 1: who last opened the account of the person who becomes admin, and when; whoever did may
+/// `token[32]` -> the change that waits for a second admin, for an admin: `digest[32] by:u64 known:u8 opened_by:u64 opened_at:u64` + its
+/// bytes as in `CMD_ASKED`; the digest is that of the bytes. `known` 1: who last opened the account of the person who becomes admin, and when; whoever did may
 /// hold it. Show all of it.
 pub const CMD_WAITS: u32 = 31;
 /// `token[32] digest[32]` (of what this admin was shown) -> `challenge[32]`
@@ -178,8 +178,10 @@ pub const FLAW_CUT: u8 = 1;
 pub const FLAW_FOREIGN: u8 = 2;
 /// The store has not kept an entry for five minutes.
 pub const FLAW_LATE: u8 = 4;
+/// -> `changes:u64 hardware_only:u8` of the customer's list (nothing: not known yet)
+pub const CMD_LIST: u32 = 42;
 /// One more than the highest command.
-pub const CMDS: usize = 42;
+pub const CMDS: usize = 43;
 /// Set in the command: a page asks this by itself, nobody has done anything. The answer is the same, and the idle time of the session
 /// goes on. Only with a command that [`reads`]; with any other the answer is `ST_BAD_CMD`, and nothing happens.
 pub const BY_ITSELF: u32 = 1 << 31;
@@ -189,7 +191,7 @@ pub const fn reads(cmd: u32) -> bool {
 }
 /// One person in the answer to `CMD_PEOPLE`: `user:u64 role:u8 confirmed:u64`.
 const PERSON_LEN: usize = 17;
-/// What `CMD_WAITS` says before the operation.
+/// What `CMD_WAITS` says before the change.
 const WAITS_HEAD: usize = 32 + 8 + 1 + 8 + 8;
 
 /// Can an answer to this command be this long? The kernel takes no other.
@@ -212,6 +214,7 @@ pub fn answer_len(cmd: u32, status: u32, n: usize) -> bool {
         (ST_OK, CMD_NAME) => n == 1 || n > 9 && n <= OUT_MAX,
         (ST_OK, CMD_ENTRY) => n == 2 || n >= ENTRY_HEAD && n <= OUT_MAX && (n - ENTRY_HEAD) % ENTRY_EVENT == 0,
         (ST_OK, CMD_FLAW) => n <= 1,
+        (ST_OK, CMD_LIST) => n == 0 || n == 9,
         (ST_OK, CMD_REPLIED | CMD_WRITTEN | CMD_RESUME) => n == 1,
         (ST_OK, CMD_NEED) => (NEED_HEAD..=OUT_MAX).contains(&n),
         (ST_OK, CMD_ASKED | CMD_THE_END) => n <= OUT_MAX,
@@ -337,6 +340,18 @@ pub struct No {
     pub user: u64,
 }
 pub const NO_LEN: usize = 10;
+/// The `why` that a page has to tell apart. Not now, ask again: the list is not read yet, one change at a time, or it is being written.
+pub const WHY_NOT_LOADED: u8 = 1;
+pub const WHY_BUSY: u8 = 3;
+pub const WHY_WRITING: u8 = 25;
+pub const WHY_NOT_SIGNED_IN: u8 = 4;
+/// The session is over.
+pub const WHY_ENDED: u8 = 7;
+/// Another change waits for a second admin.
+pub const WHY_ANOTHER_WAITS: u8 = 8;
+/// The list does not allow this change. With `detail` [`DETAIL_OWNER_KEY`] it takes the owner key.
+pub const WHY_CHANGE: u8 = 24;
+pub const DETAIL_OWNER_KEY: u8 = 19;
 impl No {
     pub fn read(b: &[u8]) -> Option<No> {
         let mut r = R(b);
