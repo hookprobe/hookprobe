@@ -20,6 +20,7 @@
 import { createSignal } from 'solid-js';
 import { wrapPkcs8, unwrapPkcs8, isEncryptedPem } from './keyBackup';
 import { envelopeBody } from './hqmgmt1';
+import { changeOrder } from './keyChange';
 
 const DB = 'hp-signing';
 const STORE = 'keys';
@@ -242,16 +243,18 @@ export async function enrollProof(): Promise<{ publicKey: string; proof: string 
   return { publicKey: pub, proof: hex(await sign(cat(enc('HQENR1'), unhex(pub)))) };
 }
 
-/** Rotation (ADR 0058 D3): a NEW key is made here; the CURRENT key signs "HQROT1" || new(32) || gen u64 LE
- *  and the new key proves possession (HQENR1). The new key replaces the stored one only on `commit()`,
+/** Rotation (ADR 0058 D3): a NEW key is made here; the CURRENT key signs the order and the new key signs its proof
+ *  (keyChange.ts; `device` = `orderDevice` of GET /api/anchor). The new key replaces the stored one only on `commit()`,
  *  after the device accepted it — until then the current key stays. */
-export async function prepareRotation(generation: number, passphrase: string): Promise<{ publicKey: string; proof: string; signature: string; backup: string; commit: () => Promise<void> }> {
+export async function prepareRotation(generation: number, passphrase: string, device: string | null): Promise<{ publicKey: string; proof: string; signature: string; backup: string; commit: () => Promise<void> }> {
   checkPass(passphrase);
-  if (!(await idbGet())) throw new Error('No signing key in this browser: import the key the device trusts first.');
+  const old = await idbGet();
+  if (!old) throw new Error('No signing key in this browser: import the key the device trusts first.');
   const kp = (await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify'])) as CryptoKeyPair;
   const pub = await pubHexOf(kp.publicKey);
-  const proof = hex(new Uint8Array(await crypto.subtle.sign({ name: 'Ed25519' }, kp.privateKey, new Uint8Array(cat(enc('HQENR1'), unhex(pub))))));
-  const signature = hex(await sign(cat(enc('HQROT1'), unhex(pub), u64le(generation))));
+  const say = changeOrder(await pubHexOf(old.publicKey), pub, generation, device);
+  const proof = hex(new Uint8Array(await crypto.subtle.sign({ name: 'Ed25519' }, kp.privateKey, new Uint8Array(say.proof))));
+  const signature = hex(await sign(say.order));
   const der = new Uint8Array(await crypto.subtle.exportKey('pkcs8', kp.privateKey));
   const backup = await wrapPkcs8(der, passphrase);
   return { publicKey: pub, proof, signature, backup, commit: async () => { await storePkcs8(der, 'generated'); der.fill(0); await loadOwnerKey(); } };

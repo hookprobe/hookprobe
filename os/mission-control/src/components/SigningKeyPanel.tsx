@@ -8,12 +8,13 @@
  *   trust    GET /api/anchor when served (vendor key, enrolled owner key), else /api/network's trust anchor
  *   enroll   one-shot: makes this key the device's owner key (proof "HQENR1"||key, owner-key re-auth);
  *            afterwards WAN / WIFI / POLICY uploads must be signed by it
- *   rotate   a new key, authorised by the current one ("HQROT1"||new||gen), new backup, then swapped in
+ *   rotate   a new key, authorised by the current one for this device (store/keyChange.ts), new backup, then swapped in
  * The private key and the passphrase never reach the device.
  */
 import { type Component, For, Show, createSignal, onMount } from 'solid-js';
 import { backupOk, verifyBackup, limitedBrowser, ownerKey, loadOwnerKey, checkSigning, signingSupported, generateOwnerKey, importOwnerKeyPem, exportOwnerKeyBackup, deleteOwnerKey, download, enrollProof, prepareRotation, MIN_PASSPHRASE } from '../store/signing';
 import { isEncryptedPem } from '../store/keyBackup';
+import { orderDevice } from '../store/keyChange';
 import { anchorView, anchorState, refreshAnchor, enroll, rotate, trusts } from '../store/anchor';
 import { NoAnswer } from '../store/actions';
 import { networkView } from '../store/networkLive';
@@ -80,7 +81,7 @@ const SigningKeyPanel: Component<{ compact?: boolean; /** compact, but this key 
     const gen = a.owner_generation + 1;
     if (!(await approve({ title: 'Replace the signing key?', body: 'A new key takes the place of this one, here and on the device. Afterwards the device accepts only the new key, and backups of this one are of no use. The backup of the new key downloads first: keep it.', confirm: 'Replace the key', destructive: true }))) throw new Error('Cancelled. Your current key is unchanged.');
     // Signed with the current key (R6 = D) before the new one replaces it here; no owner token.
-    const r0 = await prepareRotation(gen, pass());
+    const r0 = await prepareRotation(gen, pass(), orderDevice(a));
     // The backup first: once the device says yes, the new key is the only one it accepts.
     const file = `owner-signing-key-${gen}.pem`;
     download(file, r0.backup, 'application/x-pem-file');
