@@ -14,7 +14,8 @@ way such a file gets in. It runs the same stages the tests run and hands on the 
 events.
 
 Every capture in its tests is made by the tests. **`broadcasts` has read four published
-recordings and the pipeline behind `Replay` thirteen, one of them of a band in use** (below); nothing here has read a
+recordings and the pipeline behind `Replay` three published sets, two of them of a band in
+use** (below); nothing here has read a
 recording from a receiver of our own. The tests show that bytes in a stated format reach the pipeline unchanged and that the counts
 are right. They say nothing about any receiver or any transmitter. **Not called by the
 kernel**: the library is `no_std` and reads the bytes it is handed, and the example beside
@@ -218,12 +219,63 @@ only where the reason for it was found.
   windows with it and in three without, and the Mambo's video, which does not hop on a steady
   clock, in one and in none. The Mavic Pro gave 6 firings and not 12, in the same three
   windows. The other nine gave the same firings.
+- **`--narrow` does better at the same thing.** It came a step later and is described under the
+  next heading. With `--narrow 500000` and nothing else set, no rule fired at 256 or at 1024
+  bins, no frame went unwatched, and the link put in at 15 dB came out 34 times of 34 at both.
 - **No light aircraft, and none claimed.** `broadcasts` listened on both channels in every
   piece and read no packet: no false one in 51 s, and nothing to say of a true one.
 - The ExpressLRS, steady and periodic rules fired nowhere. Half a second is too short to try
   the steady one; the pieces end to end, through its narrow set-up, gave no firing either.
 - **What this is not.** One place, one day, 51 seconds. The 1.5 dB were chosen on this
   recording and tried on no other of a band in use. Nothing here is a false-alarm rate.
+
+### A band in use, 2422 to 2452 MHz
+
+"Wi-Fi and Bluetooth I/Q Recordings in the 2.4 GHz and 5 GHz Bands with Low-Cost Software
+Defined Radios" by S. Tschimben, S. Subray, A. Sanders and A. Wunderlich, National Institute
+of Standards and Technology, 2022, under that institute's open terms
+([doi:10.18434/mds2-2731](https://doi.org/10.18434/mds2-2731)): one second each at 30 million
+samples a second around 2437 MHz. Every twelfth capture of its three 2.4 GHz files was read
+on 2027-01-02, 45 in all: 15 outdoors, 15 indoors, 15 of Wi-Fi with Bluetooth. The files are not
+in the repository. In the half of them that was measured, something was on air for 15 to 94 %
+of the time.
+
+- **No rule fired**, at 256, 512 or 1024 bins, with the settings as they are.
+- **And indoors none could have.** The same made-up link as above, 400 kHz wide on 13
+  frequencies 2 MHz apart, was added to 23 of the captures. Beside the indoor Wi-Fi, on air
+  mostly nine tenths of the time and about 42 dB over the quiet level in each hertz, it was
+  never found, not even 18 dB above the Wi-Fi. A bin
+  was held against its own quiet level alone, so the link and the Wi-Fi under it were one wide
+  burst.
+- **`--narrow <Hz>` finds it.** Each bin is then also held against the mean level on both
+  sides of it, with room left for a signal of that width. In windows of 400 ms in which the link
+  was named with its interval, at 256 bins and `--narrow 1000000`:
+
+  | Captures | Link over the quiet level, in its own width | As the settings are | With `--narrow` |
+  |---|---|---|---|
+  | Wi-Fi with Bluetooth | 20, 30 and 40 dB | 16 of 16 each | 16 of 16 each |
+  | outdoors | 20 dB | 7 of 16 | 7 of 16 |
+  | outdoors | 30 and 40 dB | 16 of 16 each | 16 of 16 each |
+  | indoors | 20, 30 and 40 dB, all under the Wi-Fi | 0 of 14 each | 0 of 14 each |
+  | indoors | 50, 55 and 60 dB, 8 to 18 over the Wi-Fi | none fired | 14 of 14 each |
+
+  At 1024 bins the outdoor row at 20 dB is 16 of 16 with it. Without it the list of bursts was
+  full before most windows had ended.
+- **What it lets through.** On the 45 captures as they came, one firing in one of four
+  settings (1024 bins, 1 MHz) and none in the other three. Whether that one was a Bluetooth
+  device, which does hop, is not known.
+- **The twelve drones are all still there.** With `--narrow` at 1, 2, 4 or 8 MHz every window
+  that fired before fires, the Mambo's control link fires in three windows and not two, and the
+  Mavic Pro gives 6 firings and not 12. The Typhoon H is still missed.
+- **`--band-rise 15` does harm here.** Wi-Fi lifts most of these 30 MHz, so 14 to 45 in a
+  hundred frames went unwatched, and at 256 bins the outdoor link at 40 dB was found in 11
+  windows and not 16.
+- **It is off unless asked for.** A hopper whose packets are wider than the width stated is
+  no longer seen whole. At least nine tests that hold the pipeline to exact figures would
+  change with it on, most of them for the better and a link at the edge of the threshold for the
+  worse; they have not been changed.
+- **What this is not.** The link was made up, and each level tried once. No real drone was in
+  a band in use. Nothing here is a detection rate.
 
 ## What the made-up recordings show
 
@@ -267,7 +319,7 @@ with a packet every 5 ms. The figures are those recordings' and nothing else's.
 
 ## Limits
 
-- No recording from a receiver of our own has been read, and one of a band in use. Nothing here is a detection rate, a
+- No recording from a receiver of our own has been read, and two sets of a band in use. Nothing here is a detection rate, a
   false-alarm rate or a range.
 - A correction is one set of figures for a whole recording and the whole band. A
   receiver whose two branches differ more at one frequency than at another, or whose

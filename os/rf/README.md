@@ -264,7 +264,10 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
 - `capture-replay`: its pipeline has read twelve published recordings, each of one drone
   alone on air, and one of a band in use (863 to 870 MHz, 51 s), on which noise that lifts
   the whole band at a steady interval fired the hop rule up to 131 times; passing such frames
-  over left 20, is off by default, and can lose a drone beside the antenna; nothing is read from a
+  over left 20, is off by default, and can lose a drone beside the antenna. On 45 s of
+  recorded 2.4 GHz traffic no rule fired, but beside indoor Wi-Fi a made-up link was never
+  found either, not even 18 dB above it, until each bin was also held against what is beside it
+  (`narrow_hz`, off by default); nothing is read from a
   file but samples, so the format, rate, tuned frequency and start are the caller's word;
   it measures a DC offset, unequal branches and clipping. On its made-up recordings,
   branches that differ by half a decibel give a strong link a mirror image that fires as
