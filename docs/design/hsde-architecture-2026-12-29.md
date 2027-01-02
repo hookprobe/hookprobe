@@ -526,7 +526,25 @@ A program around it calls `turn` again and again, and `ask` when somebody asks. 
 keeper does not seal what it cannot assign. So one lost record of a question, for example while the disk failed for some minutes, would have stopped the sealing for good; the log fills up, and then no event is kept.
 Now the door asks for room first (`Intake::room`), so none of its records is ever a loss. Whoever was to be allowed gets no right and asks again; a refusal without a record is counted and shown.
 
-**Open:** one question at a time; the form of the messages between the programs; the time on a CM5.
+**Open:** one question at a time; the time on a CM5.
+
+## 6b. What a program and the service say to each other (proposal, 2027-01-02, build host only)
+
+`hsde_serve::message`. Nothing stores these bytes, so the form can still change; the kernel's side has to agree first.
+
+| Message | What is in it |
+|---|---|
+| Question | 112 bytes, 24 for each test, and the small tables that the program brings along |
+| "More" | The program's number of the question, and the row from which to go on |
+| Piece of an answer | 136 bytes with all counts, among them what may be missing, and as many whole rows as fit: 64 bytes for a group, 88 for an event, 48 for a pair |
+| Refusal | One of eight reasons. Only "too many pages" has a number with it |
+
+- **Who asks is not in the question.** The kernel says who sent it. A program cannot name another tenant or a higher role, because there is no place for it.
+- **Each message has exactly one form.** What is not used must be zero. What a question *means* is judged by the door and the query, so that a refusal is recorded.
+- **A long answer goes over in pieces** and waits a minute for the next one, for the person who asked and with the role they had. **When somebody is erased between two pieces, the rest is not given out,** and the program asks anew.
+- **A reason says nothing about the disk.** What failed there is for the owner.
+
+**Checked:** questions of every form there and back, each also with one bit changed; 40 deliberate faults, all noticed; 51 million runs of a fuzzer without a finding.
 
 ## 7. Threats (deliverable 3)
 
@@ -540,16 +558,18 @@ Now the door asks for room first (`Intake::room`), so none of its records is eve
 | Damaged segment or index | Checksum and encryption tag; left out, **reported in the answer** | `every_byte_of_every_page_is_covered`, `damage_is_an_error_or_a_whole_event` |
 | Damaged or old catalogue | HPSF's roots; counters only go up | `a_damaged_catalogue`, `an_old_page_of_the_ring_put_back`, HPSF's power-cut test |
 | Service taken over | It can falsify its own data and nothing else: no keys for signing or booting, no device, no network | **Open:** the kernel's gate, when there is a service |
-| Clock jumps, or the time is forged | Order by `received`; `occurred` carries its trust. **A clock that jumped is not believed for 20 hours,** so it cannot make the year go for its age (since 2027-01-02) | `a_clock_that_goes_back_does_not`, `a_clock_that_jumps` |
+| Clock jumps, or the time is forged | Order by `received`; `occurred` carries its trust. **A clock that does not fit what was known is not believed** until a second source or the owner says so, so it cannot make the year go for its age (since 2027-01-02) | `a_clock_that_goes_back_does_not`, `a_clock_that_jumps` |
 | Disk full | Oldest segments go first, by policy; otherwise new events are refused, counted and shown | `a_full_volume_is_not_the_end`, `who_makes_room`, `a_full_ring` |
 
 **A forged time could delete a year (found and closed 2027-01-02, build host only).** Whatever is older than a year goes, and "now" came from the clock without a doubt. The network can set that clock. One answer that says "in two years" would have had every chapter deleted within the hour.
 
-- In one run the time has to go on evenly, an hour more or less. After a start it must lie less than 14 days after the last sealing.
-- Any other time has to hold for 20 hours without a break. Until then the store counts on from the time it knew. After a start it has none, so nothing goes for its age.
+- In one run the time has to go on evenly, an hour more or less and two hours more for each year. After a start it must lie less than 14 days after the last sealing.
+- Any other time needs a word from a second source or from the owner (`Keeper::confirm`). Until then the store counts on from the time it knew. After a start it has none, so nothing goes for its age.
+- **Corrected the same day:** the first version believed such a time after it had held for 20 hours. That is no proof. A clock that is set wrong once, right after the start, goes on just as evenly, so one wrong answer and a day of waiting would have been enough. The kernel session pointed this out.
 - After a long time switched off, what was there before gets chapters of its own, so that new events do not go too early.
-- `Keeper::doubts` says that the owner should be asked, and `Keeper::confirm` takes the answer. **A machine that was off for more than a week or two and never runs for 20 hours in one go needs that answer;** until then old events stay longer than a year.
-- Nothing about it is saved, and the layout on the disk is unchanged. Somebody who keeps up a wrong time for 20 hours still gets through.
+- `Keeper::doubts` says that somebody should be asked. **A machine that was off for more than a week or two needs an answer;** until then old events stay longer than a year, and what comes in counts from the last known time, so after the answer it can go earlier than after a year. A second source in the kernel would answer without the owner. There is none yet.
+- What is in the log waits up to 20 hours after a start for a time, and is then sealed without one.
+- Nothing about it is saved, and the layout on the disk is unchanged. **Still open:** a time that is forged by less than 14 days at each of many starts.
 - Somebody who asked to be taken out does not wait for the clock.
 
 **Not covered:** somebody who controls the kernel; reading memory of a running device; what a tenant's own admin exports.
