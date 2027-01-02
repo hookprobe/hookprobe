@@ -110,6 +110,7 @@ impl Dev {
             Request::Names { from, .. } => page(&mut buf, self.names.iter().filter(|(n, _)| **n >= from).map(|(n, e)| (*n, e))),
             Request::Logged { from, .. } => page(&mut buf, self.log.iter().filter(|e| e.0 >= from).map(|(n, e)| (*n, e))),
             Request::LastLogged { .. } => page(&mut buf, self.log.last().map(|(n, e)| (*n, e)).into_iter()),
+            Request::Piece { .. } | Request::Pieces { .. } | Request::DropPieces { .. } => panic!("the sign-in makes no copies"),
         };
         buf.truncate(n);
         buf

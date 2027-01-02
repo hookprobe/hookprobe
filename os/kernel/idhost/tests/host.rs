@@ -74,6 +74,7 @@ impl Db {
                 Reply::Kept
             }
             Request::Log { .. } | Request::LastLogged { .. } | Request::Logged { .. } => panic!("the record has its own tests"),
+            Request::Piece { .. } | Request::Pieces { .. } | Request::DropPieces { .. } => panic!("the sign-in makes no copies"),
             Request::Names { from, .. } => {
                 let mut p = PageBuilder::new(&mut buf).unwrap();
                 for (person, name) in self.names.range(from..) {

@@ -142,8 +142,9 @@ fn each_customer_has_their_own() {
         assert_eq!(n.write(&mut d, &KEY, &who, &std::vec![7; len], &mut [0; COPY]), Err(BlockErr::OutOfRange));
     }
     assert_eq!(d.writes, writes);
-    // gone is gone, and the place is free again
+    // gone is gone, also the sealed bytes, and the place is free again
     n.erase(&mut d, &ANA).unwrap();
+    assert!((0..32).all(|k| d.s.get(&(AT + k)).is_none_or(|s| *s == [0; 512])));
     assert_eq!((get(&d, &ANA), get(&d, &BOB)), (Err(Got::Nothing), Ok(note(104))));
     put(&mut n, &mut d, &[3; 16], 9).unwrap();
     assert_eq!(open(&d).customers().copied().collect::<Vec<_>>(), [[3; 16], BOB]);
@@ -270,4 +271,15 @@ fn a_disk_that_does_not_read_is_no_empty_disk() {
     assert_eq!(n.read(&d, &KEY, &ANA, &mut [0; COPY]), Err(BlockErr::Io));
     let writes = d.writes;
     assert_eq!((put(&mut n, &mut d, &ANA, 2), d.writes), (Err(BlockErr::Io), writes));
+}
+
+#[test]
+fn what_the_machine_keeps_for_itself_is_no_customer() {
+    let (mut d, mut n) = (Disk::default(), Notes::new(AT));
+    put(&mut n, &mut d, &LINE, 5).unwrap();
+    put(&mut n, &mut d, &ANA, 6).unwrap();
+    let mut n = Notes::new(AT);
+    assert_eq!(n.look(&d), Ok(1));
+    assert_eq!(n.customers().collect::<Vec<_>>(), [&ANA]);
+    assert_eq!((get(&d, &LINE), get(&d, &ANA)), (Ok(note(5)), Ok(note(6))));
 }
