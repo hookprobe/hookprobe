@@ -1181,7 +1181,7 @@ fn gen_signed_pages(kdir: &str, out_dir: &str) {
     let named = [("one", "1", "key", &www), ("two", "2", "key", &www), ("other", "3", "otherkey", &www), ("large", "3", "key", &large), ("form14", "14", "key", &form), ("form15", "15", "key", &form)];
     for (name, generation, key, from) in named.into_iter().chain(ten.iter().map(|(name, n)| (name.as_str(), n.as_str(), "key", &www))) {
         let package = dir.join(format!("{name}.pkg"));
-        let packed = tool("../../../tools/build/sitepack", "sitepack-target").arg("pack").arg(from).arg(&package).args(["--generation", generation, "--names", "www.example,site.example.org"]).status();
+        let packed = tool("../../../tools/build/sitepack", "sitepack-target").arg("pack").arg(from).arg(&package).args(["--generation", generation, "--names", "site.example.org,www.example"]).status();
         assert!(packed.is_ok_and(|s| s.success()), "sitepack FAILED");
         assert!(signer().arg("pages").arg(dir.join(key)).arg(&package).arg(dir.join(name)).status().is_ok_and(|s| s.success()), "heqk-sign pages FAILED");
     }

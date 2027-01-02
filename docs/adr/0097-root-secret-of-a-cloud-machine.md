@@ -150,7 +150,7 @@ behind them lie a table and two halves of 32 MiB.
 - **Who signs** (operator, 2027-01-01): the operator, with a key that signs pages and nothing else. It is not a slot of `trustkeys`, where an empty slot means the boot key: without this key no
   package is shown. The file is 8 KiB with both signatures, Ed25519 and SLH-DSA-SHA2-128s, then the package (`heqk_site::signed`, `heqk-sign pages`). The signatures are over its front, which holds the
   sum of every page, its length and its generation; the generation is the version in the table. No key is in the source yet.
-- **The package says which website it is:** its names are signed with its pages, at most eight. A package without a name is not shown.
+- **The package says which website it is:** its names are signed with its pages, at most eight. A package without a name is not shown. It is shown under the first one; the others lead there (301), so that nobody finds a page twice.
 
 **Visitors and the owner** (software factory and kernel session, 2027-01-01; features `visitors`, `mcserve/doors.rs`). Both come to port 443 of the same address.
 

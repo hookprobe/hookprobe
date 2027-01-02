@@ -170,6 +170,9 @@ impl Website {
             out[..MISDIRECTED.len()].copy_from_slice(MISDIRECTED);
             return Say::Send { head: MISDIRECTED.len(), page: None, keep: false, used: 0 };
         }
+        if let Some(a) = heqk_site::first_name(&Served::from(self.site), request, out) {
+            return Say::Send { head: a.head, page: None, keep: a.keep, used: a.used };
+        }
         match self.program.call(abi::CMD_PAGE, request) {
             Ran::Out { bytes: 0, more: false } => return Say::More,
             Ran::Out { bytes: SAID, more: false } => {}
@@ -278,11 +281,13 @@ pub fn gate<M: Medium>(m: &mut M, s: &mut Store, c: Checked, file: &[u8], room: 
         }
         Some((status, whole && at == page.len(), keep))
     }
-    let home = b"GET / HTTP/1.1\r\nHost: www.example\r\n\r\n";
-    let picture = b"GET /picture.png HTTP/1.1\r\nHost: WWW.example:443\r\n\r\n";
+    let home = b"GET / HTTP/1.1\r\nHost: site.example.org\r\n\r\n";
+    let picture = b"GET /picture.png HTTP/1.1\r\nHost: SITE.example.org:443\r\n\r\n";
     row("the first page, and a picture of 20,000 bytes in pieces", get(&mut w, m, s, home, HOME, out, room) == Some((200, true, true)) && get(&mut w, m, s, picture, PICTURE, out, room) == Some((200, true, true)));
-    row("only the head of it", get(&mut w, m, s, b"HEAD /picture.png HTTP/1.1\r\nHost: www.example\r\n\r\n", b"", out, room) == Some((200, true, true)));
+    row("only the head of it", get(&mut w, m, s, b"HEAD /picture.png HTTP/1.1\r\nHost: site.example.org\r\n\r\n", b"", out, room) == Some((200, true, true)));
     row("its names and no other", w.is_for("www.example") && w.is_for("site.example.org") && !w.is_for("control.example") && !w.is_for(""));
+    row("under its other name it leads to the first", get(&mut w, m, s, b"GET /picture.png?a=1 HTTP/1.1\r\nHost: www.example\r\n\r\n", b"", out, room) == Some((301, true, true))
+        && out.windows(54).any(|o| o == b"\r\nLocation: https://site.example.org/picture.png?a=1\r\n"));
     row("another website over the same connection", get(&mut w, m, s, b"GET / HTTP/1.1\r\nHost: control.example\r\n\r\n", b"", out, room) == Some((421, true, false)));
     row("a request that changes something", get(&mut w, m, s, b"POST / HTTP/1.1\r\nHost: www.example\r\n\r\n", b"", out, room) == Some((405, true, false)));
     row("half a request", matches!(w.ask(s, b"GET / HTTP/1.1\r\nHost: www.exa", out), Say::More));

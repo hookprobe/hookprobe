@@ -4,9 +4,9 @@
 // a page of the package, one answer for one request, and no address in the answer that leads to another website.
 // The same holds when the page server itself lies: then the first bytes are what it says.
 use heqk_site::exchange::{take, SAID};
-use heqk_site::{answer, front, Answer, Kind, Served, Site, OUT};
+use heqk_site::{answer, first_name, front, Answer, Kind, Served, Site, OUT};
 use libfuzzer_sys::fuzz_target;
-use sitepack::{pack, Item};
+use sitepack::{pack_for, Item};
 use std::sync::LazyLock;
 
 static PACKAGE: LazyLock<Vec<u8>> = LazyLock::new(|| {
@@ -15,7 +15,7 @@ static PACKAGE: LazyLock<Vec<u8>> = LazyLock::new(|| {
         items.insert(path.to_string(), Item { kind: Kind::Page, content_type: content, body: path.repeat(60).into_bytes() });
     }
     items.insert("/old".to_string(), Item { kind: Kind::Moved, content_type: 0, body: b"/blog/".to_vec() });
-    pack(&items, "X-Frame-Options: DENY\r\n", 1).unwrap()
+    pack_for("site.example\nwww.site.example\n", &items, "X-Frame-Options: DENY\r\n", "", 1).unwrap()
 });
 
 fuzz_target!(|data: &[u8]| {
@@ -24,6 +24,11 @@ fuzz_target!(|data: &[u8]| {
     let mut out = [0; OUT];
     if let Some(a) = answer(&site, data, &mut out) {
         good(&a, &out, data);
+    }
+    if let Some(a) = first_name(&Served::from(site), data, &mut out) {
+        let head = std::str::from_utf8(&out[..a.head]).unwrap();
+        assert!(head.find("\r\n\r\n") == Some(head.len() - 4) && a.bytes == 0 && a.used <= data.len() && a.keep == (a.used > 0));
+        assert!(a.status == 414 || (a.status == 301 && head.contains("\r\nLocation: https://site.example/")));
     }
     let Some((said, data)) = data.split_at_checked(SAID) else { return };
     if let Some(a) = take(said, &Served::from(site), data, &mut out) {
