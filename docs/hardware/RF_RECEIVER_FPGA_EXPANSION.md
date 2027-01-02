@@ -33,11 +33,11 @@ R0 is detailed in the assessment (section 5). The rest of this document is about
 | **External unit over Ethernet** | No new bus driver and no new DMA device in heqk; works on the CM5 today; places the antenna away from the appliance's transmitters; fault-isolated by construction | **Recommended** |
 
 The owner chose the Ethernet unit on 2026-12-24, and chose bare-metal firmware (not heqk) for the unit's own
-processor in the first prototype. Both are recorded in ADR draft `rf-sensing`, which the
+processor in the first prototype. Both are recorded in ADR 0099, which the
 operator approved on 2027-01-02.
 
 On 2026-12-27 the owner decided that heqk itself is also to be tried on the unit's processor, on a board with
-processor cores beside its logic (ADR draft `rf-sensing` D4a, backlog B-4). The Ethernet boundary, the receive-only
+processor cores beside its logic (ADR 0099 D4a, backlog B-4). The Ethernet boundary, the receive-only
 rule and everything in section 3 below hold either way; what changes if the trial succeeds is that the unit is
 one more heqk platform and not a second firmware base. Section 5.1's figures were measured for the bare-metal
 path and say nothing about heqk on such a board.
