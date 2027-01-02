@@ -77,8 +77,17 @@ tokens, one core of the build Mac, which has SDOT and can run all three sets:
 | NEON with SDOT | 13.4 s | 47.1 ms | 22.1 s |
 
 - The three answers are the same bytes.
-- **No time has been measured on an A72 or an A53.** The Mac says that the new set is several times faster than scalar there, not
-  how long a job takes on a NanoPi. That needs a run on a board.
+- **Measured on a Cortex-A72 (Raspberry Pi 4, 1.5 GHz, 2027-01-02, commit `536726076`, one core, `nice 19`, under Linux):** the job of
+  the run above, with the same model file, and again 586 bytes equal to the golden answer.
+
+  | | Scalar (2026-12-08) | NEON without SDOT |
+  |---|---|---|
+  | Prompt, 1,115 tokens | 1,141.6 s | 546.8 s |
+  | An answer token, median | 1,347 ms | 588 ms |
+  | Whole job | 1,398.8 s | 659.9 s |
+
+  So 2.1 times as fast there, not the 4.7 times of the Mac. Eleven minutes on one core is still too slow for an answer that somebody waits
+  for. The scalar time is of the engine of that day. The cause of the smaller gain is not known. An A53 has not been measured.
 - `neon-proof` passes with no operating system on an emulated Cortex-A76, A72 and A53; the last two stop at the first SDOT they meet.
 - The path with SDOT is unchanged in what it computes, and no slower on the Mac within the noise of four alternating runs.
 - The engine program grows by 20,480 bytes, 353,464 to 373,944, because it carries both sets.
