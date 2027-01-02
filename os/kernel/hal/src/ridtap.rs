@@ -27,7 +27,20 @@ pub enum Source {
     AirFrame = 5,
     /// Bytes of a navigation module's serial line, cut anywhere (U-5). No driver: self-test only.
     NavBytes = 6,
+    /// One packet of a receiver at 868 MHz, from its length on (use-case matrix A-2). No driver: self-test only.
+    LightPacket = 7,
+    /// One thing that happened to a client of our own access point: a `CLIENT_*` byte and its address (H-2). The Wi-Fi
+    /// driver hands none over: self-test only.
+    OwnClient = 8,
 }
+
+pub const CLIENT_JOINED: u8 = 1;
+pub const CLIENT_LEFT: u8 = 2;
+/// The node itself is about to send every client away (the address is not read).
+pub const CLIENT_OWN_DOING: u8 = 3;
+/// Only time has passed (the address is not read).
+pub const CLIENT_TIME: u8 = 4;
+pub const CLIENT_LEN: usize = 7;
 
 impl Source {
     pub fn from_u32(v: u32) -> Option<Source> {
@@ -38,6 +51,8 @@ impl Source {
             4 => Some(Source::ShipLine),
             5 => Some(Source::AirFrame),
             6 => Some(Source::NavBytes),
+            7 => Some(Source::LightPacket),
+            8 => Some(Source::OwnClient),
             _ => None,
         }
     }
@@ -240,9 +255,10 @@ pub const BASE_QEMU: usize = 0xBF00_0000;
 /// The upper half of the third private 2 MiB block (`mmu_cm5::AS_WINDOW` with arch `httplens`, which `ridtap` turns
 /// on). `el0-httplens` ends in the lower half.
 pub const BASE_CM5: usize = 0x1_4050_0000;
-pub const IMAGE_MAX: usize = 0x2_0000;
+/// Room for the sensor-ingest service too (`hal::sensorsvc`): its channel's cryptography is most of the image and the stack.
+pub const IMAGE_MAX: usize = 0x6_0000;
 pub const STACK_OFF: usize = IMAGE_MAX;
-pub const STACK_SIZE: usize = 0x8000;
+pub const STACK_SIZE: usize = 0x1_8000;
 pub const IO_OFF: usize = STACK_OFF + STACK_SIZE;
 pub const IO_SIZE: usize = 0x1000;
 pub const WINDOW_END: usize = IO_OFF + IO_SIZE;
@@ -424,9 +440,9 @@ impl Radio {
     }
 }
 
-const DECODED_WORDS: usize = 4 + 4 + 6;
+const DECODED_WORDS: usize = 4 + 4 + 6 + 5 + 8;
 
-/// What the server read from the three sources no driver has yet. Counts and states: no sender, no place.
+/// What the server read from the sources no driver has yet. Counts and states: no sender, no place.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Decoded {
     /// Ships: position reports read, lines refused, senders followed, implausible tracks.
@@ -436,6 +452,12 @@ pub struct Decoded {
     /// Navigation module: messages read, frames refused, changes said; then what is said now, 0 = nothing yet:
     /// reception (1 usual, 2 gain and carrier fell, 3 gain fell and carrier rose, 4 other), fix and antenna (1 no, 2 yes).
     pub nav: [u16; 6],
+    /// Light aircraft and drones at 868 MHz: packets read, packets refused, places followed, senders followed, implausible
+    /// tracks.
+    pub light: [u16; 5],
+    /// Our own clients: joins, leaves, leaves of clients that were not connected, returns, "they keep dropping" said, its
+    /// end said, whether it stands (0 or 1), windows set aside for what the node did itself.
+    pub own: [u16; 8],
 }
 
 impl Decoded {
@@ -443,7 +465,9 @@ impl Decoded {
         let mut w = [0u16; DECODED_WORDS];
         w[..4].copy_from_slice(&self.ship);
         w[4..8].copy_from_slice(&self.air);
-        w[8..].copy_from_slice(&self.nav);
+        w[8..14].copy_from_slice(&self.nav);
+        w[14..19].copy_from_slice(&self.light);
+        w[19..].copy_from_slice(&self.own);
         w
     }
 
@@ -451,7 +475,9 @@ impl Decoded {
         let mut d = Decoded::default();
         d.ship.copy_from_slice(&w[..4]);
         d.air.copy_from_slice(&w[4..8]);
-        d.nav.copy_from_slice(&w[8..]);
+        d.nav.copy_from_slice(&w[8..14]);
+        d.light.copy_from_slice(&w[14..19]);
+        d.own.copy_from_slice(&w[19..]);
         d
     }
 }

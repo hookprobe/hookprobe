@@ -49,6 +49,21 @@ is refused as well. Figures and method: [`PROFILE_CAPABILITY_MATRIX.md`](../arch
 section 8.1. The shipped-flavour step of `build-heqk.yml` runs it. **Open:** the signed manifest (draft ADR
 `two-profiles`, not ratified), and the CM5.
 
+**T-1, 2027-01-01: V2 (QEMU) with made-up figures, as the bench feature `evtime`; not validated on hardware.** `[P-evtime]`
+runs the host model `os/rf/evidence-time` in the kernel against clocks that are made to drift. It is a self-test and
+nothing else: the kernel's time service, its evidence records and their format are unchanged, no record carries an
+uncertainty yet, and the shipping guard refuses the feature.
+
+- **Shown:** true time is inside the bound in each of 5,989 stamps of two clocks that wander within the stated 50 ppm, and on
+  the machine's own counter made to run 1,000 ppm slow. Without a setting the bound never shrinks. Only a setting with a
+  right HMAC over a number asked for once narrows it; 5,986 forged or old ones change nothing. Two sensors' events are
+  never put in the wrong order. A clock told a tenth of its drift is found outside, so the bounds are not just wide.
+- **Found:** the HMAC alone is not enough. A genuine answer held back for 30 ms would give a bound that misses the true
+  time. And the way of the answer, and the microsecond lost when a counter is read, belong in the uncertainty.
+- **Not shown:** the drift of any real oscillator (50 ppm is made up), a real time source, a protocol, or any cost on a CM5.
+- **Open, for the operator:** ADR draft `evidence-time` is not ratified; where the drift bound comes from, and kernel or EL0
+  (its two open items); which time source heqk has counts as authenticated; and the record format that carries the bound.
+
 **R0-1 and R0-3, 2026-12-29: built as the bench feature `ridtap`; not validated on hardware.** `bt.rs` and `cyw43.rs`
 copy each scan event into a bounded ring (8 KiB Bluetooth, 16 KiB Wi-Fi; an event that does not fit is dropped whole and
 counted). `os/kernel/el0-ridtap` runs `os/rf/rid-ingest` on one event per call in its own address space and answers with
@@ -66,6 +81,35 @@ counts only.
   when a scan runs anyway; no scan was added.
 - **Cost with the feature on:** 32,752 bytes of image payload, 55,472 bytes of `.bss`, and about 22 frames (88 KiB) for
   the service. Off: the image has the same size as before, and only source line numbers in panic messages differ.
+
+**I-1 and I-2, 2027-01-01: V1 (host tests) and V2 (QEMU) against a simulated unit, in the bench feature `sensorsvc`; not
+validated on hardware.** The feature is not on the shipping list, and the shipping check refuses it. The draft `rf-sensing`
+is not ratified; the operator allowed this bench before that, and nothing here decides what the draft leaves open.
+
+- **What runs:** the simulated unit (`tools/build/htp-probe`, program `sensor-sim`, on `os/rf/sensor-unit`) opens an
+  `htp-noise` channel with a TEST key and sends records over UDP. The kernel's loop puts each datagram that passed the IPS
+  gate into a ring of 16 and hands over at most one a pass. The service is a second instance of `el0-ridtap` in its own
+  address space: it ends the channel and judges the records with `os/rf/sensor-ingest`. Only counts leave it, and the only
+  thing it sends is the handshake's answer.
+- **How to run it:** build the kernel with `plainmc,mcserve,sensorsvc`, then
+  `python3 tools/build/htp-probe/sensor-ingest-qemu.py KERNEL SENSOR_SIM`. It is not part of `validate.sh`.
+- **I-1:** records of the unit are taken whole. Repeated datagrams, repeated record numbers, an earlier boot, nine malformed
+  records, one too long, one that names another sensor, forged and stray datagrams and a key that is not enrolled are each
+  refused and counted as what they are. Of 400 good records sent at once, those above the rate are refused.
+- **I-2:** while the service faults, hangs or is flooded (3,000 forged datagrams a second), every datagram of other traffic
+  passes the gate, none is dropped, no web request waits half a second, and the machine boots once. The waiting time has a
+  row of its own because the counters cannot show a loop that stands still: with the call's bound raised to 4 s on purpose
+  no frame was lost either, and only the waiting time gave it away. A recorded exchange that is sent
+  to the restarted service is refused: each start draws a new secret.
+- **Limits of that:** the counters are those of the Mission Control loop's gate. The access point's forwarding path is CM5
+  code and does not run in QEMU. A hang holds the loop for the length of one call's bound (0.1 s here), then the service
+  rests for a second: no frame was lost, and a web request took up to 0.1 s longer. During a flood the unit's own records
+  compete for the same ring, so a flood can silence the unit; that shows as OP-01.
+- **V3, open:** everything on a CM5: the time of a call, its bound, and the access point's loop.
+- **Open for the operator:** whether the service gets a crate of its own (that needs a line in the kernel's protected
+  `build.rs`); whether the kernel or the service ends the channel; how a unit learns that the service started again; where the
+  highest boot number of a unit is kept across a restart; the limits, all made up; and the port and stream number, which are
+  bench values.
 
 **R0-4, U-6, U-3, U-4 and U-5, 2026-12-31: V2 (QEMU) with made-up input, inside the same bench feature; not validated on
 hardware, and nothing live feeds any of them.** `el0-ridtap` runs the `os/rf` libraries and answers with counts.
@@ -94,11 +138,14 @@ From [`PERIMETER_USE_CASE_MATRIX.md`](PERIMETER_USE_CASE_MATRIX.md), whose row n
 under "Serves". U-1 is built and host-tested (`os/rf/band-plan`, 2026-12-27). Of U-2 the part a host can do exists: the narrow set-up of `steady-detector` on made-up spectra, and the time on air in an alarm slice over one hour beside one device's limit (`os/rf/slice-airtime`, 2026-12-27), from the spans the detector follows and from a meter over each slice's own bins, which also counts short transmissions far apart; the thresholds, and how many times the limit is worth reporting, wait for recordings. Of U-9 the arithmetic for arrival times exists and is host-tested (`os/rf/emitter-position`, 2026-12-27); levels are not used, and it needs clocks good to nanoseconds, which no node or unit has been shown to have. Its `pair` module says which arrivals at several receivers can be one burst and gives only the groups that leave no choice; nothing feeds it yet. Of U-6 the comparison exists and is host-tested (`os/rf/radio-environment`, module `own_name`, 2026-12-27): it keeps no foreign address, and waits on the kernel handing scan results over. U-3 is built at its first level (`os/rf/ais-decoder`, 2026-12-27): the two position reports from a receiver's lines of text, and the check on a pair of reports, with unit tests and a fuzz target; no receiver was connected; since 2026-12-29 it also reads the messages out of raw samples of one channel, made up by its tests. U-4 is built at the same level (`os/rf/adsb-decoder`, 2026-12-27): the parity, the airborne position and velocity reports, and the place from two reports or from one beside a known place; the documents that define the current format were not read, and no receiver was connected; since 2026-12-29 it also finds the frames in raw samples of the band, made up by its tests, and `os/rf/capture-replay` reads both services out of a recording. The check on a pair of places is one crate for both (`os/rf/track-check`). Since 2026-12-29 the same crate pairs the reports of each sender and counts how many senders had an implausible step within a set time (`several`), the second half of B-2, with unit tests and a fuzz target; the ship decoder hands its reports to it, and the aircraft decoder the places it makes from each sender's pairs of frames (`places`), no limit in it was measured, and nothing raises a condition from the count. Of U-8 the arithmetic exists and is host-tested (`os/rf/channel-occupancy`, 2026-12-28): the share of each channel's energy readings at or above a set level, window after window, with no frame read, and a follower that says when a channel that was quiet has been occupied for longer than a set time, naming nothing that was on it; a test runs both and the reception watch behind a simulated unit, and shows that a level which rises over the counting level looks like sixteen busy channels and leaves the watch with no reading. The same rule follows any band a sensor unit reports an aggregate of (`os/rf/sensor-detect`, `occupancy`), which is the "occupancy; change" the matrix lists for H-5, B-4 and others; no share or time for it has been measured. The form of a reading is a proposal, and the firmware and the board it would run on do not exist. Of U-5 the reader and the rule exist and are host-tested (`os/rf/navigation-health`, 2026-12-29), for the u-blox M8 and F10: the owner has a SAM-M8Q on a Matek M8Q-5883 board. A fall of both figures is told from a fall of the gain with a rise of the carrier. A tool for the bench records the module without writing a position and tries limits out on a recording, tried on a stand-in only. The ranges and times wait for the module to be watched, and the serial driver is the kernel owner's. U-7 is not started. Each obeys that document's section 1: receive-only, broadcasts of position
 only, no identifier of somebody else's device kept, and the fixed wording for a raised noise floor.
 
-**Rows A-2 and H-2 of the matrix, 2027-01-01: V1 only (host tests), and they have no row below.** `os/rf/adsl-decoder`
+**Rows A-2 and H-2 of the matrix, 2027-01-01: V1 (host tests) and V2 (QEMU, made-up input); they have no row below.** `os/rf/adsl-decoder`
 reads the position reports of light aircraft, gliders and some drones in the format EASA publishes; every packet was made
 up. `radio-environment`'s `own_clients` says when our own Wi-Fi clients keep leaving and coming back far more often than
-usual, and names no cause. **Open:** a receiver and a recording for the first; the driver's hand-over of joins and leaves
-for the second, which is the kernel owner's.
+usual, and names no cause. In QEMU both run inside `el0-ridtap` (bench feature
+`ridtap`, `[P-ridtap-recv]`), fed by the self-test alone: a relayed place is not held against its sender, every cut or
+changed packet is refused, a spell far above usual is said once and its end once, and returns after the node's own reset
+say nothing while the same returns without it do. **Open:** a receiver and a recording for the first; the driver's
+hand-over of joins, leaves and the node's own resets for the second, which is the kernel owner's. All limits are made up.
 
 | ID | Item | Depends on | Acceptance (measurable) | V1 | V2 | V3 | Start |
 |---|---|---|---|---|---|---|---|

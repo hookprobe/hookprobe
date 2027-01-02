@@ -966,7 +966,7 @@ pub fn run() -> ! {
             if crate::storsvc::on_frame(&frame[..n], &node.ip, 0, now as u64) || crate::storsvc::htplive_frame(&frame[..n], node.ip, now as u64) {
                 continue;
             }
-            if node.wants(&frame[..n]) {
+            #[cfg(feature = "sensorsvc")] if crate::sensorsvc::on_frame(&frame[..n], &node.ip) { continue; } if node.wants(&frame[..n]) {
                 node.ingress(&frame[..n], now);
             }
         }
@@ -989,7 +989,7 @@ pub fn run() -> ! {
             kprint!(" [MC] heqk Mission Control serving on http://{}.{}.{}.{}:{} ({})\n",
                 node.ip[0], node.ip[1], node.ip[2], node.ip[3], HTTP_PORT, if node.leased { "DHCP lease" } else { "link-local fallback" });
         }
-        node.flush(|f| nic.tx(f));
+        node.flush(|f| nic.tx(f)); #[cfg(feature = "sensorsvc")] crate::sensorsvc::poll(mac, node.ip, [st.seen, st.forwarded, st.dropped].map(|v| v as u64), &mut |f| packet::verdict(f).1 == packet::PASS && nic.tx(f));
         // the storage service's turn; what it sends passes the same egress verdict as every other frame
         #[cfg(feature = "storsvc")]
         if st.epoch_at_ms(0) != 0 {

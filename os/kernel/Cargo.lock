@@ -355,6 +355,13 @@ name = "elrs-detector"
 version = "0.0.26"
 
 [[package]]
+name = "evidence-time"
+version = "0.0.26"
+dependencies = [
+ "rf-evidence",
+]
+
+[[package]]
 name = "ff"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -606,6 +613,7 @@ dependencies = [
  "conductor-engine-entry",
  "conductor-worker",
  "ed25519-compact",
+ "evidence-time",
  "fips205",
  "hal",
  "heqk-actlog",
