@@ -258,12 +258,13 @@ pub fn selftest() -> bool {
     let mut refused = 0;
     actions::for_each_audit(&mut |a| { total += 1; if !a.ok { refused += 1; } });
     let audited = total >= 15 && refused >= 10;
-    let pass = o && no_origin && bad_csrf && ack && replay && no_reason && ttl_hi && ttl_lo && hold && iso_noauth && iso && allow && bad_target && unknown && still && expired && revoked && audited && floor && pause && shared;
+    let room = actions::room_selftest();
+    let pass = room && o && no_origin && bad_csrf && ack && replay && no_reason && ttl_hi && ttl_lo && hold && iso_noauth && iso && allow && bad_target && unknown && still && expired && revoked && audited && floor && pause && shared;
     actions::reset();
     actions::reset_audit();
     arch_aarch64::_print(format_args!(
-        " [P-actions] {} — ADR 0053 operator actions: refused for origin={} missing origin={} csrf={} replay={} no reason={} TTL > 24 h={} TTL < 60 s={} bad target={} unknown kind={} | ack={} hold_ip={} isolate needs the owner key again={} isolate -> quarantine policy (DHCP/DNS still work)={} shield exception={} | expiry by the kernel clock={}/{} revoke={} management floor never held={} Shield pause (<=1 h, owner key, one client)={} an address that many websites share never held={} every attempt audited incl. refusals={}\n",
-        if pass { "PASS" } else { "FAIL" }, o, no_origin, bad_csrf, replay, no_reason, ttl_hi, ttl_lo, bad_target, unknown, ack, hold, iso_noauth, iso, allow, still, expired, revoked, floor, pause, shared, audited
+        " [P-actions] {} — ADR 0053 operator actions: refused for origin={} missing origin={} csrf={} replay={} no reason={} TTL > 24 h={} TTL < 60 s={} bad target={} unknown kind={} | ack={} hold_ip={} isolate needs the owner key again={} isolate -> quarantine policy (DHCP/DNS still work)={} shield exception={} | expiry by the kernel clock={}/{} revoke={} management floor never held={} Shield pause (<=1 h, owner key, one client)={} an address that many websites share never held={} every attempt audited incl. refusals={} acknowledged alerts leave room for a hold and an isolation={}\n",
+        if pass { "PASS" } else { "FAIL" }, o, no_origin, bad_csrf, replay, no_reason, ttl_hi, ttl_lo, bad_target, unknown, ack, hold, iso_noauth, iso, allow, still, expired, revoked, floor, pause, shared, audited, room
     ));
     pass
 }
