@@ -170,10 +170,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "dji-droneid-decoder"
+version = "0.0.26"
+
+[[package]]
 name = "ed25519-compact"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9547879431a90e352a35863a54416d92898a787b9af09e6ae2e09a96bd78be80"
+
+[[package]]
+name = "elrs-detector"
+version = "0.0.26"
+
+[[package]]
+name = "evidence-time"
+version = "0.0.26"
+dependencies = [
+ "rf-evidence",
+]
 
 [[package]]
 name = "fiat-crypto"
@@ -210,6 +225,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hop-detector"
+version = "0.0.26"
+dependencies = [
+ "elrs-detector",
+]
+
+[[package]]
 name = "hsp-link"
 version = "0.0.26"
 dependencies = [
@@ -238,14 +260,18 @@ version = "0.0.26"
 dependencies = [
  "boot-abi",
  "ed25519-compact",
+ "evidence-time",
  "getrandom",
  "hal",
  "hsp-link",
  "hsp-wire",
  "htp-noise",
  "htp-wire",
+ "sensor-command",
  "sensor-ingest",
  "sensor-unit",
+ "unit-firmware",
+ "unit-link",
 ]
 
 [[package]]
@@ -381,6 +407,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 
 [[package]]
+name = "remoteid-decoder"
+version = "0.0.26"
+
+[[package]]
+name = "rf-evidence"
+version = "0.0.26"
+dependencies = [
+ "dji-droneid-decoder",
+ "elrs-detector",
+ "hop-detector",
+ "remoteid-decoder",
+ "steady-detector",
+]
+
+[[package]]
 name = "rustc_version"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -454,6 +495,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a0219bd7d979d58245a4f41f695e1ac9f8befdffadd7f61f1bae9e39abc6620"
 
 [[package]]
+name = "steady-detector"
+version = "0.0.26"
+
+[[package]]
 name = "subtle"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -481,6 +526,23 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+
+[[package]]
+name = "unit-firmware"
+version = "0.0.26"
+dependencies = [
+ "boot-abi",
+ "ed25519-compact",
+ "evidence-time",
+ "htp-noise",
+ "sensor-ingest",
+ "sensor-unit",
+ "unit-link",
+]
+
+[[package]]
+name = "unit-link"
+version = "0.0.26"
 
 [[package]]
 name = "universal-hash"

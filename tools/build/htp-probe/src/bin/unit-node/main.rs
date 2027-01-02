@@ -1,0 +1,300 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+//! unit-node: plays the node for the skeleton of a sensor unit's firmware (`unit-firmware`, backlog B-2), and fails if the
+//! firmware does not do what it is for. Bench only, with the TEST keys of `hal::sensorsvc`.
+//!
+//! ```text
+//! unit-node key FILE                     writes the TEST node's public keys, which the emulated firmware carries
+//! unit-node run FIRMWARE CONSOLE [QEMU]  runs the firmware in QEMU, plays the scenes, prints what it measured
+//! ```
+//!
+//! The scenes: the first call gets no answer; the second does; forged datagrams arrive; the node goes deaf and is called
+//! again; the unit hangs and starts again; the node tells it to start again.
+
+use hal::sensorsvc::{STREAM, TEST_SETUP};
+use htp_noise::entropy::{EntropyError, EntropySource};
+use htp_noise::{htp_hs, htp_rec, HsReasm, RecordRx, RecordTx, RekeyPolicy, ResponderRandomness, ResponderStatic};
+use sensor_command::{encode, Issuer, Order, MAX_COMMAND};
+use sensor_ingest::{Body, Detail, Ingest, Limits, Reason, TimeSource, Verdict};
+use std::io::{Read, Write};
+use std::process::{Command, ExitCode, Stdio};
+use std::time::{Duration, Instant};
+use unit_firmware::{frame, DATAGRAM_MAX};
+
+#[cfg(test)]
+mod tests;
+
+struct OsEntropy;
+impl EntropySource for OsEntropy {
+    fn fill(&mut self, out: &mut [u8]) -> Result<(), EntropyError> {
+        getrandom::getrandom(out).map_err(|_| EntropyError::Unavailable)
+    }
+    fn health_check(&mut self) -> Result<(), EntropyError> {
+        Ok(())
+    }
+}
+
+fn keys() -> ResponderStatic {
+    let [x, d, z] = &TEST_SETUP.node;
+    ResponderStatic::from_seeds(x, d, z)
+}
+fn public() -> Vec<u8> {
+    let p = keys().public();
+    [&p.x_pk()[..], p.k_ek_bytes()].concat()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Scene {
+    /// The first call is not answered.
+    Away,
+    /// Records, each heartbeat answered with the time.
+    Here,
+    /// Deaf, and the channel forgotten, until the unit calls again.
+    Deaf,
+    /// Records again, those that waited in lists.
+    Back,
+    /// Told to test itself, which hangs the bench's firmware.
+    Hanging,
+    /// Told to start again.
+    Restarting,
+    Done,
+}
+
+struct Channel {
+    tx: RecordTx,
+    rx: RecordRx,
+    own: u32,
+    unit: u32,
+    /// Records taken over it.
+    taken: u32,
+}
+
+struct Node {
+    keys: ResponderStatic,
+    parts: HsReasm,
+    parts_of: u32,
+    channel: Option<Channel>,
+    table: Ingest<1>,
+    issuer: Issuer,
+    scene: Scene,
+    calls: u32,
+    lists: u32,
+    not_opened: u32,
+    /// Each boot the unit reported, with the reason.
+    boots: Vec<(u32, Reason)>,
+    /// A stated time that did not hold the node's own.
+    wrong_times: u32,
+}
+
+/// Common time in the bench is this much after the node's clock.
+const WALL_US: u64 = 1_800_000_000_000_000;
+
+impl Node {
+    fn new() -> Node {
+        let limits = Limits { max_record: 320, rate_per_s: 5_000, burst: 5_000, heartbeat_limit_us: 60_000_000, max_time_uncertainty_us: 50_000 };
+        let mut table = Ingest::new(limits).expect("the limits");
+        assert!(table.enroll(0, TEST_SETUP.key_ref, Some(TEST_SETUP.measurement), 0));
+        Node {
+            keys: keys(),
+            parts: HsReasm::new(),
+            parts_of: 0,
+            channel: None,
+            table,
+            issuer: Issuer::new(TEST_SETUP.key_ref),
+            scene: Scene::Away,
+            calls: 0,
+            lists: 0,
+            not_opened: 0,
+            boots: Vec::new(),
+            wrong_times: 0,
+        }
+    }
+
+    /// One datagram from the unit; the datagrams to send back.
+    fn on_datagram(&mut self, d: &[u8], now_us: u64) -> Vec<Vec<u8>> {
+        let mut out = Vec::new();
+        if let Some((htp_hs::INIT, from, _, part)) = htp_hs::parse(d) {
+            if from != self.parts_of {
+                self.parts.reset();
+                self.parts_of = from;
+            }
+            if let Ok(Some(_)) = self.parts.feed(part) {
+                self.called(from, &mut out);
+                self.parts.reset();
+            }
+        } else {
+            self.record(d, now_us, &mut out);
+        }
+        out
+    }
+
+    fn called(&mut self, from: u32, out: &mut Vec<Vec<u8>>) {
+        self.calls += 1;
+        match self.scene {
+            Scene::Away => return self.scene = Scene::Here,
+            Scene::Deaf => self.scene = Scene::Back,
+            _ => {}
+        }
+        let asked = htp_noise::responder_read_msg1_with(&self.keys, |key| *key == TEST_SETUP.unit, self.parts.message()).expect("the enrolled unit's call");
+        let random = ResponderRandomness::from_entropy(&mut OsEntropy).expect("random numbers");
+        let own = u32::from_le_bytes(OsEntropy.fill_32().expect("random numbers")[..4].try_into().unwrap());
+        let (answer, session) = htp_noise::responder_write_msg2(asked, &random, &[]).expect("an answer");
+        // somebody else's answer first: it must not cost the unit the genuine one
+        let mut forged = answer.as_slice().to_vec();
+        *forged.last_mut().unwrap() ^= 1;
+        for message in [&forged, answer.as_slice()] {
+            htp_hs::chunk(htp_hs::RESPONSE, from, Some(own), message, |d| {
+                out.push(d.to_vec());
+                true
+            });
+        }
+        let rx = session.recv.into_record_rx();
+        self.channel = Some(Channel { tx: RecordTx::new(session.send, 0, RekeyPolicy::DEFAULT), rx, own, unit: from, taken: 0 });
+    }
+
+    fn record(&mut self, d: &[u8], now_us: u64, out: &mut Vec<Vec<u8>>) {
+        if self.scene == Scene::Deaf {
+            return;
+        }
+        let Some(c) = &mut self.channel else { return self.not_opened += 1 };
+        let mut plain = [0u8; htp_rec::BODY_MAX];
+        let Ok((STREAM, n)) = htp_rec::open_rx(&mut c.rx, c.own, d, &mut plain, 0) else {
+            return self.not_opened += 1;
+        };
+        let Verdict::Accepted(a) = self.table.on_record(0, &plain[..n], now_us) else { return };
+        c.taken += 1;
+        let (taken, header) = (c.taken, a.record.header);
+        if let (Some(wall), Some(within)) = (header.time.wall_us, header.time.uncertainty_us) {
+            self.wrong_times += (wall.abs_diff(WALL_US + now_us) > within as u64) as u32;
+        }
+        let boot = header.boot;
+        let mut order = None;
+        match a.record.body {
+            Body::Boot(b) if self.boots.last() != Some(&(boot, b.reason)) => {
+                self.boots.push((boot, b.reason));
+                match (self.scene, b.reason) {
+                    (Scene::Hanging, _) => {
+                        self.scene = Scene::Restarting;
+                        order = Some(Order::Restart);
+                    }
+                    (Scene::Restarting, _) => self.scene = Scene::Done,
+                    _ => {}
+                }
+            }
+            Body::Heartbeat(_) => {
+                order = Some(Order::Time { echo_seq: header.seq, wall_us: WALL_US + now_us, uncertainty_us: 1_000, source: TimeSource::Sntp })
+            }
+            Body::Observation(o) if matches!(o.detail, Detail::Bursts { .. }) => self.lists += 1,
+            _ => {}
+        }
+        match self.scene {
+            Scene::Here if taken == 10 => {
+                // a record of the unit's sent back to it, one with a bit changed, and noise
+                let mut changed = d.to_vec();
+                changed[htp_rec::HEADER + 9] ^= 1;
+                out.extend([d.to_vec(), changed, vec![0x5A; 200]]);
+            }
+            Scene::Here if taken >= 60 => {
+                self.scene = Scene::Deaf;
+                self.channel = None;
+                return;
+            }
+            Scene::Back if taken >= 60 && self.lists > 0 => {
+                self.scene = Scene::Hanging;
+                order = Some(Order::SelfTest);
+            }
+            _ => {}
+        }
+        if let (Some(order), Some(c)) = (order, &mut self.channel) {
+            let (mut plain, mut sealed) = ([0u8; MAX_COMMAND], [0u8; 256]);
+            let command = self.issuer.command(boot, order).expect("a number for the command");
+            let n = encode(&command, &mut plain).expect("a command");
+            let n = htp_rec::seal_tx(&mut c.tx, c.unit, STREAM, &plain[..n], &mut sealed, 0).expect("a sealed command");
+            out.push(sealed[..n].to_vec());
+        }
+    }
+
+    /// What every run has to have done, whatever the speed of its parts.
+    fn check(&self) -> Result<(), String> {
+        let s = self.table.stats(0);
+        let boots = [(1, Reason::PowerOn), (2, Reason::Watchdog), (3, Reason::Commanded)];
+        let wrong = [
+            (self.scene != Scene::Done, "the scenes did not end"),
+            (self.boots != boots, "the boots and their reasons"),
+            (self.lists == 0, "no list of bursts after the break"),
+            (self.not_opened != 0, "a record that did not open"),
+            (s.malformed + s.over_size + s.over_rate + s.wrong_sensor + s.replayed != 0, "a record the table refused"),
+        ];
+        match wrong.iter().find(|(bad, _)| *bad) {
+            Some((_, why)) => Err(format!("{why}: {}", self.line())),
+            None => Ok(()),
+        }
+    }
+
+    fn line(&self) -> String {
+        let s = self.table.stats(0);
+        format!(
+            "scene={:?} calls={} accepted={} missing={} lists={} not_opened={} boots={:?}",
+            self.scene, self.calls, s.accepted, s.missing, self.lists, self.not_opened, self.boots
+        )
+    }
+}
+
+fn run(firmware: &str, console: &str, qemu: &str) -> Result<(), String> {
+    let serial = format!("file:{console}");
+    let mut vm = Command::new(qemu)
+        .args(["-M", "xilinx-zynq-a9", "-m", "64M", "-display", "none", "-monitor", "none", "-icount", "shift=0"])
+        .args(["-serial", "stdio", "-serial", &serial, "-kernel", firmware])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("{qemu}: {e}"))?;
+    let (mut to, mut from) = (vm.stdin.take().unwrap(), vm.stdout.take().unwrap());
+    let (send, arrived) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut b = [0u8; 4096];
+        while let Ok(n @ 1..) = from.read(&mut b) {
+            if send.send(b[..n].to_vec()).is_err() {
+                break;
+            }
+        }
+    });
+    let (mut node, mut line, began) = (Node::new(), frame::Receiver::<DATAGRAM_MAX>::new(), Instant::now());
+    let limit = Duration::from_secs(60);
+    while node.scene != Scene::Done && began.elapsed() < limit {
+        let Ok(bytes) = arrived.recv_timeout(Duration::from_secs(20)) else { break };
+        for b in bytes {
+            let Some(d) = line.byte(b) else { continue };
+            for answer in node.on_datagram(d, began.elapsed().as_micros() as u64) {
+                let mut framed = Vec::new();
+                frame::send(&answer, |b| framed.push(b));
+                to.write_all(&framed).and_then(|()| to.flush()).map_err(|e| format!("the serial line: {e}"))?;
+            }
+        }
+    }
+    let _ = vm.kill();
+    let _ = vm.wait();
+    print!("{}", std::fs::read_to_string(console).unwrap_or_default());
+    println!("NODE {}", node.line());
+    node.check()
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let done = match args[..] {
+        ["key", file] => std::fs::write(file, public()).map_err(|e| format!("{file}: {e}")),
+        ["run", firmware, console] => run(firmware, console, "qemu-system-arm"),
+        ["run", firmware, console, qemu] => run(firmware, console, qemu),
+        _ => Err("unit-node key FILE | unit-node run FIRMWARE CONSOLE [QEMU]".into()),
+    };
+    match done {
+        Ok(()) => {
+            println!("PASS");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            println!("FAIL {e}");
+            ExitCode::FAILURE
+        }
+    }
+}

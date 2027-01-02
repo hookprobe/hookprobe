@@ -131,6 +131,13 @@ fixed memory budget in the supervisor table. This is the main reason the Etherne
 | Update fails verification or trial | Stay on or return to the previous slot | Update status record; OP-03 if the running measurement is unexpected |
 | Ingest service on heqk crashes | Unit unaffected | Supervisor restarts it; exhausted restarts degrade the RF capability only. No sensor fault may restart the gateway |
 
+**Emulated so far** (2027-01-02, `unit-firmware`): the first two rows, except that the emulated board has no watchdog that
+restarts it and the program starts itself again. On the third row the skeleton does **not** do what the table says: a datagram
+that fails authentication is counted and the channel is kept, because anybody on the wire can send one, and closing on it
+would let one forged datagram silence the unit. A node that really lost the channel shows as silence, which does close it.
+Proposed wording for the unit's side of that row: "Count it and keep the channel; nothing authentic for a set time closes
+the channel and the handshake is retried". For the operator to accept or refuse.
+
 The unit never reboots or reconfigures heqk, and a failed sensor never stops packet forwarding.
 
 ## 8. Physical hardware validation still required
@@ -159,15 +166,19 @@ for a 32-bit RISC-V core with multiply needs about 175 KiB of code and 17.4 mill
 with about 88 KiB of stack, in QEMU. Without a hardware multiplier it needs over 20 times more instructions. These
 are not hardware results and say nothing about SLH-DSA verification, which was not built.
 
+The unit's side alone, as a whole program on an emulated Cortex-A9 (2027-01-02): 171 KiB of code and constants, 32 KiB of
+fixed state, 73 KiB of stack while running and 107 KiB while starting, and 13.3 million instructions for a handshake. The
+table and its limits are in the same section.
+
 ## 10. Status of DEC-04's conditions
 
 | Condition | Status |
 |---|---|
 | Documented threat model | Version 0, this document, unreviewed |
-| Memory and DMA constraints | Stated; not measured on hardware |
+| Memory and DMA constraints | Stated; no heap, and a stack figure from emulation; not measured on hardware |
 | Update-signature requirements | Stated; signing identity undecided; SLH-DSA cost unmeasured |
 | Telemetry contract | Version 0; limits unset |
-| Recovery behaviour | Stated; untested |
+| Recovery behaviour | Stated; hang, lost node and forged datagrams tried in emulation; otherwise untested |
 | Physical hardware validation | **Not done. No hardware.** |
 
 ## 11. Open decisions

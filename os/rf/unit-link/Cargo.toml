@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+[package]
+name = "unit-link"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+publish = false
+description = "When a sensor unit's firmware asks its node for a channel, how long it waits before it asks again, when it takes an open channel for lost, and whether its watchdog may be fed"
+
+[lib]
+path = "src/lib.rs"
+
+[dev-dependencies]
+# the tests run a unit and its node through breaks of the link
+sensor-unit = { path = "../sensor-unit" }
+sensor-ingest = { path = "../sensor-ingest" }

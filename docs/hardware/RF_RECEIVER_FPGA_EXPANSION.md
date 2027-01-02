@@ -33,7 +33,8 @@ R0 is detailed in the assessment (section 5). The rest of this document is about
 | **External unit over Ethernet** | No new bus driver and no new DMA device in heqk; works on the CM5 today; places the antenna away from the appliance's transmitters; fault-isolated by construction | **Recommended** |
 
 The owner chose the Ethernet unit on 2026-12-24, and chose bare-metal firmware (not heqk) for the unit's own
-processor in the first prototype. Both are recorded in ADR draft `rf-sensing` for ratification.
+processor in the first prototype. Both are recorded in ADR draft `rf-sensing`, which the
+operator approved on 2027-01-02.
 
 On 2026-12-27 the owner decided that heqk itself is also to be tried on the unit's processor, on a board with
 processor cores beside its logic (ADR draft `rf-sensing` D4a, backlog B-4). The Ethernet boundary, the receive-only
@@ -115,6 +116,24 @@ Reading:
 - The size-optimised build is seven times smaller for about 30 % more instructions. The large builds are
   dominated by inlined Ed25519 code.
 - Not measured: per-record signing, entropy generation on the unit, and side-channel behaviour.
+
+**The unit's side alone, as a whole program (2027-01-02, emulation only).** The firmware skeleton
+[`unit-firmware`](../../tools/build/htp-probe/unit-firmware/README.md) on QEMU 11.1.4's `xilinx-zynq-a9` (one Cortex-A9,
+`-icount shift=0`), against a node on the host. It holds the initiator only, and with it the telemetry, the clock, the link
+supervision, a buffer of 64 observations and the bench's own prints. That core was taken because QEMU has the machine;
+**no processor is chosen.**
+
+| Optimisation | Code | Constants | Fixed state | First message | Check of the answer | Seal one 256-byte record | Peak stack, start-up | Peak stack, running |
+|---|---|---|---|---|---|---|---|---|
+| size (`z`) | 128 KiB | 43 KiB | 32 KiB | 9.0 M instructions | 4.3 M | 35,120 | 107 KiB | 73 KiB |
+| `s` | 227 KiB | 38 KiB | 32 KiB | 7.2 M | 3.5 M | 20,060 | 107 KiB | 72 KiB |
+| speed (`2`) | 267 KiB | 36 KiB | 32 KiB | 6.3 M | 2.9 M | 17,690 | 84 KiB | 84 KiB |
+
+- A handshake costs the unit 13.3 M instructions in the small build, in two pieces. Nothing else runs during either, so the
+  receiver's ring has to hold for the longer one.
+- The start-up peak is the 30 KiB of state being built on the stack before it goes to its fixed place. It is no property of
+  the cryptography, and building the state in place would avoid it.
+- The timer counts tens of instructions, and a figure includes reading it twice. The stack figures are from painting it.
 
 ### 5.2 Logic fit: a representative receive channel
 

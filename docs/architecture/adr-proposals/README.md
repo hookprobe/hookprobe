@@ -10,7 +10,7 @@ its row to `docs/adr/README.md`, and merging: an ADR is in force when the operat
 | Draft | Title | Existing ADRs it builds on |
 |---|---|---|
 | [`two-profiles`](draft-two-profiles.md) | One system, two deployment profiles: `heqk-only` and `hookprobe-full` | 0003, 0044, 0047, 0058, 0074 |
-| [`rf-sensing`](draft-rf-sensing.md) | Receive-only RF sensing, network-attached first | 0042 (retired), 0064, 0073, 0084 |
+| [`rf-sensing`](draft-rf-sensing.md) | Receive-only RF sensing, network-attached first. **Approved by the operator 2027-01-02**; not yet moved to `docs/adr/` | 0042 (retired), 0064, 0073, 0084 |
 | [`evidence-time`](draft-evidence-time.md) | Evidence time carries its uncertainty | 0066, 0089 |
 | [`rf-vocabulary`](draft-rf-vocabulary.md) | Amendment: RF records in the evidence graph, and how they may alert | 0089, 0023 |
 
