@@ -19,7 +19,7 @@ spec.loader.exec_module(BR)
 RELEASE_RS = "os/kernel/boot-abi/src/release_root.rs"
 FILES = (RELEASE_RS, "os/kernel/boot-abi/src/verify.rs", "os/kernel/hboot/src/attest_keys.rs", "os/build/heqk_boot_root.py",
          "os/build/heqk-boot-key-check.sh", "os/build/heqk-dev-key-fingerprints.txt",
-         "os/kernel/kernel/src/trustkeys.rs", BR.POLICY)
+         "os/kernel/kernel/src/trustkeys.rs", "os/kernel/kernel/src/sitepages.rs", BR.POLICY)
 PAIR = (bytes(range(32)), bytes(range(100, 132)))
 
 
@@ -93,7 +93,8 @@ class BootRoot(unittest.TestCase):
         self.assertEqual(rc, 1)
         slots = re.findall(r"Option<Pair> = Some\(Pair \{ ed: \[(.*?)\], slh: \[(.*?)\]", (self.tree / "os/kernel/kernel/src/trustkeys.rs").read_text(), re.S)
         self.assertEqual(len(slots), 2)
-        for name in ("WORKLOAD.ed", "WORKLOAD.slh", "MODEL.ed", "MODEL.slh"):
+        slots += re.findall(r"KEY: Option<Pair> = Some\(Pair \{\s*ed: \[(.*?)\],\s*slh: \[(.*?)\]", (self.tree / "os/kernel/kernel/src/sitepages.rs").read_text(), re.S)
+        for name in ("WORKLOAD.ed", "WORKLOAD.slh", "MODEL.ed", "MODEL.slh", *("PAGES.ed", "PAGES.slh")[:2 * len(slots) - 4]):
             self.assertIn("NOT a production key: " + name, out)
         self.list_as_production(bytes(int(x, 16) for x in re.findall(r"0x\w+", half)) for pair in slots for half in pair)
         rc, out = self.gate()

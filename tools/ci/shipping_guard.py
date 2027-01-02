@@ -72,6 +72,7 @@ FORBIDDEN = {
     "devnum": "lasting device numbers for the event store, not yet proven on the CM5 (KR-15)",
     "hsdekeys": "the keys that seal the event store's pages; the store in an image is a decision of the operator's (KR-16)",
     "evqueue": "detections as records for the event store, which does not run on a device yet (KR-15)",
+    "srvgraph": "what a server on the internet began by itself: a test build only; an image with it is a decision of the operator's (ADR 0089 A8)",
     "actlog": "the lasting record of who did what, not yet proven on the CM5 (ADR 0092 D8)",
     "newplace": "uploads to a place a device never used, bench counters (Neuro doc 122)",
     "wifiheal-bench": "Wi-Fi self-heal metal trigger (injects a synthetic TX freeze / FWHALT)",

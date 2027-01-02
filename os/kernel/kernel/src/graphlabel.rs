@@ -250,7 +250,7 @@ fn listed_as(st: &crate::mcstate::McState, r: &lt::Rec, key: &Key) -> Option<u64
 /// `GET /api/graph/answers`: the kept answers, newest first, each with the rule it was about. The lists of detections and
 /// incidents are shorter than an owner's memory: an answer whose detection is no longer listed is only here. No address
 /// and no name. `id` is the number under which the detection is listed now, null when it is not listed any more and for an
-/// incident (its number would be an address). `rule` and `seen` are null for an incident (it can hold several rules) and for an answer given without a clock.
+/// incident (its number would be an address). `rule`, `seen`, `severity` and `what` (the rule's name in the catalogue) are null for an incident (it can hold several rules) and for an answer given without a clock.
 pub fn render_answers(st: &crate::mcstate::McState, w: &mut crate::mcstate::JsonBuf) {
     use core::fmt::Write;
     let _ = write!(w, "{{\"kept\":\"{}\",\"answers\":[", kept_text(keeps()));
@@ -261,7 +261,13 @@ pub fn render_answers(st: &crate::mcstate::McState, w: &mut crate::mcstate::Json
         let _ = write!(w, "{}{{\"about\":\"{}\",\"id\":", if i == 0 { "" } else { "," }, if detection { "detection" } else { "incident" });
         let _ = match listed_as(st, r, key) { Some(n) => write!(w, "\"det:heqk:{}\"", n), None => write!(w, "null") };
         w.raw(",\"rule\":");
-        let _ = if detection && key.ms != 0 { write!(w, "{},\"seen\":{}", key.rule, key.ms / 1000) } else { write!(w, "null,\"seen\":null") };
+        if detection && key.ms != 0 {
+            let of = crate::rulecat::lookup_or_generic(key.rule); // its name too: when no listed detection has this rule, the number says nothing to the owner
+            let _ = write!(w, "{},\"seen\":{},\"severity\":{},\"what\":", key.rule, key.ms / 1000, of.severity);
+            w.string(of.msg);
+        } else {
+            w.raw("null,\"seen\":null,\"severity\":null,\"what\":null");
+        }
         let _ = write!(w, ",\"verdict\":\"{}\",\"reason\":\"{}\",\"at\":{},\"clock\":{}}}", verdict, reason, r.ts, time_is_clock(r.ts));
     }
     w.raw("]}");
@@ -622,7 +628,7 @@ fn found_rows(ev: &dyn Fn(u32, u16) -> crate::events::Event, ms: u64, a: u32) ->
             render_answers(&t, &mut w);
             let n = w.len;
             let t = core::str::from_utf8(&b[..n]).unwrap_or("");
-            t.contains("\"answers\":[{\"about\":\"detection\",\"id\":\"det:heqk:2\",\"rule\":113,\"seen\":1800000001,\"verdict\":\"right\",\"reason\":\"other\",\"at\":1,\"clock\":false},{\"about\":\"incident\",\"id\":null,\"rule\":null,\"seen\":null,\"verdict\":\"right\"")
+            t.contains("\"answers\":[{\"about\":\"detection\",\"id\":\"det:heqk:2\",\"rule\":113,\"seen\":1800000001,\"severity\":3,\"what\":\"Port scan\",\"verdict\":\"right\",\"reason\":\"other\",\"at\":1,\"clock\":false},{\"about\":\"incident\",\"id\":null,\"rule\":null,\"seen\":null,\"severity\":null,\"what\":null,\"verdict\":\"right\"")
                 && t.ends_with("\"clock\":true}]}") && !t.contains("10.99")
         }
         && {

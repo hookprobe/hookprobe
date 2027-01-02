@@ -44,7 +44,7 @@ pub fn serve(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: impl
     }
     if let Some(peer) = l.take_alert() {
         crate::rules::owner_key_event(peer);
-    } #[cfg(feature = "graphsrv")] crate::graphaccess::saw(st, req, what, &act); // ADR 0089 A5 (bench)
+    } #[cfg(any(feature = "graphsrv", feature = "srvgraph"))] crate::graphaccess::saw(st, req, what, &act); // ADR 0089 A5 (bench)
     r
 }
 

@@ -16,7 +16,9 @@
 #     an all-zero AK_*_PK means "no software AK" and needs no entry;
 #   * any key matches the known-dev block-list (os/build/heqk-dev-key-fingerprints.txt);
 #   * a key for signed packages (kernel/src/trustkeys.rs: WORKLOAD, MODEL) is missing, is not on the production
-#     allow-list, or is a key that something else uses too. An empty slot would verify under the boot root.
+#     allow-list, or is a key that something else uses too. An empty slot would verify under the boot root;
+#   * the key for the pages of a website (kernel/src/sitepages.rs: KEY) is not on the production allow-list, or is a key that
+#     something else uses too, the settings key included. It may be empty: then no website is shown.
 #
 # Mirrors the house pattern of base/scripts/rbac-os-check.sh (known-dev-credential release gate).
 #
@@ -54,10 +56,12 @@ fi
 command -v python3 >/dev/null || { echo "FATAL: python3 required for heqk-boot-key-check" >&2; exit 1; }
 
 PACKAGES="$ROOT/os/kernel/kernel/src/trustkeys.rs"
-python3 -I - "$REG" "$ALLOW" "$MODE" "$BOOT_ROOT" "$PACKAGES" "${KEYFILES[@]}" <<'PY'
+PAGES="$ROOT/os/kernel/kernel/src/sitepages.rs"
+SETTINGS="$ROOT/os/build/heqk-release-policy-pubkey.txt"
+python3 -I - "$REG" "$ALLOW" "$MODE" "$BOOT_ROOT" "$PACKAGES" "$PAGES" "$SETTINGS" "${KEYFILES[@]}" <<'PY'
 import sys, re, hashlib, pathlib
-reg_path, allow_path, mode, root, packages = sys.argv[1:6]
-keyfiles = sys.argv[6:]
+reg_path, allow_path, mode, root, packages, pages, settings = sys.argv[1:8]
+keyfiles = sys.argv[8:]
 
 # What the boot chain of this root compiles in. Each must be found, with this length.
 EXPECTED = {"RELEASE_ED25519_PUBKEY": 32, "RELEASE_SLHDSA_PUBKEY": 32} if root == "release" else {
@@ -116,13 +120,23 @@ for f in keyfiles:
     seen |= read
     unread += [(p.name, name) for name in sorted(declared - read)]
 
-# The keys of signed packages. Each slot is declared once, in this one form; anything else cannot be checked.
-pk = pathlib.Path(packages)
-code = re.sub(r"//[^\n]*|/\*.*?\*/", "", pk.read_text() if pk.exists() else "", flags=re.S)
-for use in ("WORKLOAD", "MODEL"):
+# The key of the settings files: heqk_boot_root.py judges it; here it only may not have a second use.
+sk = pathlib.Path(settings)
+for line in sk.read_text().split("\n") if sk.exists() else ():
+    if re.fullmatch(r"\s*[0-9a-fA-F]{64}\s*", line):
+        used.setdefault(hashlib.sha256(bytes.fromhex(line.strip())).hexdigest(), "the settings key")
+
+# The keys of signed packages and of a website's pages. Each is declared once, in this one form; anything else cannot be checked.
+for path, use in ((packages, "WORKLOAD"), (packages, "MODEL"), (pages, "KEY")):
+    pk = pathlib.Path(path)
+    code = re.sub(r"//[^\n]*|/\*.*?\*/", "", pk.read_text() if pk.exists() else "", flags=re.S)
     found = re.findall(DECL + use + r"\s*:\s*Option<Pair>\s*=\s*(.*?);", code, re.S | re.M)
+    of, use = use, "PAGES" if use == "KEY" else use
     if len(found) == 1 and found[0].strip() == "None":
-        no_slot.append(use)
+        if of == "KEY":
+            print("  no key for pages: this image shows no website")
+        else:
+            no_slot.append(use)
         continue
     m = re.fullmatch(r"\s*Some\(Pair\s*\{\s*ed:\s*\[([^\]]*)\]\s*,\s*slh:\s*\[([^\]]*)\]\s*,?\s*\}\)\s*", found[0]) if len(found) == 1 else None
     halves = [key_bytes(h, 32) for h in m.groups()] if m else [None]
@@ -179,7 +193,7 @@ if twice:
     problems.append(f"{len(twice)} key(s) with two uses")
 
 if not problems:
-    print("OK: every key compiled into the boot chain or used for signed packages is a listed production key.")
+    print("OK: every key compiled into the boot chain or used for signed packages and pages is a listed production key.")
 elif mode == "debug":
     print(f"OK (debug): {'; '.join(problems)} — allowed only because MODE=debug.")
 else:
