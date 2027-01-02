@@ -245,8 +245,8 @@ impl Watch {
         if learned.window_ms != cfg.window_ms {
             return None;
         }
-        let known = learned.windows();
-        known[known.len().saturating_sub(cfg.windows as usize)..].iter().for_each(|returns| watch.learn(*returns));
+        // the ring keeps the last ones
+        learned.windows().iter().for_each(|returns| watch.learn(*returns));
         Some(watch)
     }
 
