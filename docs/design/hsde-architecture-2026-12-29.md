@@ -531,7 +531,7 @@ Whether a CM5 has this beside the model, storage and Wi-Fi is a question to the 
 **The door is built** (`hsde-trust`, 2027-01-02, on the build host). A person gets a right only from it:
 
 - **The tenant comes from the sign-in.** A question has no field for it.
-- **Roles are those of ADR 0008,** each including the ones before it. A table says which role each kind of event needs, and it begins with "nobody". **Which role may see what is not decided.** Proposed: a viewer sees alerts, actions and connections; an analyst also the names of places; the admin also who signed in and who asked.
+- **Roles are those of ADR 0008,** each including the ones before it. A table says which role each kind of event needs, and it begins with "nobody". **Which role may see what was decided by the operator on 2027-01-02:** a viewer sees alerts, actions and connections; an analyst and a responder also the names of places; the admin also who signed in and who asked.
 - **No right without a record.** Person, role, form, kinds and time go into the intake before the right is given, refusals too. Without room for the record there is no answer. What was looked for is not recorded, because it can be somebody's address.
 - **The right covers what was asked:** these kinds, this time, and not the devices that the owner has erased.
 - **30 questions a minute for each person, 8 people in the same minute.** The first above that is recorded, not each one, so nobody fills the disk with records or holds the others up. Both numbers are chosen, not measured.

@@ -56,9 +56,9 @@ impl Policy {
         }
         self
     }
-    /// **A proposal, not decided by the operator.** Alerts, actions and connections for everybody who may look; names of places, which are personal
+    /// **Decided by the operator, 2027-01-02.** Alerts, actions and connections for everybody who may look; names of places, which are personal
     /// data, for an analyst; who signed in and who asked for the admin.
-    pub fn proposed() -> Policy {
+    pub fn standard() -> Policy {
         let all = [(Kind::Detection, Role::Viewer), (Kind::Action, Role::Viewer), (Kind::Flow, Role::Viewer), (Kind::Name, Role::Analyst), (Kind::SignIn, Role::Admin), (Kind::Question, Role::Admin)];
         all.into_iter().fold(Policy::NOBODY, |p, (kind, role)| p.open(kind, role))
     }
