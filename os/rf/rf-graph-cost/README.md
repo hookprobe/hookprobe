@@ -191,7 +191,9 @@ and what is held with it:
 - With a part for each, the parts are fixed when a sensor is enrolled, and a site with four
   sensors in the busy scene is where the share ends: 30-minute windows say little.
 
-Whether all sensors share one quota is not decided.
+Decided by the operator on 2027-01-02: one share for all sensors together, with a fixed part
+for each (ADR 0089 A9.3 point 8). The sizes of the parts are not: those above are the
+model's.
 
 ## What this says for the vocabulary amendment (backlog G-1)
 
