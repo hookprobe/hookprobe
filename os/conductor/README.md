@@ -142,6 +142,16 @@ Intel N100 and the usual cloud machines.
 cd os/conductor/avx-proof && cargo build --release && qemu-system-x86_64 -M pc -cpu Haswell -m 64M -nographic -nic none -no-reboot -icount shift=0 -device isa-debug-exit,iobase=0xf4,iosize=4 -kernel target/x86_64-bare-hardfloat/release/avx-proof
 ```
 
+### HPSF on a real NVMe drive
+
+`disk-proof`, a program with no operating system for the NanoPi M5 and for QEMU. What each key does, and how to read its report without a serial reader, stands at the top of its
+`src/main.rs`. In QEMU, with an empty disk image:
+
+```
+cd os/conductor/disk-proof && cargo build --release && rust-objcopy -O binary target/aarch64-unknown-none-softfloat/release/disk-proof disk-proof.img
+qemu-system-aarch64 -M virt,virtualization=on -cpu cortex-a72 -m 1G -nographic -monitor none -serial stdio -drive file=EMPTY.img,if=none,id=d,format=raw -device nvme,drive=d,serial=x -kernel disk-proof.img
+```
+
 The exit status is 33 for a pass.
 
 ## On the device (CM5, as of 2026-12-04)

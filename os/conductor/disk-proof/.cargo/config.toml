@@ -1,0 +1,6 @@
+[build]
+target = "aarch64-unknown-none-softfloat"
+
+# The loader may put the program at any address of 2 MiB: it is linked at 0 and applies its own relocations (src/entry.s).
+[target.aarch64-unknown-none-softfloat]
+rustflags = ["-C", "relocation-model=pic"]
