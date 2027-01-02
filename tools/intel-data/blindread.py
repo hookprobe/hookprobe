@@ -11,9 +11,11 @@ the machine that holds the log; `score` prints totals only.
   blindread.py fix   DIR                      no more changes: write the checksum of the answers
   blindread.py score DIR                      compare with the alerts: totals and the verdict
 
-LOG is in the "combined" format. ALERTS.json: {"log_sha256":, "v5_sha256":, "v6_sha256":, "v5": {address: [rules]}, "v6": {...}};
-log_sha256 is over the bytes of all LOG files in the order given."""
+LOG is in the "combined" or "common" format, plain or .gz. ALERTS.json comes from tools/neuro-research/lab/weblog_alerts.py, run on the same
+files in the same order: {"log_sha256", "v5_sha256", "v6_sha256", "runner_sha256", "lines", "unparsed", "sources", "v5": {address: [rules]},
+"v6": {...}}; log_sha256 is over the bytes of all LOG files as they lie on the disk."""
 import datetime
+import gzip
 import hashlib
 import json
 import os
@@ -24,7 +26,8 @@ import sys
 MIN_REQ, OTHERS, MIN_ATTACKERS, CATCH_PCT, FALSE_PCT, MIN_DAYS = 10, 20, 10, 80, 1, 7      # doc 117 section 5
 NOT_BEFORE = datetime.datetime(2026, 12, 28, tzinfo=datetime.timezone.utc)                  # doc 117 merged on 2026-12-27
 MAX_BAD_PCT, PAGE = 1, 40
-LINE = re.compile(rb'(\S+) \S+ .*?\[([^\]]+)\] "((?:[^"\\]|\\.)*)" (\d{3}) \S+(?: "((?:[^"\\]|\\.)*)" "((?:[^"\\]|\\.)*)")?')
+MIN_SOURCES = 100                                     # fewer: the addresses may be a proxy's, and 1% of them is less than one visitor
+LINE = re.compile(rb'(\S+) \S+ \S+ \[([^\]]+)\] "((?:[^"\\]|\\.)*)" (\d{3}) \S+(?: "((?:[^"\\]|\\.)*)" "((?:[^"\\]|\\.)*)")?')
 ANSWERS = {"a": "attack", "n": "normal", "u": "not sure"}
 HELP = ("For each visitor: was it looking for weaknesses, that is, trying doors that a visitor or customer of this site has no reason to try?\n"
         "  a = attack    n = normal    u = not sure (counts as not attacking)\n"
@@ -86,7 +89,7 @@ def pick(d, alerts_path, logs):
         with open(p, "rb") as f:
             data = f.read()
         h.update(data)
-        lines += data.split(b"\n")
+        lines += (gzip.decompress(data) if p.endswith(".gz") else data).split(b"\n")
     with open(alerts_path) as f:
         al = json.load(f)
     if al["log_sha256"] != h.hexdigest():
@@ -94,6 +97,11 @@ def pick(d, alerts_path, logs):
     src, n, bad = parse(lines)
     if not n or bad * 100 > n * MAX_BAD_PCT:
         raise Stop("%d of %d lines are not in the expected format" % (bad, n))
+    if (n, bad, len(src)) != (al["lines"], al["unparsed"], al["sources"]):
+        raise Stop("the two programs do not read the log alike: %d lines, %d not read, %d visitors here; %d, %d, %d in the alert file"
+                   % (n, bad, len(src), al["lines"], al["unparsed"], al["sources"]))
+    if len(src) < MIN_SOURCES:
+        raise Stop("only %d visitors; at least %d are needed (is there a proxy in front of the server?)" % (len(src), MIN_SOURCES))
     times = [r[0] for v in src.values() for r in v]
     first, last = min(times), max(times)
     if first < NOT_BEFORE:
@@ -123,7 +131,8 @@ def pick(d, alerts_path, logs):
     put(os.path.join(d, "key.json"), dict(
         order=order, seed=seed, counts={a: len(v) for a, v in src.items()}, v5=al["v5"], v6=al["v6"], lines=n, lines_not_read=bad,
         first=first.isoformat(), last=last.isoformat(), visitors_sha256=digest(items), log_sha256=al["log_sha256"],
-        v5_sha256=al["v5_sha256"], v6_sha256=al["v6_sha256"]))
+        days_with_requests=len({t.astimezone(datetime.timezone.utc).date() for t in times}),
+        v5_sha256=al["v5_sha256"], v6_sha256=al["v6_sha256"], runner_sha256=al["runner_sha256"]))
     print("%d visitors are ready to be read. Go on with: blindread.py read %s" % (len(items), d))
 
 
@@ -195,7 +204,8 @@ def result(key, ans):
     att = {a for a, x in label.items() if x == "attack"}
     big = {a for a in att if key["counts"][a] >= MIN_REQ}
     rest = len(key["counts"]) - len(att)
-    r = dict(log_sha256=key["log_sha256"], v5_sha256=key["v5_sha256"], v6_sha256=key["v6_sha256"], first=key["first"], last=key["last"],
+    r = dict(log_sha256=key["log_sha256"], v5_sha256=key["v5_sha256"], v6_sha256=key["v6_sha256"], runner_sha256=key["runner_sha256"],
+             first=key["first"], last=key["last"], days_with_requests=key["days_with_requests"],
              requests=sum(key["counts"].values()), lines_not_read=key["lines_not_read"], visitors=len(key["counts"]), read=len(ans),
              attack=len(att), attack_10_or_more=len(big), normal=ans.count("normal"), not_sure=ans.count("not sure"), not_attack=rest)
     for v in ("v5", "v6"):

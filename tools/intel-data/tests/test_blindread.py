@@ -2,6 +2,7 @@
 """blindread.py: who is chosen, what the reader sees, and the verdict. All log lines are made up (documentation addresses)."""
 import contextlib
 import datetime
+import gzip
 import hashlib
 import io
 import json
@@ -33,7 +34,7 @@ class Case(unittest.TestCase):
             f(*a, **k)
         return o.getvalue()
 
-    def make(self, attackers=12, busy=3, quiet=200, missed=0, false=0, days=7, extra=b""):
+    def make(self, attackers=12, busy=3, quiet=200, missed=0, false=0, days=7, extra=b"", zipped=False, **wrong):
         rows = []
         for i in range(attackers):
             rows += [line("192.0.2.%d" % i, j, "GET /door%d HTTP/1.1" % j, 404) for j in range(15)]
@@ -43,12 +44,17 @@ class Case(unittest.TestCase):
             rows.append(line("203.0.113.%d" % i, i))
         rows.append(line("203.0.113.0", days * 1440))
         log = b"".join(rows) + extra
-        p = os.path.join(self.tmp.name, "log")
+        src, n, bad = B.parse(log.split(b"\n"))
+        p = os.path.join(self.tmp.name, "log" + (".gz" if zipped else ""))
+        if zipped:
+            log = gzip.compress(log)
         with open(p, "wb") as f:
             f.write(log)
         v6 = {"192.0.2.%d" % i: ["H5"] for i in range(attackers - missed)}
         v6.update({"203.0.113.%d" % (i + 1): ["H4"] for i in range(false)})
-        al = dict(log_sha256=hashlib.sha256(log).hexdigest(), v5_sha256="5", v6_sha256="6", v5={"192.0.2.0": ["H5"]}, v6=v6)
+        al = dict(log_sha256=hashlib.sha256(log).hexdigest(), v5_sha256="5", v6_sha256="6", v5={"192.0.2.0": ["H5"]}, v6=v6,
+                  runner_sha256="r", lines=n, unparsed=bad, sources=len(src))
+        al.update(wrong)
         q = os.path.join(self.tmp.name, "alerts")
         with open(q, "w") as f:
             json.dump(al, f)
@@ -134,13 +140,19 @@ class Case(unittest.TestCase):
             B.score(self.d)
 
     def test_refusals(self):
-        for kw in (dict(days=6), dict(extra=b"not a log line\n" * 50), dict(extra=line("192.0.2.1", -60 * 24 * 30))):
+        for kw in (dict(days=6), dict(extra=b"not a log line\n" * 50), dict(extra=line("192.0.2.1", -60 * 24 * 30)),
+                   dict(quiet=80), dict(lines=1), dict(unparsed=1), dict(sources=1), dict(log_sha256="0")):
             with self.subTest(**kw), self.assertRaises(B.Stop):
                 self.make(**kw)
             self.assertFalse(os.path.exists(self.d))
         self.make()
         with self.assertRaises(B.Stop):
             self.make()
+
+    def test_compressed_log(self):
+        self.make(zipped=True)
+        self.answer()
+        self.assertEqual(self.score()["verdict"], "PASS")
 
     def test_control_codes_and_odd_requests(self):
         src, n, bad = B.parse([line("192.0.2.1", 0, "GET /\x1b[2J\u202ex HTTP/1.1"), line("192.0.2.1", 1, r"\x16\x03\x01"),
