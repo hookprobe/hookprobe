@@ -43,6 +43,7 @@ import { sourceText, standIn } from '../store/sourceName';
 import { incidentRowSource, incidentSource } from '../store/deviceNames';
 import { devices, devicesFollow, readDevices } from '../store/obsLive';
 import { detections, refetchDetections } from '../store/detectLive';
+import Answer from './Answer';
 import {
   startInvestigateLive, incidents, queueStatus, queueError, queueKnown, acknowledge,
   detail, detailStatus, detailError, fetchIncidentDetail, mitreForRelatedEvents,
@@ -402,7 +403,7 @@ const InvestigateApp: Component = () => {
                           <Show when={standIn(d.device_ip)}>{' '}<span role="note">{NO_HOLD_IPV6}</span></Show>
                         </Show>
                       </div>
-                      <Show when={actMsg()}><div class="inv-id" role="status">{actMsg()}</div></Show>
+                      <Answer text={actMsg()} class="inv-id" style={{ margin: 0 }} />
                       <p class="inv-summary">{d.explanation.why}</p>
                     </div>
 

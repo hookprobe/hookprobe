@@ -31,6 +31,7 @@ import SigningKeyPanel from './SigningKeyPanel';
 import RestartButton from './RestartButton';
 import Icon from './Icon';
 import { Logo } from './LogoMark';
+import Answer from './Answer';
 
 type Step = 'hi' | 'internet' | 'wifi' | 'key' | 'review' | 'launch' | 'done';
 const ORDER: Step[] = ['hi', 'internet', 'wifi', 'key', 'review', 'launch', 'done'];
@@ -240,7 +241,7 @@ const SetupApp: Component = () => {
           <Show when={bundleMode() && otherOwner()}>
             <p class="plan-diff-warn" role="alert" style={{ margin: 0 }}>This device already trusts a different signing key ({anchorView()!.owner_key!.slice(0, 8)}…). Choose "Import a backup" above and give it that key's file.</p>
           </Show>
-          <Show when={enrollMsg()}><p class="pro-sub" role="status" style={{ margin: 0 }}>{enrollMsg()}</p></Show>
+          <Answer text={enrollMsg()} style={{ margin: 0 }} />
           <div class="setup-grow" />
           <button class="hp-btn hp-btn--primary setup-cta" disabled={!keyReady()} onClick={() => go('review')}>Continue</button>
         </Show>

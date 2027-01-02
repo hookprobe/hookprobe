@@ -9,7 +9,7 @@
  * `isolate`: owner key, expires by itself, DHCP/DNS keep working). With no device answering, the
  * sample devices below render under the Sample-data banner.
  */
-import { type Component, For, Show, createMemo, createSignal, onMount } from 'solid-js';
+import { type Component, For, Show, createEffect, createMemo, createSignal, on, onMount } from 'solid-js';
 
 import { devices, refetch as refetchDevices } from '../store/obsLive';
 import { formatTime, type DeviceRow } from '../store/api';
@@ -23,6 +23,7 @@ import Drawer from './Drawer';
 import OwnerChangePlan from './OwnerChangePlan';
 import NewDevicesCard from './NewDevicesCard';
 import ForgetDevice from './ForgetDevice';
+import Answer from './Answer';
 import { ownerRules, refreshOwnerRules, checkLabel } from '../store/ownerRules';
 import { named, NAME_BASIS } from '../store/deviceNames';
 import { traceHref } from '../store/routes';
@@ -115,6 +116,7 @@ const NetworkLive: Component<{ path?: string }> = (props) => {
   const [path, setPath] = createSignal(props.path ?? '/network/zones');
   const [msg, setMsg] = createSignal('');
   const [sel, setSel] = createSignal<string | null>(null);
+  createEffect(on(sel, () => setMsg(''), { defer: true })); // the answer is about the device that was open
   const [moveTo, setMoveTo] = createSignal<string | null>(null);
   const [renaming, setRenaming] = createSignal(false);
   const [newName, setNewName] = createSignal('');
@@ -184,7 +186,6 @@ const NetworkLive: Component<{ path?: string }> = (props) => {
           ]}
         />
         <Show when={!sample()}><NewDevicesCard rows={rows()} nameOf={nameOf} onOpen={setSel} onChanged={() => void refetchDevices()} /></Show>
-        <Show when={msg()}><div class="hp-banner" style={{ margin: 0, border: '1px solid var(--hp-border)' }} role="status">{msg()}</div></Show>
         <p class="l0-card-sub" style={{ margin: 0 }}>Select a device to see it, isolate it for an hour, or check why it is flagged.</p>
 
         <Show when={rows().length > 0} fallback={<p class="l0-muted">No devices have joined yet.</p>}>
@@ -276,6 +277,8 @@ const NetworkLive: Component<{ path?: string }> = (props) => {
           const t = () => tlsFor(d().ip);
           return (
             <>
+              {/* here, not on the page: the page is behind this panel */}
+              <Answer text={msg()} class="l0-card-sub" />
               <div class="dev-facts">
                 <p class="l0-card-sub">Zone<b>{ZONES.find((z) => z.key === zoneOf(d()))?.label}</b>
                   <Show when={BASIS.get(d().policy_basis ?? '')}>{(why) => <span>{why()}</span>}</Show>

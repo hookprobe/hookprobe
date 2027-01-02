@@ -20,6 +20,7 @@ import { NoAnswer } from '../store/actions';
 import { networkView } from '../store/networkLive';
 import { approve, askOwnerKey } from '../store/approve';
 import Icon from './Icon';
+import Answer from './Answer';
 
 const input = { font: 'inherit', 'font-size': '16px', 'min-height': '44px', padding: '0 12px', background: 'var(--hp-surface)', color: 'var(--hp-text-primary)', border: '1px solid var(--hp-border)', 'border-radius': 'var(--hp-radius)', width: '100%', 'box-sizing': 'border-box' } as const;
 const LOSS = 'If you lose both this browser’s key and the backup, getting control back needs physical access to the device: re-flashing its boot card. A factory reset does not change which signing key the device trusts.';
@@ -202,7 +203,7 @@ const SigningKeyPanel: Component<{ compact?: boolean; /** compact, but this key 
         </Show>
         <p class="pcard-note">Passkeys and hardware security keys sign in a format the device does not check yet (ADR 0058), so the key lives in this browser.</p>
       </Show>
-      <Show when={msg()}><p class="pro-sub" role="status" style={{ margin: 0 }}>{msg()}</p></Show>
+      <Answer text={msg()} style={{ margin: 0 }} />
     </div>
   );
 };

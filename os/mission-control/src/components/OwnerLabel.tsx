@@ -11,6 +11,7 @@ import { cap } from '../store/capabilities';
 import { formatTime } from '../store/api';
 import { post } from '../store/actions';
 import { LABEL_CAP, VERDICTS, labelText, parseLabel, reasonText, reasonsFor, type OwnerLabel as Label, type Reason, type Verdict } from '../store/ownerLabel';
+import Answer from './Answer';
 
 interface LabelAnswer { ok: boolean; refused?: string; kept?: string }
 
@@ -69,7 +70,7 @@ const OwnerLabel: Component<{ target: string; label: unknown; compact?: boolean 
           <p style={{ margin: 0 }}>{labelText(stored()!)}</p>
           <span class="prow"><span>{stored()!.at ? `Marked at ${formatTime(stored()!.at)}` : 'Marked (the device had no clock)'}</span><span><button class="hp-btn" onClick={() => setEditing(true)}>Change</button></span></span>
         </Show>
-        <Show when={note()}><p class="pcard-note" role="status">{note()}</p></Show>
+        <Answer text={note()} class="pcard-note" />
       </div>
     </Show>
   );

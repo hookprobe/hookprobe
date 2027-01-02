@@ -7,6 +7,7 @@ import { type Component, For, Show, createSignal, createEffect } from 'solid-js'
 import LiveState from './LiveState';
 import { proposals, proposalStatus, refreshProposals, activeFor, approveProposal, approvedIds } from '../store/proposalLive';
 import { ttlChoices, type Proposal } from '../store/proposal.ts';
+import Answer from './Answer';
 
 const WHY: Record<string, string> = {
   'scan.confirmed.ip': 'This address probed many ports without ever completing a connection: the device\'s own confirmed-scan rule. It is a source address, not a known device, and a scan\'s source can be forged, so the hold is short and ends by itself.',
@@ -68,7 +69,7 @@ const ProposalPanel: Component<{ ip: string; incidentId: string }> = (props) => 
                 }>
                   {(a) => <p class="inv-plan-summary proposal-active" role="status">Active: {a().kind.replace('_', ' ')} {a().target}, ends in {Math.max(1, Math.round(a().expires_in_s / 60))} min.</p>}
                 </Show>
-                <Show when={msg()}><p class="inv-id" role="status">{msg()}</p></Show>
+                <Answer text={msg()} class="inv-id" />
                 <p class="inv-id">Computed here from the device's detections by its fixed rule table. Nothing changes until you approve; a model never proposes or ranks an action.</p>
               </div>
             );
