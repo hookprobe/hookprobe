@@ -195,6 +195,7 @@ fn each_windows_report_is_added_into_the_recordings() {
             detections: 1,
             too_short: 3,
             carriers: 4,
+            passed_over: 7,
             lost: 5,
             set_aside: 6,
             occupied_spans: 0,
@@ -209,7 +210,7 @@ fn each_windows_report_is_added_into_the_recordings() {
         report.event(&window(seq, length, floor), 866_400_000, 400_000);
     }
     assert_eq!((report.windows, report.short_windows, report.floor_db10), (5, 2, Some((280, 310))));
-    assert_eq!((report.bursts, report.unassigned, report.too_short, report.carriers, report.lost, report.set_aside), (60, 10, 15, 20, 25, 30));
+    assert_eq!((report.bursts, report.unassigned, report.too_short, report.carriers, report.lost, report.set_aside, report.passed_over), (60, 10, 15, 20, 25, 30, 35));
     assert_eq!(report.firings, [0; SOURCES]);
 }
 

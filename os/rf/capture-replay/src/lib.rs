@@ -321,6 +321,8 @@ pub struct Report {
     /// Bursts not shown to the rules for their width.
     pub set_aside: u64,
     pub too_short: u64,
+    /// Frames in which the whole band rose, and in which no burst was looked for.
+    pub passed_over: u64,
     pub carriers: u64,
     pub lost: u64,
     /// The lowest and highest mean noise floor any window reported, tenths of a decibel
@@ -463,6 +465,7 @@ impl Report {
                 self.unassigned += w.unassigned as u64;
                 self.set_aside += w.set_aside as u64;
                 self.too_short += w.too_short as u64;
+                self.passed_over += w.passed_over as u64;
                 self.carriers += w.carriers as u64;
                 self.lost += w.lost as u64;
                 let (low, high) = self.floor_db10.unwrap_or((w.floor_db10, w.floor_db10));
