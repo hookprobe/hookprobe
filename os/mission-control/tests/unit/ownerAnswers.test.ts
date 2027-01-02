@@ -63,3 +63,15 @@ test('the list as the kernel writes it (render_answers, #3521)', () => {
   assert.deepEqual(allAnswers([d], [i], answers).map((a) => [a.about, a.rule]), [['detection', 1200113], ['incident', null]], 'both are listed: once each');
   assert.deepEqual(allAnswers([], [], [{ ...answers[0], id: null }]).map((a) => [a.rule, a.what]), [[1200113, '']], 'no longer listed: the rule stays');
 });
+
+test('an older answer has the name of its rule when the device sends it', () => {
+  const k = { about: 'detection', id: null, rule: 115, seen: 1795000000, ...wrong, clock: true };
+  const [named] = allAnswers([], [], [{ ...k, what: 'Resource-exhaustion shed', severity: 3 }]);
+  assert.deepEqual([named.what, named.severity], ['Resource-exhaustion shed', 3]);
+  assert.match(answersCsv([named]), /detection,1200115,Resource-exhaustion shed,3,,/);
+  const [bare] = allAnswers([], [], [k]);
+  assert.deepEqual([bare.rule, bare.what, bare.severity], [1200115, '', null], 'a device that does not send it');
+  // an incident's text could hold an address: nothing of it is taken, whatever the device sends
+  const [i] = allAnswers([], [], [{ ...k, about: 'incident', rule: null, seen: null, what: 'Port scan from 10.0.0.7', severity: 1 }]);
+  assert.deepEqual([i.what, i.severity], ['', null]);
+});

@@ -44,14 +44,15 @@ const labelOf = (row: unknown) => {
 /** heqk's rules are numbered from here in `/api/detections` (HEQK_RULE_BAND, rulecat.rs). `/api/graph/answers` gives the number without it. */
 const RULE_BAND = 1_200_000;
 
-/** One row of `/api/graph/answers`, or null when it is not one. */
+/** One row of `/api/graph/answers`, or null when it is not one. `what` and `severity` are the rule's; a device that does not send them leaves
+ *  the number only, unless a listed detection has the same rule. */
 function keptAnswer(raw: unknown): Answer | null {
   const r = (raw ?? {}) as Record<string, unknown>, label = parseLabel(raw);
   if (!label || (r.about !== 'detection' && r.about !== 'incident')) return null;
-  const rule = r.about === 'detection' ? num(r.rule) : null;
+  const about = r.about, rule = about === 'detection' ? num(r.rule) : null;
   return {
-    about: r.about, rule: rule === null ? null : rule < RULE_BAND ? RULE_BAND + rule : rule, what: '', severity: null, confidence: null,
-    seen: num(r.seen) ?? 0, label, stamp: stampOf(raw),
+    about, rule: rule === null ? null : rule < RULE_BAND ? RULE_BAND + rule : rule, what: about === 'detection' && typeof r.what === 'string' ? parseRuleMsg(r.what).text : '',
+    severity: about === 'detection' ? num(r.severity) : null, confidence: null, seen: num(r.seen) ?? 0, label, stamp: stampOf(raw),
   };
 }
 
@@ -78,7 +79,7 @@ export function allAnswers(detections: DetectionRow[], incidents: IncidentRow[],
       const at = open.findIndex((l) => same(l, k));
       if (at >= 0) { open.splice(at, 1); return []; }
     }
-    return [{ ...k, what: (k.rule !== null && names.get(k.rule)) || '' }];
+    return [{ ...k, what: k.what || (k.rule !== null && names.get(k.rule)) || '' }];
   });
   return [...listed, ...older];
 }
