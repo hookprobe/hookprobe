@@ -38,7 +38,7 @@ An item with V1 and V2 only is reported as "not validated on hardware".
 | M-1 | Two-node exchange of aggregate observations | E-1 | A peer's record enters as declared-by-peer; replays rejected; partition recovery | Unit tests + fuzz: done on the host 2026-12-28 for radio aggregates, without a channel or signature, up to two whole nodes that find what both heard on a made-up link, and what a node keeps across a restart with the records it took, in the order it has to be written, with three peers in the same places, written to no store yet (`os/rf/node-exchange`) | Two QEMU nodes | Two CM5 units | after E-1 |
 | B-1 | Receiver bench, architectures A and B | Phase 0 sign-off; evaluation boards | The seven measurements in the RF document, with setups | — | — | Bench record | after sign-off |
 | B-2 | Unit firmware skeleton (bare-metal Rust, shared `htp-noise`) | ADR 0099 | Handshake and record sealing on the chosen core; code and stack size recorded | Host tests: done 2027-01-02 | Emulated core: done 2027-01-02 on a Cortex-A9, which is not a choice of processor (see the note under this table) | Evaluation board | V3 waits for a processor and a board |
-| B-3 | Bitstream and firmware signing with recovery image | Key decision | Tampered image refused; recovery image boots; rollback refused | Verifier tests | Simulation | Evaluation board | after B-2 |
+| B-3 | Bitstream and firmware signing with recovery image | Key decision | Tampered image refused; recovery image boots; rollback refused | Verifier tests: done 2027-01-02 with TEST keys | Simulation: the choice of image, 2027-01-02, on an emulated core; no image is run (see the note on B-2) | Evaluation board | waits for the key decision and a board |
 | B-4 | Trial: heqk itself on the unit's own processor (owner's decision 2026-12-27; ADR 0099 D4a) | The board chosen; the architecture work in `os/kernel` (a third architecture if the board's cores are 32-bit Arm), which is the kernel owner's | heqk starts on the board's processor without another operating system, completes the `htp-noise` handshake with a node over the board's Ethernet, and sends one record `sensor-ingest` takes; image size, memory and handshake time recorded. A stated result that ends the trial either way | `os/rf` unit-side crates build for `armv7a-none-eabi` (done, build only) | Emulated board, if one models it | The board | kernel owner |
 | H-1 | Rev A schematic edits U1 to U5 | Operator; hardware lead | `validate.py` and `allocation_check.py` still pass | Design checks | — | Gate H4 | after approval |
 
@@ -124,6 +124,10 @@ allowed this bench before accepting ADR 0099 (2027-01-02), and nothing here deci
   [`RF_RECEIVER_FPGA_EXPANSION.md`](../hardware/RF_RECEIVER_FPGA_EXPANSION.md).
 - **Open:** the acceptance says "on the chosen core", and none is chosen. There is no Ethernet, receiver, hardware watchdog,
   source of random numbers, lasting boot counter or update in it. CI does not build it.
+- **For B-3, measured the same day on the same emulated core:** heqk's signature check, with TEST keys. SLH-DSA is
+  affordable there, and hashing the image costs more from about 330 KiB on. A skeleton of the
+  first stage refuses changed images and rollbacks there and falls back to recovery; it runs no image and CI does not build
+  it. B-3 itself waits for the key decision.
 
 **R0-4, U-6, U-3, U-4 and U-5, 2026-12-31: V2 (QEMU) with made-up input, inside the same bench feature; not validated on
 hardware, and nothing live feeds any of them.** `el0-ridtap` runs the `os/rf` libraries and answers with counts.

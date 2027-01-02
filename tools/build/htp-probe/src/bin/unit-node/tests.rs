@@ -169,3 +169,131 @@ fn no_call_is_made_without_random_numbers() {
     // observations went on into the buffer all the while
     assert!(m.unit().buffered() == 64 && m.unit().stats().dropped > 0);
 }
+
+#[test]
+fn the_signed_images_are_taken_and_anything_changed_is_not() {
+    use signed::*;
+    for i in 0..IMAGES {
+        let m = message(i);
+        assert!(ed25519(SIGNED, i, &m) && slhdsa(SIGNED, i, &m), "write it again: unit-node sign FILE");
+        assert!(!ed25519(SIGNED, i, &message(i + 1)) && !slhdsa(SIGNED, i, &message(i + 1)));
+        // one bit of each signature, and of each key
+        let sig = 64 + i * EACH;
+        for (at, ed_holds, slh_holds) in [(sig + 5, false, true), (sig + 64, true, false), (sig + EACH - 1, true, false), (3, false, true), (40, true, false)] {
+            let mut s = *SIGNED;
+            s[at] ^= 1;
+            assert_eq!((ed25519(&s, i, &m), slhdsa(&s, i, &m)), (ed_holds, slh_holds), "byte {at}");
+        }
+    }
+}
+
+#[path = "../../../unit-firmware/src/zynq/scenes.rs"]
+mod scenes;
+
+#[test]
+fn the_first_stage_ends_every_scene_as_it_should() {
+    let (mut wrong, mut all) = (Vec::new(), 0);
+    scenes::play(&mut scenes::Memory::factory(), |name, good| {
+        all += 1;
+        if !good {
+            wrong.push(name);
+        }
+    });
+    assert!(wrong.is_empty(), "{wrong:?}");
+    assert_eq!(all, scenes::SCENES);
+}
+
+mod first_stage {
+    //! What the scenes do not reach: a slot of any bytes, one signature without the other, and a store that fails.
+    use sensor_update::store::{Write, COPY_LEN};
+    use sensor_update::{store, Found, Start, Stored};
+    use unit_firmware::first::*;
+
+    /// Takes a signature whose first byte is 1, so that each half can be refused alone.
+    struct Halves;
+    impl Verifier for Halves {
+        fn holds(&self, _: &[u8; 32], ed: &[u8; 64], slh: &[u8; 7_856]) -> bool {
+            ed[0] == 1 && slh[0] == 1
+        }
+    }
+    fn image(counter: u32, body: usize) -> Vec<u8> {
+        let mut v = vec![0; HEADER + body];
+        v[..4].copy_from_slice(&counter.to_le_bytes());
+        v[4..8].copy_from_slice(&(body as u32).to_le_bytes());
+        (v[8], v[72]) = (1, 1);
+        v
+    }
+
+    #[test]
+    fn a_slot_is_read_only_as_far_as_it_goes() {
+        let good = image(7, 10);
+        assert_eq!(found(&good, &Halves), Found::Verified { version_counter: 7 });
+        for cut in 0..good.len() {
+            assert_eq!(found(&good[..cut], &Halves), Found::Refused, "{cut}");
+        }
+        for len in [0, 11, u32::MAX] {
+            let mut v = good.clone();
+            v[4..8].copy_from_slice(&len.to_le_bytes());
+            assert_eq!(found(&v, &Halves), Found::Refused, "{len}");
+        }
+        for at in [8, 72] {
+            let mut v = good.clone();
+            v[at] = 0;
+            assert_eq!(found(&v, &Halves), Found::Refused);
+        }
+    }
+
+    struct Worn {
+        copies: [[u8; COPY_LEN]; 2],
+        writes: u32,
+        fails: bool,
+    }
+    impl Store for Worn {
+        fn read(&self) -> [[u8; COPY_LEN]; 2] {
+            self.copies
+        }
+        fn write(&mut self, w: &Write) {
+            self.writes += 1;
+            if !self.fails {
+                self.copies[w.copy as usize] = w.bytes;
+            }
+        }
+    }
+    fn worn() -> Worn {
+        let first = store::next(&store::Read::Nothing, &Stored::first(1)).unwrap();
+        Worn { copies: [first.bytes, [0; COPY_LEN]], writes: 0, fails: false }
+    }
+
+    #[test]
+    fn a_state_both_copies_hold_is_not_written_again() {
+        let (mut s, kept) = (worn(), image(1, 5));
+        for writes in [1, 1, 1] {
+            assert_eq!(choose(&mut s, [&kept, &[]], &Halves).start, Start::Slot { slot: 0, version_counter: 1, on_trial: false });
+            assert_eq!(s.writes, writes);
+        }
+    }
+
+    #[test]
+    fn nothing_starts_on_trial_from_a_store_that_does_not_keep_it() {
+        // otherwise a trial would never run out of starts
+        let (mut s, kept, new) = (worn(), image(1, 5), image(2, 5));
+        take(&mut s, 2, 3, |slot| slot == 1).unwrap();
+        s.fails = true;
+        assert_eq!(choose(&mut s, [&kept, &new], &Halves).start, Start::Recovery);
+        assert_eq!(confirm(&mut s, Start::Slot { slot: 1, version_counter: 2, on_trial: true }, true, true), None);
+        assert_eq!(give_up(&mut s, Start::Slot { slot: 1, version_counter: 2, on_trial: true }), None);
+    }
+
+    #[test]
+    fn no_byte_is_written_before_the_slot_is_marked_and_a_failed_write_is_no_trial() {
+        let mut s = Worn { fails: true, ..worn() };
+        assert_eq!(take(&mut s, 2, 3, |_| panic!("written")), Err(Refused::Store));
+        s.fails = false;
+        assert_eq!(take(&mut s, 2, 3, |_| false), Err(Refused::Write));
+        assert_eq!(take(&mut s, 2, 0, |_| true), Err(Refused::NoStarts));
+        let (kept, new) = (image(1, 5), image(2, 5));
+        assert_eq!(choose(&mut s, [&kept, &new], &Halves).start, Start::Slot { slot: 0, version_counter: 1, on_trial: false });
+        // never kept and never staged: not started when the kept one is gone
+        assert_eq!(choose(&mut s, [&[], &new], &Halves).start, Start::Recovery);
+    }
+}
