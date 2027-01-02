@@ -188,12 +188,18 @@ pub struct Door {
     seats: [Option<Seat>; PEOPLE],
     /// When somebody was last recorded who found no seat.
     full: Option<u64>,
+    missed: u64,
 }
 
 impl Door {
     /// `source`: the number under which its records come in; nobody else writes under it. `start`: the device's start number.
     pub const fn new(policy: Policy, source: u8, start: u32) -> Door {
-        Door { policy, source, start, seq: 0, seats: [None; PEOPLE], full: None }
+        Door { policy, source, start, seq: 0, seats: [None; PEOPLE], full: None, missed: 0 }
+    }
+
+    /// Refusals since the start whose record found no room. Whoever shows the device's state shows them too.
+    pub const fn missed(&self) -> u64 {
+        self.missed
     }
 
     /// May this person ask this? With a right the record is in `intake`. `sources`: those that write for this tenant only, as in [`Right::new`]. `gone`: the
@@ -256,9 +262,14 @@ impl Door {
             from: seconds(what.from / 1000),
             to: seconds(what.to.div_ceil(1000)),
         };
+        let writer = Writer::new(self.source, who.tenant, true, &[Kind::Question]);
+        // its records are of several tenants. A loss does not say of whom it was, so there must never be one (`hsde_store::keeper::Trouble::Stranger`)
+        if !intake.room(&writer, Kind::Question, 0) {
+            self.missed = self.missed.saturating_add(u64::from(outcome != Outcome::Allowed));
+            return false;
+        }
         self.seq += 1;
         let event = Event { kind: Kind::Question, schema: 1, clock: when.clock, start: self.start, seq: self.seq, occurred: when.occurred, device: 0, body: record.body() };
-        let writer = Writer::new(self.source, who.tenant, true, &[Kind::Question]);
         intake.take(&writer, &event.write(), when.now) == Taken::Kept
     }
 }

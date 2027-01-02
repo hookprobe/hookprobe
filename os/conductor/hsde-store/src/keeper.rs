@@ -265,6 +265,11 @@ impl<'t> Keeper<'t> {
         self.maybe.is_some()
     }
 
+    /// The same with what another keeper of this run knew of the clock, when the catalogue had to be opened again.
+    pub fn after(self, before: &Keeper) -> Keeper<'t> {
+        Keeper { sure: before.sure, maybe: before.maybe, ..self }
+    }
+
     /// The owner says that this time is right.
     pub fn confirm(&mut self, up: u64, wall: u64) {
         (self.sure, self.maybe) = (Some(Hand { up, wall }), None);

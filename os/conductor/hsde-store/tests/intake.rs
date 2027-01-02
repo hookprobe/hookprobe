@@ -41,6 +41,33 @@ fn a_record_written_by_hand() {
     assert_eq!(Event::read(&b), None, "a clock without a time");
 }
 
+/// Whoever asks for room first never causes a loss, and is told the same as an event would be.
+#[test]
+fn room_is_what_an_event_would_find() {
+    let mut i = Box::new(Intake::<16>::new());
+    let (mut yes, mut nay) = (0, 0);
+    let mut seq = 0;
+    for n in 0..200u32 {
+        let (device, kind) = (n * n % 7, if n % 3 == 0 { Kind::Flow } else { Kind::Name });
+        let w = Writer::new(1, 1, true, &[Kind::Flow, Kind::Name]);
+        let e = Event { kind, schema: 1, clock: Clock::Network, start: 1, seq: seq + 1, occurred: 5, device, body: [0; BODY] };
+        if i.room(&w, kind, device) {
+            (seq, yes) = (seq + 1, yes + 1);
+            assert_eq!(i.take(&w, &e.write(), 1), Taken::Kept);
+        } else {
+            nay += 1;
+            // the last one shows that it was right
+            if n > 180 {
+                assert!(matches!(i.take(&w, &e.write(), 1), Taken::Lost(_)));
+                break;
+            }
+        }
+    }
+    assert!(yes > 10 && nay > 10);
+    assert!(!i.room(&Writer::new(1, 1, true, &[Kind::Flow]), Kind::Action, 9) && !i.room(&Writer::new(SOURCES as u8, 1, true, &Kind::ALL), Kind::Action, 9));
+    assert!(i.room(&Writer::new(1, 1, true, &Kind::ALL), Kind::Action, 9));
+}
+
 #[test]
 fn a_flood_of_one_kind_takes_no_room_from_an_alert() {
     let mut i = Intake::<8>::new();
