@@ -936,11 +936,10 @@ The overflow checks cost about 5 % in the sweep and nothing that can be seen in 
   others' edges are still all there, and the answers say that something has gone. **The table of place numbers is in it:** every event has
   numbers only, a scanner gets 1,024 new ones a day, and erasing a device to the end is in it too (A6.3). Not in it: the kernel's feed, a disk, encryption.
 
-**A server on the internet is another case (K-NIR's view, 2026-12-30, not decided).** The yes is about the device at the customer's site. There the graph starts at a device of
+**A server on the internet is another case.** The yes is about the device at the customer's site. There the graph starts at a device of
 the home, and the source of an event has to hold a lease. On a server the sources are strangers without limit: one scanner would fill the tables, and `explain` has no device
-to start from. So no incoming connection goes into the graph there. Two smaller things would fit: the server's **own** outgoing connections, and who signed in from
-which outside address (A5, built). An outside source in HSDE needs a limit of its own first: the number table (A6.3) charges a place to a device of the home, and would
-charge all strangers to one.
+to start from. So a server gets a graph of its own, without any incoming connection: **Amendment A8.** An outside source in HSDE needs a limit of its own first: the number
+table (A6.3) charges a place to a device of the home, and would charge all strangers to one.
 
 ### A6.4 · What is kept, and for how long (operator, 2026-12-29)
 
@@ -985,6 +984,84 @@ over device-to-device mesh.
 2. HSDE holds the graph's events and answers A6.3. The Conductor's, with HomePods for the feed.
 3. The feed starts its clock at 8 days and refills. HomePods'.
 4. Proof: QEMU, traffic, restart, the same walk. Then the CM5, on the operator's word.
+
+## Amendment A8 — the graph of a server on the internet (design, graph side and tests started on the operator's yes, 2027-01-02; in no image)
+
+**What the operator said yes to:** the design, the graph side and its tests on a build machine. Not the kernel's side, and not an image: that needs a yes of its own.
+A7 was withdrawn (A6.3b), so its number stays unused. The machine is the one of [ADR 0097](0097-root-secret-of-a-cloud-machine.md).
+
+### A8.1 · Two questions, and no visitor
+
+| Question | Why it is worth a place |
+|---|---|
+| **What did my server connect to by itself?** | A server that was taken over has to call somebody: for its orders, for more tools, to hand over data, to attack others |
+| **Who signed in, and from where?** | The other way in. Built for the home (A5) and used here as it is |
+
+**Visitors are not recorded.** There is no command that takes an incoming connection, so none can be sent by mistake. A scan of the whole machine leaves no record, and no personal data
+of a visitor is kept. The addresses of those who sign in, or try to, are kept as numbers for 7 days, as at home.
+
+### A8.2 · Nothing is learned, because the machine knows its reasons
+
+Read in the kernel's source on 2027-01-02, for a cloud machine as it is built today (`cloud,mcserve,wpa3,visitors`): Mission Control's node (`mcserve.rs`) is the only one that sends, and it begins these and no others.
+The start-up tests that ask for an address and a name come after the point where such a build begins to serve, so they never run there. Not watched on a real machine yet.
+
+| What | To | Behind it |
+|---|---|---|
+| The time (SNTP) | UDP 123 of the router, then two fixed public addresses | A part of heqk |
+| The owner's alert hook | TCP, the one address and port that the owner set | A setting |
+| Its own address (DHCP) | UDP 67 | A part of heqk |
+
+It asks no DNS, fetches no update and renews no list by itself, and an installed program has no right to the outside (ADR 0095). So each permitted destination is known before it is used. That gives
+a much sharper question than at home:
+
+1. **A declaration comes first** (class `Declared`): one address, one port, one protocol, what it is for, and for a setting also the session that made it and where that one had signed in.
+   There is no "any address" and no "any port".
+2. **Every connection the machine begins is a start** (`Observed`). If a declaration in force names exactly its place, it is *expected*. If not, it is **odd**, from the first one on. No training, no threshold.
+3. **Both questions meet there.** A thief who signs in and sets the alert hook to an address of their own makes an *expected* connection. But the record names the session and the address behind the setting, and A5 says what else that
+   session did.
+
+**Odd is not "attack".** It says that no setting and no part of heqk had named this place. The first explanation is a new part of heqk that nobody declared, and that is a fault to mend, too.
+
+### A8.3 · Rules of the table
+
+- **Expected and odd starts have places of their own** (64 each), so neither pushes out the other.
+- **The first 32 odd ones stay** for the window. Whoever takes over a server cannot push out how it began by making noise after it. What the other 32 places lose is counted.
+- **From the fifth odd port at one address on, they share one record** ("several ports").
+- **When there is no place for a declaration** (32), what it would have allowed is shown as odd. Too much is shown then, never too little. One in force is never pushed out.
+- **A setting that ended stays readable** for 7 days, with its end. From its end on a start to that place is odd.
+- It observes. It blocks nothing and raises no alert (ADR 0023, D10).
+
+### A8.4 · What counts as a start
+
+`neuro_core::outstart` reads the frame at the last place before the network card, so that no part of heqk can send past it. A TCP SYN without ACK, any UDP, an echo request, and any other protocol
+inside IP count. Answers do not. **A frame that cannot be read is not passed over:** it counts as odd, "not readable".
+
+UDP counts always because a cloud machine as built today answers nobody over UDP. **HTTP/3, the storage service or HTP would end that** (`storsvc` and `htplive` send from the same loop and are in no cloud build): then this rule
+has to change first, or whoever is answered would get in as a start.
+
+### A8.5 · Limits, in plain words
+
+- **Who takes over the kernel can also keep it from telling.** This sees a program, a server process or a setting that was turned against the owner. It does not see a kernel that lies. The record of
+  the cloud's own network (flow logs) stands outside the machine and does.
+- **Data that leaves inside an answer to a visitor is not seen.** The machine did not begin that connection.
+- **Somebody who uses only permitted places is not odd:** the session behind the setting is all there is to see.
+- **Behind a proxy a sign-in comes from the proxy's address.** Then "from where" says little, until the kernel believes the proxy's header (ADR 0097 A2).
+- **Mission Control has to say "tried to connect".** A start is no proof that anybody answered.
+- It is in memory only and begins empty after a restart. Keeping it in HSDE falls under A6.4 and its conditions.
+
+### A8.6 · State, and whose turn it is
+
+| Step | Whose | State |
+|---|---|---|
+| 1. The table, the reader of frames, the commands (`outtab`, `outstart`, `srvgraph`, proposed version 0) | K-NIR | **Done 2027-01-02**, host only |
+| 2. Is the list in A8.2 whole, also for the other ways a frame can leave? Agree the format | Kernel | Open |
+| 3. A place for it (24 KiB at most, a fortieth of the home's) and the feed, behind a feature of its own | Kernel | Needs the operator's yes |
+| 4. "What your server connected to" in Mission Control | K-NIR | After 3 |
+| 5. In an image | Operator | A separate decision |
+
+**Proof of step 1** (`neuro-core/tests/srvgraph.rs`, overflow checks on, made-up traffic): a week with only the clock and the alert hook shows nothing odd; 200,000 answers to strangers leave no record; a first
+connection to an unknown place is there at once, and still there after 100,000 other addresses and 65,535 ports; 100,000 refused sign-ins push out neither a session nor a start; 300,000 damaged frames and as many
+random commands stop nothing. 25 faults were planted one at a time, and a test noticed each. **Not shown:** anything on a real machine, and no time was measured.
 
 ## State of the work against D10's gates (2026-12-20)
 
