@@ -166,8 +166,9 @@ pub fn classify(mac: &[u8; 6], host: &[u8], vendor_class: &[u8], prl: &[u8]) -> 
             return mk(fpdb::OUI_DEV[i].1, "pinned-oui");
         }
     }
-    // 2. exact option-55 fingerprint
-    if !key.is_empty() {
+    // 2. exact option-55 fingerprint. Not when BusyBox's small DHCP program says that it is the one asking: the list is that
+    //    program's then, and cameras, plugs and speakers of every maker send the same one
+    if !key.is_empty() && !vendor_class.starts_with(b"udhcp") {
         if let Ok(i) = fpdb::OPT55.binary_search_by(|e| e.0.as_bytes().cmp(key)) {
             let f = fpdb::OPT55[i].1;
             if f.4 >= 75 {
@@ -228,13 +229,21 @@ pub fn selftest() -> bool {
     let host = r.source == "hostname" && r.category == "tv" && r.vendor == "Roku";
     let anon = classify(&[0x02, 9, 9, 9, 9, 9], b"", b"", &[1, 3, 6]);
     let honest = anon.identity_basis == "none" && anon.vendor.is_empty();
+    // a list that belongs to a DHCP program names no product: BusyBox's with its vendor class, dhclient's always. The same list
+    // without that class still does, and the hostname of such a device still counts
+    let bb = [1u8, 3, 6, 12, 15, 28, 42];
+    let m = [0x02, 7, 7, 7, 7, 7];
+    let (small, plain, named) = (classify(&m, b"", b"udhcp 1.24.1", &bb), classify(&m, b"", b"", &bb), classify(&m, b"shelly-1", b"udhcp 1.24.1", &bb));
+    let dhc = classify(&m, b"", b"", &[1, 28, 2, 3, 15, 6, 12]);
+    let program = small.model.is_empty() && small.category.is_empty() && small.os == "embedded Linux" && plain.source == "option-55"
+        && named.source == "hostname" && named.category == "iot" && dhc.model.is_empty() && dhc.os == "Linux";
     // a real vendor OUI (first entry of the table, made non-random)
     let (o, _) = fpdb::OUI[0];
     let ov = !oui_vendor(&[o[0], o[1], o[2], 0, 0, 1]).is_empty();
-    let pass = sorted && exact && linked && win && host && honest && ov;
+    let pass = sorted && exact && linked && win && host && honest && ov && program;
     arch_aarch64::_print(format_args!(
-        " [P-devid] {} — device identification (legacy Fingerbank tables: {} option-55 fingerprints, {} OUIs, {} pinned OUIs): tables sorted={} exact option-55 -> '{}'={} private-MAC rotation linked (hostname+opt55)={} Windows by vendor class={} hostname rule (Roku TV)={} unknown device stays unknown={} OUI vendor={}\n",
-        if pass { "PASS" } else { "FAIL" }, fpdb::OPT55.len(), fpdb::OUI.len(), fpdb::OUI_DEV.len(), sorted, a.model, exact, linked, win, host, honest, ov
+        " [P-devid] {} — device identification (legacy Fingerbank tables: {} option-55 fingerprints, {} OUIs, {} pinned OUIs): tables sorted={} exact option-55 -> '{}'={} private-MAC rotation linked (hostname+opt55)={} Windows by vendor class={} hostname rule (Roku TV)={} unknown device stays unknown={} OUI vendor={} a DHCP program's own list names no product={}\n",
+        if pass { "PASS" } else { "FAIL" }, fpdb::OPT55.len(), fpdb::OUI.len(), fpdb::OUI_DEV.len(), sorted, a.model, exact, linked, win, host, honest, ov, program
     ));
     pass
 }

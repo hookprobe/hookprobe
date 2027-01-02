@@ -46,11 +46,15 @@ def norm_prl(k):
     return ','.join(str(int(p)) for p in parts)
 
 
+# A list that a DHCP program sends by default names no product. ISC dhclient's own default (dhclient.conf(5) of 4.1): a speaker sent it too.
+# What BusyBox's udhcpc sends stays in the table and yields at run time: that program names itself in the vendor class (`devid.rs`).
+NO_PRODUCT = {'1,28,2,3,15,6,12'}
+
 opt55 = {}
 for name in ORDER:
     for k, v in lit.get(name, {}).items():
         p = norm_prl(k)
-        if p is None or not isinstance(v, dict):
+        if p is None or p in NO_PRODUCT or not isinstance(v, dict):
             continue
         opt55[p] = (clean(v.get('name')), clean(v.get('vendor')), clean(v.get('category'), 24), clean(v.get('os'), 24),
                     int(round(float(v.get('confidence', 0.5)) * 100)))
