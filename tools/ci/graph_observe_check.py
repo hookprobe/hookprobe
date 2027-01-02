@@ -32,7 +32,8 @@ OUT = {
     "graphhost": ("clock::freq", "clock::ticks", "mcstate::JsonBuf"),
     # a server on the internet (A8, a test build): frames that left and what is allowed go in, the owner's page comes out. It reads where the
     # owner's alert hook points, and never whether an alert goes there
-    "srvgraph": ("alerthook::get", "clock::freq", "clock::ticks", "mcstate::JsonBuf", "mcstate::McState", "mcstate::NTP_FLOOR_UNIX"),
+    "srvgraph": ("alerthook::get", "clock::freq", "clock::ticks", "mcstate::JsonBuf", "mcstate::McState", "mcstate::NTP_FLOOR_UNIX",
+                 "srckey::fnv"),   # a hash under the key of this start: an address becomes a number. It reads and writes nothing
     # "Was this right?": the owner's request is checked, and the answer is kept in the owner journal. `actions::rate_ok` only counts requests
     "graphlabel": ("actionapi::Ctx", "actionapi::origin_ok", "actions::rate_ok", "clock::freq", "clock::ticks", "httpreq::form_get", "mcstate::JsonBuf",
                    "mcauth::csrf_ok", "mcauth::session_tag", "mcstate::McState", "mcstate::NTP_FLOOR_UNIX",
