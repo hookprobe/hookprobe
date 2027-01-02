@@ -67,6 +67,12 @@ the chain be run end to end on one machine.
   between that record and the moment asked for, plus one frame of the unit's spectrum. A
   window in which no record had a set clock has no estimate and no bound. A rule still
   fires in it: what a rule finds does not rest on common time.
+- **Time without a date** (`on_node_time`, ADR 0101 D6). A node that does not know the date
+  hands its units its own clock, and `Path` and `compare::Compare` then line them up on
+  that. A record on the other kind of clock counts as one without a time; the two are never mixed. In a
+  simulation of two units and a node with three oscillators as wrong as they may be, what both
+  heard at once was never put in an order, what one heard a second later always came later, and no
+  stamp was outside its bound, over a restart of the node too.
 
 - **What did not arrive.** Each window and each firing says how many record numbers were
   passed over around it, and whether the unit had said it dropped observations made in a

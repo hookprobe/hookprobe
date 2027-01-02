@@ -62,9 +62,9 @@
 //! | 8 | 4 | Boot counter |
 //! | 12 | 8 | Sequence number within the boot |
 //! | 20 | 8 | The unit's monotonic time, microseconds |
-//! | 28 | 8 | The unit's estimate of common time, microseconds; zero with source 0 |
+//! | 28 | 8 | The unit's estimate of common time, or with source 6 of the node's monotonic time, microseconds; zero with source 0 |
 //! | 36 | 4 | Time uncertainty, microseconds; all ones is "no bound", required with source 0 |
-//! | 40 | 1 | Synchronisation source: 0 none, 1 RTC, 2 SNTP, 3 PTP, 4 GNSS |
+//! | 40 | 1 | Synchronisation source: 0 none, 1 RTC, 2 SNTP, 3 PTP, 4 GNSS, 5 the owner, 6 the node's own clock |
 //! | 41 | 1 | Reserved, zero |
 //! | 42 | 2 | Body length |
 //!
@@ -281,7 +281,8 @@ fn health_mask() -> OpSet {
 // Records
 // ---------------------------------------------------------------------------------
 
-/// Where the unit's clock was last set from. The list is ADR draft `evidence-time` D1's.
+/// Where the unit's clock was last set from. The list is ADR 0101 D1's, with the
+/// node of D6.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TimeSource {
     None,
@@ -289,6 +290,11 @@ pub enum TimeSource {
     Sntp,
     Ptp,
     Gnss,
+    Owner,
+    /// The monotonic clock of the unit's own node, in the node's start that opened the
+    /// present channel. It is no date. [`Op::ClockUnsynchronised`] then says whether the
+    /// unit knows **that** clock; whether the node knows the date is the node's matter.
+    Node,
 }
 
 /// The time fields of a record, as the unit stated them.
@@ -667,6 +673,8 @@ pub fn decode(bytes: &[u8]) -> Result<Record<'_>, Refusal> {
         2 => TimeSource::Sntp,
         3 => TimeSource::Ptp,
         4 => TimeSource::Gnss,
+        5 => TimeSource::Owner,
+        6 => TimeSource::Node,
         _ => return Err(Refusal::Malformed(Field::Time)),
     };
     // A clock that was never set states no time and no bound.
@@ -886,6 +894,8 @@ pub fn encode(record: &Record<'_>, out: &mut [u8]) -> Option<usize> {
         TimeSource::Sntp => 2,
         TimeSource::Ptp => 3,
         TimeSource::Gnss => 4,
+        TimeSource::Owner => 5,
+        TimeSource::Node => 6,
     };
     let len = {
         let mut w = Out { buf: &mut *out, at: 0 };

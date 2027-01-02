@@ -101,7 +101,7 @@ impl Window {
     /// In common time, as the node that measured it estimates it. `None` if it has none.
     pub const fn common(s: &Summary) -> Option<Window> {
         match s.source {
-            TimeSource::None => None,
+            TimeSource::None | TimeSource::Node | TimeSource::Owner => None,
             _ => Some(Window { start_us: s.start_us, within_us: s.uncertainty_us as u64, length_us: s.window_us }),
         }
     }

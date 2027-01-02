@@ -71,6 +71,8 @@ struct Channel {
     unit: u32,
     /// Records taken over it.
     taken: u32,
+    /// The node's own clock began when it was opened, as if the node had started again.
+    since_us: u64,
 }
 
 struct Node {
@@ -88,6 +90,8 @@ struct Node {
     boots: Vec<(u32, Reason)>,
     /// A stated time that did not hold the node's own.
     wrong_times: u32,
+    /// How many stated the node's own clock.
+    node_times: u32,
     /// The image on offer: its version counter, its bytes and what the offer says of them.
     image: (u32, Vec<u8>, [u8; 32]),
     /// It is offered with the next record, and not in its turn.
@@ -119,6 +123,7 @@ impl Node {
             not_opened: 0,
             boots: Vec::new(),
             wrong_times: 0,
+            node_times: 0,
             image: (0, Vec::new(), [0; 32]),
             offer_now: false,
             next: None,
@@ -135,7 +140,7 @@ impl Node {
                 self.parts_of = from;
             }
             if let Ok(Some(_)) = self.parts.feed(part) {
-                self.called(from, &mut out);
+                self.called(from, now_us, &mut out);
                 self.parts.reset();
             }
         } else {
@@ -144,7 +149,7 @@ impl Node {
         out
     }
 
-    fn called(&mut self, from: u32, out: &mut Vec<Vec<u8>>) {
+    fn called(&mut self, from: u32, now_us: u64, out: &mut Vec<Vec<u8>>) {
         self.calls += 1;
         match self.scene {
             Scene::Away => return self.scene = Scene::Here,
@@ -165,7 +170,7 @@ impl Node {
             });
         }
         let rx = session.recv.into_record_rx();
-        self.channel = Some(Channel { tx: RecordTx::new(session.send, 0, RekeyPolicy::DEFAULT), rx, own, unit: from, taken: 0 });
+        self.channel = Some(Channel { tx: RecordTx::new(session.send, 0, RekeyPolicy::DEFAULT), rx, own, unit: from, taken: 0, since_us: now_us });
     }
 
     fn record(&mut self, d: &[u8], now_us: u64, out: &mut Vec<Vec<u8>>) {
@@ -188,8 +193,12 @@ impl Node {
         let Verdict::Accepted(a) = self.table.on_record(0, &plain[..n], now_us) else { return };
         c.taken += 1;
         let (taken, header) = (c.taken, a.record.header);
+        // a second more, since the node's own time is never zero
+        let own_us = now_us - c.since_us + 1_000_000;
         if let (Some(wall), Some(within)) = (header.time.wall_us, header.time.uncertainty_us) {
-            self.wrong_times += (wall.abs_diff(WALL_US + now_us) > within as u64) as u32;
+            let own = header.time.source == TimeSource::Node;
+            self.node_times += own as u32;
+            self.wrong_times += (wall.abs_diff(if own { own_us } else { WALL_US + now_us }) > within as u64) as u32;
         }
         let boot = header.boot;
         let mut order = None;
@@ -206,7 +215,12 @@ impl Node {
                 }
             }
             Body::Heartbeat(_) => {
-                order = Some(Order::Time { echo_seq: header.seq, wall_us: WALL_US + now_us, uncertainty_us: 1_000, source: TimeSource::Sntp })
+                // a node that knows the date while it updates a unit, and one that does not otherwise
+                let (wall_us, uncertainty_us, source) = match self.scene {
+                    Scene::Updating => (WALL_US + now_us, 1_000, TimeSource::Sntp),
+                    _ => (own_us, 1_000, TimeSource::Node),
+                };
+                order = Some(Order::Time { echo_seq: header.seq, wall_us, uncertainty_us, source })
             }
             Body::Update(u) => {
                 self.updates.push((u.state, u.version_counter));

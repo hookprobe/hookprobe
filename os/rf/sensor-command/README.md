@@ -18,7 +18,7 @@ in `sensor-ingest` is. No unit exists.
 | Request self-test | Nothing |
 | Offer an update image | A version counter, a length and a measurement |
 | Restart | Nothing |
-| Time synchronisation | The node's time with its bound and source, and the number of the unit's record it answers |
+| Time synchronisation | The node's time with its bound and source (a date, or for a node without one its own monotonic clock), and the number of the unit's record it answers |
 
 ## What is here
 

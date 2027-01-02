@@ -62,9 +62,9 @@ mod on_air;
 pub use on_air::{OnAirCompared, OtherOnAir, Seen, SPANS_KEPT};
 
 use crate::reception::Change;
-use crate::{drift_over, Dropped, Event, Gaps, Stamp, WindowRef, WindowSummary};
+use crate::{drift_over, Dropped, Event, Gaps, Scale, Stamp, WindowRef, WindowSummary};
 use rf_evidence::RuleRef;
-use sensor_ingest::{Accepted, Body};
+use sensor_ingest::{Accepted, Body, TimeSource};
 
 /// Firings kept for one window. A window with more has the rest counted and not compared.
 pub const MAX_FIRINGS: usize = 4;
@@ -166,6 +166,11 @@ pub struct Stats {
     pub on_air_compared: u64,
     /// Such firings whose span had to make room before they were compared.
     pub on_air_not_compared: u64,
+}
+
+/// When a moment can have been, on the clock the sensors are lined up by.
+fn on_scale(stamp: &Stamp, scale: Scale) -> Option<evidence_time::Interval> {
+    stamp.interval().filter(|_| stamp.source.scale() == Some(scale))
 }
 
 /// A stretch of common time whose ends are each known to within a bound.
@@ -286,6 +291,7 @@ struct Sensor<const W: usize> {
 #[derive(Debug, Clone)]
 pub struct Compare<const S: usize, const W: usize> {
     cfg: Config,
+    scale: Scale,
     sensors: [Sensor<W>; S],
     stats: Stats,
 }
@@ -316,7 +322,16 @@ impl<const S: usize, const W: usize> Compare<S, W> {
             spans_forgotten_until: 0,
             measures: false,
         });
-        Some(Compare { cfg, sensors, stats: Stats::default() })
+        Some(Compare { cfg, scale: Scale::Common, sensors, stats: Stats::default() })
+    }
+
+    /// To line the sensors up on their node's own clock and not on common time, with paths
+    /// that are on it too ([`crate::Path::on_node_time`]). Times handed to [`Compare::tick`]
+    /// are then that clock's. Nothing here mixes the two: a time on the other one counts as
+    /// none.
+    pub fn on_node_time(mut self) -> Self {
+        self.scale = Scale::Node;
+        self
     }
 
     pub fn stats(&self) -> Stats {
@@ -333,7 +348,7 @@ impl<const S: usize, const W: usize> Compare<S, W> {
         let h = accepted.record.header;
         // the reader gives a wall time exactly when the unit named a source for it
         let when = match (h.time.wall_us, h.time.uncertainty_us) {
-            (Some(wall), Some(bound)) => Some((wall.saturating_sub(bound as u64), wall.saturating_add(bound as u64))),
+            (Some(wall), Some(bound)) if (h.time.source == TimeSource::Node) == (self.scale == Scale::Node) => Some((wall.saturating_sub(bound as u64), wall.saturating_add(bound as u64))),
             _ => None,
         };
         s.timed |= when.is_some();
@@ -376,7 +391,7 @@ impl<const S: usize, const W: usize> Compare<S, W> {
             Change::Degraded(d) => {
                 let (low_hz, high_hz) = band(&d.range);
                 // with no bound on when it began, it is taken to have stood from the start
-                let from = d.since.interval().map_or(0, |i| i.earliest_us);
+                let from = on_scale(&d.since, self.scale).map_or(0, |i| i.earliest_us);
                 let entry = Degraded { low_hz, high_hz, from, until: None };
                 // a place that is free, else one whose stretch is over, the oldest first
                 let place = s.degraded.iter().position(|e| e.is_none()).or_else(|| {
@@ -397,7 +412,7 @@ impl<const S: usize, const W: usize> Compare<S, W> {
             Change::Restored(r) => {
                 let (low_hz, high_hz) = band(&r.range);
                 // with no bound on when it ended, it is taken to stand
-                let until = r.since.interval().map(|i| i.latest_us);
+                let until = on_scale(&r.since, self.scale).map(|i| i.latest_us);
                 for e in s.degraded.iter_mut().flatten().filter(|e| e.until.is_none() && (e.low_hz, e.high_hz) == (low_hz, high_hz)) {
                     e.until = until;
                 }
@@ -444,7 +459,7 @@ impl<const S: usize, const W: usize> Compare<S, W> {
             s.forgotten_until = s.forgotten_until.max(old.stretch.map_or(u64::MAX, |x| x.latest_end));
         }
         let said = core::mem::replace(&mut s.pending, [None; MAX_FIRINGS]);
-        let stretch = Stretch::of(&w.stamp, w.window.length_us as u64, self.cfg.drift_ppm);
+        let stretch = Stretch::of(&w.stamp, w.window.length_us as u64, self.cfg.drift_ppm).filter(|_| w.stamp.source.scale() == Some(self.scale));
         s.windows[at] = Some(Heard { boot: w.boot, window: w.window, stamp: w.stamp, stretch, gaps: w.gaps, said, done: said.iter().all(|x| x.is_none()) });
         s.next_window = (at + 1) % W;
         // with no common time there is nothing to wait for
@@ -455,7 +470,7 @@ impl<const S: usize, const W: usize> Compare<S, W> {
 
     fn dropped(&mut self, sensor: usize, d: &Dropped) {
         let s = &mut self.sensors[sensor];
-        let Some(until) = d.stamp.interval() else {
+        let Some(until) = on_scale(&d.stamp, self.scale) else {
             self.stats.unplaced += 1;
             return;
         };

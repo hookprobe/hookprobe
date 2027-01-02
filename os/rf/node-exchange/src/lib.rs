@@ -177,6 +177,11 @@ impl Summary {
             return Err(Field::Window);
         }
         let ends = |start_us: u64| start_us.checked_add(self.window_us as u64).is_some();
+        // a node's own clock means nothing to another node, and a date somebody typed in is
+        // good to minutes: neither lines two nodes' windows up, so the summary has no source
+        if matches!(self.source, TimeSource::Node | TimeSource::Owner) {
+            return Err(Field::Time);
+        }
         if self.source == TimeSource::None && (self.start_us, self.uncertainty_us) != (0, 0) || !ends(self.start_us) || !ends(self.steady_us) {
             return Err(Field::Time);
         }
@@ -257,6 +262,9 @@ pub fn encode(head: &Head, s: &Summary) -> [u8; RECORD_LEN] {
         TimeSource::Sntp => 2,
         TimeSource::Ptp => 3,
         TimeSource::Gnss => 4,
+        // [`Summary::check`] refuses them, and so does the reader
+        TimeSource::Owner => 5,
+        TimeSource::Node => 6,
     };
     put(&mut out, 58, a.to_le_bytes());
     put(&mut out, 60, b.to_le_bytes());

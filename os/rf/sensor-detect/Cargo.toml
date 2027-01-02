@@ -34,6 +34,7 @@ channel-occupancy = { path = "../channel-occupancy" }
 [dev-dependencies]
 # the other end, for the tests that run a simulated unit against the node
 sensor-unit = { path = "../sensor-unit" }
+sensor-command = { path = "../sensor-command" }
 # the stage after this one, to show the chain ends in a hypothesis
 rf-correlate = { path = "../rf-correlate" }
 # the tally of a slice's time on air, to show a slice's share crossing the link

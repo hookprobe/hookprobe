@@ -80,7 +80,7 @@ fn every_listed_value_reads_back_as_itself_under_its_own_number() {
         }
     }
     let beat = Body::Heartbeat(Heartbeat { dropped: 1, buffered: 2 });
-    for (n, source) in [TimeSource::Rtc, TimeSource::Sntp, TimeSource::Ptp, TimeSource::Gnss].into_iter().enumerate() {
+    for (n, source) in [TimeSource::Rtc, TimeSource::Sntp, TimeSource::Ptp, TimeSource::Gnss, TimeSource::Owner, TimeSource::Node].into_iter().enumerate() {
         let time = UnitTime { source, ..header(1).time };
         there_and_back(Header { time, ..header(1) }, beat, 40, n as u8 + 1);
     }
@@ -204,7 +204,7 @@ fn each_bad_field_is_named() {
     assert_eq!(at(beat, 2, 0), Err(Refusal::UnknownType { kind: 0 }));
     assert_eq!(at(beat, 2, 6), Err(Refusal::UnknownType { kind: 6 }));
     assert_eq!(at(beat, 3, 1), Err(Refusal::Malformed(Field::Reserved)));
-    assert_eq!(at(beat, 40, 5), Err(Refusal::Malformed(Field::Time)), "a source not in the list");
+    assert_eq!(at(beat, 40, 7), Err(Refusal::Malformed(Field::Time)), "a source not in the list");
     assert_eq!(at(beat, 40, 0), Err(Refusal::Malformed(Field::Time)), "no source, yet a time and a bound");
     assert_eq!(at(beat, 41, 1), Err(Refusal::Malformed(Field::Reserved)));
     assert_eq!(at(beat, 42, 9), Err(Refusal::Malformed(Field::Length)));
