@@ -235,9 +235,10 @@ A visitor can write to the owner of the website. heqk sends no e-mail: the messa
 - **Who loses the owner key loses the messages.** Also with a passkey, the owner key has to be typed to read them. Date, size and "answered" can be read without it; the name of the sender cannot.
 - **Keeping.** 64 MiB behind the two places of the website, in the same partition: about 4,800 messages of up to 2,000 characters. Nothing unread is ever overwritten. Mission Control warns from 80 %, and when it is full, the
   visitor is told that the message was not received.
-- **Limits.** 5 an hour and 10 a day from one sender, 30 an hour and 100 a day from all. Who the sender is, a proxy says in a header; that is believed only where the network rules let nobody but the proxy in.
-  Without that, only the limits for all count, and **one sender with a form a second can keep the form closed for everybody.** This first version has no such setting, so this is so until it has one. What can be done before: a
-  limit for `/contact/send` at the proxy.
+- **Limits.** 5 an hour and 10 a day from one sender, 30 an hour and 100 a day from all. Who the sender is, Cloudflare says in `CF-Connecting-IP`, which it writes itself over whatever a visitor put
+  there. heqk uses it to count and for nothing else, so it needs no setting: whoever gets past the proxy and invents an address is at most one more sender, and the limits for all hold as they do without the line. What
+  such a visitor can do is use up the five of somebody whose address they know; the network rules are against that. Without the line only the limits for all count. **Six senders can still use up an hour for everybody,** so a
+  limit for `/contact/send` at the proxy remains a good idea. The address stays in memory and is written nowhere.
 - **Deleting.** 90 days after the answer, and after one year at the latest. By age only while the clock has gone on evenly for an hour: a clock that jumps, or is not trusted, deletes nothing, and Mission Control says so.
 
 **How it is proven so far:** host tests cut the power at every write and every flush, with any part of what was not flushed on the disk, for the messages and for the key pair; the three examples of the X-Wing draft (version 10)

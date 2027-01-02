@@ -5,7 +5,7 @@
 // The package holds two websites: nothing of one under a name of the other.
 // The same holds when the page server itself lies: then the first bytes are what it says.
 use heqk_site::exchange::{take, SAID};
-use heqk_site::{answer, first_name, front, Answer, Kind, Served, Site, OUT};
+use heqk_site::{answer, first_name, front, visitor, Answer, Kind, Served, Site, OUT};
 use libfuzzer_sys::fuzz_target;
 use sitepack::{pack_two, Item, Other};
 use std::sync::LazyLock;
@@ -25,6 +25,7 @@ fuzz_target!(|data: &[u8]| {
     let pages = front(&PACKAGE).unwrap();
     let site = Site::open(&PACKAGE[..pages]).unwrap();
     let mut out = [0; OUT];
+    assert!(visitor(data).is_none() || data.to_ascii_lowercase().windows(18).any(|w| w == b"\ncf-connecting-ip:"));
     if let Some(a) = answer(&site, data, &mut out) {
         good(&a, &out, data);
     }

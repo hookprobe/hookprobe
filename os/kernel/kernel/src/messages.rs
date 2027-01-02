@@ -17,6 +17,7 @@ use crate::heap;
 use crate::httpreq::form_get;
 use crate::mcauth::Auth;
 use crate::mcstate::JsonBuf;
+use core::net::IpAddr;
 use hal::{appabi as abi, stretch::ITER_NEW, wpaauth::wipe};
 use heqk_site::form::{Became, FORM_MAX};
 use inbox::door::{Places, Starts};
@@ -26,9 +27,6 @@ use inbox::{Answer, Answered, BadStore, Done, Field, Inbox, Opening, Said, Time,
 const _: () = assert!(FORM_MAX == FORM);
 /// Forms that come in at the same time.
 const SEATS: usize = 4;
-/// Who sent a form. Nothing says so yet: behind a proxy its address is the proxy's, and the header in which the proxy names the visitor can be
-/// believed only where nobody but the proxy gets in. Until the owner can say that, only what counts for all together holds (ADR 0097 A2).
-const FROM: Option<core::net::IpAddr> = None;
 /// A torn write hurts a page of 4 KiB at most.
 const APART: u32 = 8;
 /// Places that are looked at in one turn, when the store is read at the start.
@@ -90,6 +88,8 @@ struct State {
     /// So at each start, and whenever a new pair was begun, also if that did not work to the end.
     lost: bool,
     seats: Places<SEATS>,
+    /// Who sends there, as the proxy says ([`heqk_site::visitor`]). Only counted, for the limits of one sender. `None`: only those for all together hold.
+    from: [Option<IpAddr>; SEATS],
     got: [usize; SEATS],
     starts: Starts,
     tidied: i64,
@@ -103,6 +103,7 @@ static mut STATE: State = State {
     opened: None,
     lost: false,
     seats: Places::new(),
+    from: [None; SEATS],
     got: [0; SEATS],
     starts: Starts::new(),
     tidied: 0,
@@ -146,9 +147,10 @@ fn fill(out: &mut [u8]) -> bool {
 // ---- a form comes in ----
 
 /// Visitor `g` has sent the head of a form. Without a seat what follows is thrown away, and [`whole`] says so.
-pub fn comes(g: usize, now: i64) {
+pub fn comes(g: usize, now: i64, from: Option<IpAddr>) {
     let s = state();
-    if let Some(k) = s.seats.take(g, FROM, now.max(0) as u64) {
+    if let Some(k) = s.seats.take(g, from, now.max(0) as u64) {
+        s.from[k] = from;
         wipe(&mut form(k)[..]);
         s.got[k] = 0;
     }
@@ -167,6 +169,7 @@ pub fn piece(g: usize, bytes: &[u8]) {
 pub fn gone(g: usize) {
     if let Some(k) = state().seats.free(g) {
         wipe(&mut form(k)[..]);
+        state().from[k] = None;
     }
 }
 
@@ -175,14 +178,14 @@ pub fn whole(g: usize, now: i64, clock: Option<u64>) -> Became {
     let s = state();
     let became = match s.seats.of(g) {
         None => Became::Later("busy"),
-        Some(k) => s.take(&form(k)[..s.got[k]], time(now, clock), now),
+        Some(k) => s.take(&form(k)[..s.got[k]], s.from[k], time(now, clock), now),
     };
     gone(g);
     became
 }
 
 impl State {
-    fn take(&mut self, form: &[u8], time: Time, now: i64) -> Became {
+    fn take(&mut self, form: &[u8], from: Option<IpAddr>, time: Time, now: i64) -> Became {
         let busy = Became::Later("busy");
         let (Store::Ready(inbox), Some(keeper), false) = (&mut self.store, self.keeper.as_mut(), self.lost) else {
             return if let Store::None(_) = self.store { Became::Later("off") } else { busy };
@@ -191,7 +194,7 @@ impl State {
         if !matches!(work(|| keeper.state()), Key::Ready) {
             return Became::Later("off");
         }
-        if !self.starts.one(FROM, now.max(0) as u64) {
+        if !self.starts.one(from, now.max(0) as u64) {
             return busy;
         }
         static mut SAID: [u8; MOST + 1] = [0; MOST + 1];
@@ -206,7 +209,7 @@ impl State {
                     return busy;
                 };
                 let (Some(r), Some(mut seal)) = (random(), keeper.closing(|r| fill(r))) else { return busy };
-                match inbox.accept(&said, FROM, time, u32::from_le_bytes(r), &mut seal) {
+                match inbox.accept(&said, from, time, u32::from_le_bytes(r), &mut seal) {
                     Answer::Thanks => Became::Sent,
                     Answer::TryAgain(field) => Became::Again(match field {
                         Field::Long => "long",

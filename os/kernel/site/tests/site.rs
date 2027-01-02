@@ -737,6 +737,20 @@ mod forms {
     }
 
     #[test]
+    fn the_proxy_says_who_sends_it() {
+        let who = |lines: &str| heqk_site::visitor(post(&format!("{TYPE}Content-Length: 8\r\n{lines}")).as_bytes()).map(|a| a.to_string());
+        assert_eq!(who("CF-Connecting-IP: 203.0.113.7\r\n").as_deref(), Some("203.0.113.7"));
+        assert_eq!(who("cf-connecting-ip:2001:db8::7\r\nX: y\r\n").as_deref(), Some("2001:db8::7"));
+        for nobody in [
+            "", "CF-Connecting-IP:\r\n", "CF-Connecting-IP: 203.0.113.7, 203.0.113.8\r\n", "CF-Connecting-IP: 203.0.113.7:80\r\n", "CF-Connecting-IP: 203.0.113.256\r\n",
+            "CF-Connecting-IP: 203.0.113.7\r\ncf-connecting-ip: 203.0.113.7\r\n", "X-CF-Connecting-IP: 203.0.113.7\r\n", "X-Forwarded-For: 203.0.113.7\r\n",
+        ] {
+            assert_eq!(who(nobody), None, "{nobody}");
+        }
+        assert_eq!(heqk_site::visitor(b"POST /contact/send HTTP/1.1\r\nHost: x\r\nCF-Connecting-IP: 203.0.113.7\r\n"), None, "not all of the head is there");
+    }
+
+    #[test]
     fn without_all_three_pages_there_is_no_form() {
         for n in 0..=3 {
             let p = with_pages(n);

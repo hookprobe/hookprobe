@@ -505,11 +505,11 @@ def slow():
 LETTER = {"name": "Zo\u00eb \u00c5ngstr\u00f6m", "email": "zoe@example.org", "subject": "Partner", "message": "Hello,\r\n<b>this</b> is \u0448 & more \U0001f642.", "more": ""}
 
 
-def form(fields=LETTER, origin="https://site.example.org", pieces=1, pause=0.3, kind="application/x-www-form-urlencoded", length=None):
+def form(fields=LETTER, origin="https://site.example.org", pieces=1, pause=0.3, kind="application/x-www-form-urlencoded", length=None, sender=None):
     """A visitor sends the form: the status, and where the browser is led to."""
     www = "site.example.org"
     body = fields if isinstance(fields, bytes) else urllib.parse.urlencode(fields).encode()
-    head = f"POST /contact/send HTTP/1.1\r\nHost: {www}\r\n" + (f"Origin: {origin}\r\n" if origin else "")
+    head = f"POST /contact/send HTTP/1.1\r\nHost: {www}\r\n" + (f"Origin: {origin}\r\n" if origin else "") + (f"CF-Connecting-IP: {sender}\r\n" if sender else "")
     whole = f"{head}Content-Type: {kind}\r\nContent-Length: {len(body) if length is None else length}\r\n\r\n".encode() + body
     with reach(www) as t:
         at = [len(whole) * n // pieces for n in range(pieces + 1)]
@@ -633,6 +633,10 @@ def messages(m):
     assert o.post("/api/messages/answered", f"id={ids[1]}") == {"ok": True, "done": 1} and letters(o, 4)["list"][1]["answered"] is not None
     assert o.post("/api/messages/delete", f"id={ids[1]}") == {"ok": True, "done": 1} and letter(o, ids[1])[0] == 404
     assert o.post("/api/messages/delete", f"id={ids[1]}")["ok"] is False, "deleted twice"
+    # one sender has five an hour, also from another address of the same household, and then the others can still write
+    told = [sent(sender=f"2001:db8:0:7::{n}") for n in range(6)]
+    assert told == 5 * [(303, "/contact/sent/")] + [(303, "/contact/later/#limit")], told
+    assert sent(sender="203.0.113.7") == (303, "/contact/sent/"), "one sender closes the form for another one"
     # as many as one hour may bring, and no more
     began, said = time.time(), None
     while said != (303, "/contact/later/#limit"):
@@ -643,7 +647,7 @@ def messages(m):
     assert "said something that no form can say" not in m.text and "could not be ended" not in m.text
     after = bring(15)
     assert before == after and after[3] == "0", f"memory before and after the forms: {before}, {after}"
-    step(f"PASS forms: nobody can write before the owner has made a key; then the owner reads what came, and no other session; 30 an hour, and the readers leave no page of memory behind ({after[0]} before and after)")
+    step(f"PASS forms: nobody can write before the owner has made a key; then the owner reads what came, and no other session; 5 an hour from one sender and 30 from all, and the readers leave no page of memory behind ({after[0]} before and after)")
     return ids[0]
 
 
