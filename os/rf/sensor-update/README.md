@@ -166,7 +166,8 @@ damaged: nothing was offered into that slot, so it carries no mark.
   signature check is measured on an emulated core only
   ([`RF_RECEIVER_FPGA_EXPANSION.md`](../../../docs/hardware/RF_RECEIVER_FPGA_EXPANSION.md),
   section 5.1).
-- **Not a first stage, and not firmware.** No processor is chosen. Nothing calls this.
+- **Not a first stage, and not firmware.** No processor is chosen. Only a bench calls this
+  ([`unit-firmware`](../../../tools/build/htp-probe/unit-firmware/), TEST keys).
 - **What is stored must survive a restart and be written whole or not at all.** `store`
   does that on the conditions above, on arrays in a test. No flash, EEPROM or FRAM part
   was written; how a real part behaves when power goes during a write or an erase is

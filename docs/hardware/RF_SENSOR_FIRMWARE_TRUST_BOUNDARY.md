@@ -174,15 +174,19 @@ table and its limits are in the same section.
 heqk's signature check on that core: 20 to 22 million instructions and 24 KiB of stack for SLH-DSA-SHA2-128s, 1.8 million
 for Ed25519, in the small build. Hashing an image costs more than that from about 330 KiB on. Same section.
 
+A skeleton of the first stage (requirements 2 to 5 of section 4) chose the right image in seventeen scenes on that core, with
+TEST keys: changed images and rollbacks refused, a failed trial returned, recovery when nothing else may start. It runs no
+image, and neither its immutability nor the place of the version counter exists: those are properties of a board.
+
 ## 10. Status of DEC-04's conditions
 
 | Condition | Status |
 |---|---|
 | Documented threat model | Version 0, this document, unreviewed |
 | Memory and DMA constraints | Stated; no heap, and a stack figure from emulation; not measured on hardware |
-| Update-signature requirements | Stated; signing identity undecided; cost of the check measured in emulation only |
+| Update-signature requirements | Stated; signing identity undecided; a first stage with TEST keys and the cost of the check tried in emulation only |
 | Telemetry contract | Version 0; limits unset |
-| Recovery behaviour | Stated; hang, lost node and forged datagrams tried in emulation; otherwise untested |
+| Recovery behaviour | Stated; hang, lost node, forged datagrams and the choice of an image tried in emulation; otherwise untested |
 | Physical hardware validation | **Not done. No hardware.** |
 
 ## 11. Open decisions

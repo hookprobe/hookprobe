@@ -21,6 +21,7 @@ htp-noise = { path = "../../../../os/kernel/htp-noise", default-features = false
 evidence-time = { path = "../../../../os/rf/evidence-time" }
 sensor-ingest = { path = "../../../../os/rf/sensor-ingest" }
 sensor-unit = { path = "../../../../os/rf/sensor-unit" }
+sensor-update = { path = "../../../../os/rf/sensor-update" }
 unit-link = { path = "../../../../os/rf/unit-link" }
 boot-abi = { path = "../../../../os/kernel/boot-abi" }
 ed25519-compact = { version = "2", default-features = false, optional = true }
@@ -39,5 +40,11 @@ test = false
 [[bin]]
 name = "sign-zynq"
 path = "src/zynq/sign.rs"
+required-features = ["zynq-sign"]
+test = false
+
+[[bin]]
+name = "boot-zynq"
+path = "src/zynq/boot.rs"
 required-features = ["zynq-sign"]
 test = false

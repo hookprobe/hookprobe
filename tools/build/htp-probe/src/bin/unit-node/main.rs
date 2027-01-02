@@ -6,7 +6,7 @@
 //! unit-node key FILE                     writes the TEST node's public keys, which the emulated firmware carries
 //! unit-node run FIRMWARE CONSOLE [QEMU]  runs the firmware in QEMU, plays the scenes, prints what it measured
 //! unit-node sign FILE                    signs made-up images with new TEST keys, for the program `sign-zynq`
-//! unit-node measure PROGRAM CONSOLE      runs `sign-zynq` in QEMU and prints what the signature check costs
+//! unit-node measure PROGRAM CONSOLE      runs `sign-zynq` or `boot-zynq` in QEMU and prints what it says
 //! ```
 //!
 //! The scenes: the first call gets no answer; the second does; forged datagrams arrive; the node goes deaf and is called
@@ -319,7 +319,7 @@ fn measure(program: &str, console: &str) -> Result<(), String> {
     if value("accepted ") == Some(expected) && value("refused ") == Some(expected) {
         Ok(())
     } else {
-        Err("a genuine signature refused, or one for another image taken".into())
+        Err("something did not end as it should: see the lines above".into())
     }
 }
 

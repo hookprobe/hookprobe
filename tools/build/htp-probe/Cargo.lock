@@ -283,6 +283,7 @@ dependencies = [
  "sensor-command",
  "sensor-ingest",
  "sensor-unit",
+ "sensor-update",
  "unit-firmware",
  "unit-link",
 ]
@@ -487,6 +488,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "sensor-update"
+version = "0.0.26"
+dependencies = [
+ "sensor-ingest",
+]
+
+[[package]]
 name = "sha2"
 version = "0.10.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -579,6 +587,7 @@ dependencies = [
  "htp-noise",
  "sensor-ingest",
  "sensor-unit",
+ "sensor-update",
  "unit-link",
 ]
 

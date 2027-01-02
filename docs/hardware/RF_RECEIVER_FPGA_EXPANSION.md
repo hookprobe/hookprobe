@@ -155,6 +155,10 @@ and the context of `boot_abi::verify`, on four made-up images signed with TEST k
   channel's own Ed25519 would share; how much was not measured.
 - The cost of an SLH-DSA check varies with the message: the range is over eight checks, four of them refusals, and is not
   a bound.
+- **A first stage that checks both slots at every start pays twice.** The skeleton (`unit-firmware/src/first.rs`, small build)
+  takes 22.9 M instructions with one image and 44.7 M with two, with images of 100 bytes, so without the hashing. Checking
+  the second slot only when it is needed would save half; the rules of `os/rf/sensor-update` ask about both today. It uses
+  32 KiB of stack and the program is 130 KiB of code and constants, 32 KiB of that the signed test values.
 - Not measured: any real core, reading the image from flash, a RISC-V core, and a hash unit in hardware.
 
 ### 5.2 Logic fit: a representative receive channel

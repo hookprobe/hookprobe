@@ -21,12 +21,20 @@ pub fn message(i: usize) -> [u8; 32] {
 }
 
 pub fn ed25519(signed: &[u8; LEN], i: usize, message: &[u8; 32]) -> bool {
-    let sig = &signed[64 + i * EACH..][..ED25519_SIG_LEN];
+    signed[64 + i * EACH..].first_chunk().is_some_and(|sig| ed25519_holds(signed, sig, message))
+}
+
+/// Whether `sig` over `message` holds under the Ed25519 key in `signed`; the next but one, the same for SLH-DSA.
+pub fn ed25519_holds(signed: &[u8; LEN], sig: &[u8; ED25519_SIG_LEN], message: &[u8; 32]) -> bool {
     let (Ok(key), Ok(sig)) = (PublicKey::from_slice(&signed[..32]), Signature::from_slice(sig)) else { return false };
     key.verify(message, &sig).is_ok()
 }
 
 pub fn slhdsa(signed: &[u8; LEN], i: usize, message: &[u8; 32]) -> bool {
-    let Some(key) = signed[32..].first_chunk().and_then(|k| slh_dsa_sha2_128s::PublicKey::try_from_bytes(k).ok()) else { return false };
-    signed[64 + i * EACH + ED25519_SIG_LEN..].first_chunk().is_some_and(|sig| key.verify(message, sig, SIG_CTX))
+    signed[64 + i * EACH + ED25519_SIG_LEN..].first_chunk().is_some_and(|sig| slhdsa_holds(signed, sig, message))
+}
+
+pub fn slhdsa_holds(signed: &[u8; LEN], sig: &[u8; SLHDSA_SIG_LEN], message: &[u8; 32]) -> bool {
+    let key = signed[32..].first_chunk().and_then(|k| slh_dsa_sha2_128s::PublicKey::try_from_bytes(k).ok());
+    key.is_some_and(|key| key.verify(message, sig, SIG_CTX))
 }

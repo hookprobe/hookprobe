@@ -102,7 +102,6 @@ measured on hardware (extends ADR 0064 D7).
    its first wideband receiver is an Ethernet-attached unit (ADR 0099 D3)."
 2. Does a transceiver chip with its transmit side unconnected satisfy D1? (Counsel.)
 3. Which key signs unit firmware and bitstreams?
-4. Which processor runs the firmware, and whether it can verify SLH-DSA signatures in acceptable time. (Measured
-   2027-01-02 on an emulated Cortex-A9 only: `docs/hardware/RF_RECEIVER_FPGA_EXPANSION.md` section 5.1.)
+4. Which processor runs the firmware, and whether it can verify SLH-DSA signatures in acceptable time.
 5. For D4a: which board is tried (32-bit or 64-bit cores); who writes the architecture work in `os/kernel`;
    whether D4's limits bind a unit that runs heqk; and what result ends the trial either way.

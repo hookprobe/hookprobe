@@ -7,6 +7,7 @@
 
 #[allow(dead_code)]
 mod hw;
+#[allow(dead_code)]
 mod signed;
 
 use core::hint::black_box;
