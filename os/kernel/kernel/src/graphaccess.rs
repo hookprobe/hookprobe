@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
-//! ADR 0089 A5 step 3 (feature `graphsrv`): people in the evidence graph. What the access record
+//! ADR 0089 A5 step 3 (features `graphsrv` and `srvgraph`): people in the evidence graph. What the access record
 //! (`crate::access`) notes about a request goes to `el0-graph` as a relation: this session signed in, was used from
 //! this device, did this. `GET /api/graph/access` asks the questions of A5.3, e.g. which sessions came from a device.
 //!
@@ -9,7 +9,11 @@
 //! - **Only this module sends `CMD_ACCESS_EVENTS`.** Numbers only: the session's digest, a device slot, an address id.
 //! - **After the server was reset** the sessions that still live are sent again with their own times (`Feed::live`).
 
-use crate::graphhost as host;
+use crate::graphbox as host;
+#[cfg(feature = "graphsrv")]
+use crate::graphfeed as names; // what a device or an address is called in the graph, and the graph's clock
+#[cfg(feature = "srvgraph")]
+use crate::srvgraph as names;
 use crate::http::Req;
 use crate::mcstate::{JsonBuf, McState};
 use core::fmt::Write as _;
@@ -147,13 +151,29 @@ impl Feed {
 /// There is one user today (ADR 0092 step 4 brings more).
 const OWNER: u64 = 0;
 
+#[cfg(feature = "graphsrv")]
+use crate::graphlabel::label_time;
+#[cfg(feature = "srvgraph")]
+use crate::srvgraph::label_time;
+
+/// The incident that `/api/incidents` shows for this address, as the graph numbers it.
+#[cfg(feature = "graphsrv")]
+fn incident_id(st: &McState, ip: u32) -> Option<u64> {
+    st.label_incident_seq(ip).and_then(|s| crate::graphlabel::target_id(crate::graphlabel::epoch(), s))
+}
+/// The graph of a server numbers no incidents: an act on one is an act on its address.
+#[cfg(feature = "srvgraph")]
+fn incident_id(_: &McState, _: u32) -> Option<u64> {
+    None
+}
+
 /// An address as the graph names it: the device that holds its lease now, else an address outside. `O_NONE` for a
 /// leased device the graph's feed does not know.
 fn find(st: &McState, ip: u32) -> (u8, u64) {
     let (leases, now) = st.lease_table();
     match leases.iter().find(|l| l.used && u32::from_be_bytes(l.ip) == ip && l.expires > now) {
-        Some(l) => crate::graphfeed::slot_named(&l.mac).map_or((at::O_NONE, 0), |s| (at::O_DEVICE, s as u64)),
-        None => (at::O_OUTSIDE, crate::graphfeed::addr_id(&neuro_core::peerkey::Ip::V4(ip.to_be_bytes()))),
+        Some(l) => names::slot_named(&l.mac).map_or((at::O_NONE, 0), |s| (at::O_DEVICE, s as u64)),
+        None => (at::O_OUTSIDE, names::addr_id(&neuro_core::peerkey::Ip::V4(ip.to_be_bytes()))),
     }
 }
 
@@ -176,13 +196,13 @@ fn action(f: &mut Feed, st: &McState, req: &Req, op: &str) -> Option<(u8, (u8, u
             let t = core::str::from_utf8(&tb[..t]).unwrap_or("");
             let ip = crate::actionapi::ipv4(t).unwrap_or(0);
             match &kb[..k] {
-                b"ack" => (at::D_ACK, match st.label_incident_seq(ip).and_then(|s| crate::graphlabel::target_id(crate::graphlabel::epoch(), s)) {
+                b"ack" => (at::D_ACK, match incident_id(st, ip) {
                     Some(id) if id != 0 => (at::O_INCIDENT, id),
                     _ => f.place(st, ip),
                 }),
                 b"hold_ip" => (at::D_BLOCK, f.place(st, ip)),
                 b"shield_pause" => (at::D_PAUSE, f.place(st, ip)),
-                b"isolate" => (at::D_ISOLATE, crate::actionapi::mac(t).and_then(|m| crate::graphfeed::slot_named(&m)).map_or(SELF, |s| (at::O_DEVICE, s as u64))),
+                b"isolate" => (at::D_ISOLATE, crate::actionapi::mac(t).and_then(|m| names::slot_named(&m)).map_or(SELF, |s| (at::O_DEVICE, s as u64))),
                 b"shield_allow" => (at::D_ALLOW, SELF),
                 _ => return None,
             }
@@ -199,10 +219,18 @@ fn action(f: &mut Feed, st: &McState, req: &Req, op: &str) -> Option<(u8, (u8, u
     })
 }
 
+/// The server began empty: it hears of the living sessions again. Nothing is sent when it did not.
+#[cfg(feature = "srvgraph")]
+pub fn again() {
+    let mut out = Batch { b: [0; Batch::N * gs::ACCESS_EV], n: 0 };
+    feed().again(&mut out);
+    feed().send(&out);
+}
+
 /// One answered request, after its row is in the access record. `what`: None = it only read.
 pub fn saw(st: &McState, req: &Req, what: Option<What>, act: &Act) {
     let f = feed();
-    let now = crate::graphfeed::now_s();
+    let now = names::now_s();
     let mut out = Batch { b: [0; Batch::N * gs::ACCESS_EV], n: 0 };
     f.again(&mut out);
     let id = number(act.session);
@@ -219,6 +247,10 @@ pub fn saw(st: &McState, req: &Req, what: Option<What>, act: &Act) {
         // refused for lack of a right: the owner key was asked again and wrong, or a shell command had no signature.
         // Other refusals (a replay, a foreign page, too many writes) stay in the access record only
         Some(w @ (What::Changed | What::KeyRefused | What::Denied)) if id != 0 && (w != What::Denied || act.op.str().starts_with("hsh ")) => {
+            #[cfg(feature = "srvgraph")]
+            if w == What::Changed && req.path == "/api/alert-hook" {
+                crate::srvgraph::hook_set(id, act.peer);
+            }
             match action(f, st, req, act.op.str()) {
                 Some((a, to)) => out.push(at::K_DID, id, to, a, if w == What::Changed { at::R_DONE } else { at::R_NO_RIGHT }, now),
                 None => f.c.unlisted = f.c.unlisted.saturating_add(1),
@@ -255,7 +287,7 @@ pub fn render(st: &McState, query: &str, now_ms: u64, w: &mut JsonBuf) -> Result
     let f = &*feed();
     let (key, val) = query.split_once('=').unwrap_or((query, ""));
     let addr = |v: &str| crate::actionapi::ipv4(v).filter(|&a| a != 0).ok_or((400, "an IPv4 address"));
-    let incident = |ip: u32| st.label_incident_seq(ip).and_then(|s| crate::graphlabel::target_id(crate::graphlabel::epoch(), s)).filter(|&i| i != 0).map_or((at::O_NONE, 0), |i| (at::O_INCIDENT, i));
+    let incident = |ip: u32| incident_id(st, ip).filter(|&i| i != 0).map_or((at::O_NONE, 0), |i| (at::O_INCIDENT, i));
     let mut device = 0u32;
     let ask = match key {
         "" => Ask::Plain(at::Q_ALL, 0, 0),
@@ -319,8 +351,8 @@ pub fn render(st: &McState, query: &str, now_ms: u64, w: &mut JsonBuf) -> Result
     hal::coldsort::sort_by(&mut order[..sessions], |a, b| a > b);
 
     // the graph counts seconds since start; so does an answer without a clock, and says so
-    let now = crate::graphfeed::now_s();
-    let (wall, clock) = crate::graphlabel::label_time(st.epoch_at_ms(now_ms), now as u64);
+    let now = names::now_s();
+    let (wall, clock) = label_time(st.epoch_at_ms(now_ms), now as u64);
     let t = |ts: u32| wall.saturating_sub(now.saturating_sub(ts));
     // what follows the lists always fits
     const TAIL: usize = 1024;
@@ -422,7 +454,7 @@ fn dotted(w: &mut JsonBuf, a: u32) {
 /// The lease of a graph device, if it had begun by `ts` (the graph's clock): a younger lease may be another device's.
 /// Ages are compared, each on its own clock (`McState::explain_mac` does the same).
 fn lease_of(st: &McState, slot: u64, ts: u32, now: u32) -> Option<&arch_aarch64::dhcpd::Lease> {
-    let mac = crate::graphfeed::mac_of(slot as u8)?;
+    let mac = names::mac_of(slot as u8)?;
     let (leases, lease_now) = st.lease_table();
     leases.iter().find(|l| l.used && l.mac == mac && l.expires > lease_now && lease_now.saturating_sub(l.first) >= now.saturating_sub(ts) as u64)
 }
@@ -458,6 +490,7 @@ fn target_json(w: &mut JsonBuf, st: &McState, f: &Feed, r: &at::Acc, now: u32) {
             Some(o) => dotted(w, o.1),
             None => w.raw("null"),
         },
+        #[cfg(feature = "graphsrv")]
         at::O_INCIDENT if r.target >> 48 == crate::graphlabel::epoch() as u64 => match st.explain_det(r.target & ((1 << 48) - 1)) {
             Some((ip, ..)) => {
                 let _ = write!(w, "\"inc:heqk:{}.{}.{}.{}\"", ip >> 24, ip >> 16 & 255, ip >> 8 & 255, ip & 255);
@@ -469,7 +502,7 @@ fn target_json(w: &mut JsonBuf, st: &McState, f: &Feed, r: &at::Acc, now: u32) {
 }
 
 /// `[P-graphaccess]` (QEMU): real requests through `access::serve` into the hosted server, and the questions back.
-#[cfg(not(feature = "cm5"))]
+#[cfg(all(feature = "graphsrv", not(feature = "cm5")))]
 #[inline(never)]
 pub fn selftest() -> bool {
     use crate::{http, mcauth};
@@ -478,7 +511,7 @@ pub fn selftest() -> bool {
     // SAFETY: the boot self-tests run one after the other on one core.
     let (st, scr) = unsafe { (&mut *core::ptr::addr_of_mut!(ST), &mut *core::ptr::addr_of_mut!(SCR)) };
     let saved = crate::access::swap(hal::access::Log::new());
-    let _ = host::forget();
+    let _ = crate::graphhost::forget();
     let f = feed();
     (f.live, f.resets) = ([Live { id: 0, since: 0, last: 0, src: (0, 0) }; hal::access::SESSIONS], host::resets());
     // a device with a lease that the graph's feed knows, and another it does not know; the first one scanned
@@ -607,7 +640,7 @@ pub fn selftest() -> bool {
     ended &= host::access(at::Q_SESSION, 0, tag, |r, _| last += (r.kind == at::K_DID && r.act == at::D_END_SESSION && r.res == at::R_DONE) as u32).is_some() && last == 1
         && feed().live.iter().all(|l| l.id == 0);
     let clean = feed().c.refused == 0;
-    let _ = host::forget();
+    let _ = crate::graphhost::forget();
     crate::access::swap(saved);
     let pass = done && both && refused && act && two && again && bad && ended && clean;
     arch_aarch64::_print(format_args!(

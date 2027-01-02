@@ -13,8 +13,13 @@ const browser = await chromium.launch(spki ? {
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 const apiCalls = [];
 page.on('response', (r) => { if (r.url().includes('/api/')) apiCalls.push(`${r.status()} ${new URL(r.url()).pathname}`); });
+// What the browser did not get, and what broke on the page: said only when a check fails. Without it an empty page has no cause.
+const lost = [];
+page.on('requestfailed', (r) => lost.push(`${new URL(r.url()).pathname} (${r.failure()?.errorText ?? 'no reason given'})`));
+page.on('pageerror', (e) => lost.push(`page error: ${e.message}`));
 let fails = 0;
-const check = (ok, what) => { console.log(`    ${ok ? 'ok ' : 'BAD'} ${what}`); if (!ok) fails++; };
+const shot = (name) => page.screenshot({ path: `${process.env.MC_E2E_SHOTS || '/tmp'}/mc-e2e-${spki ? 'https-' : ''}${name}.png`, fullPage: true });
+const check = (ok, what) => { console.log(`    ${ok ? 'ok ' : 'BAD'} ${what}`); if (!ok) { fails++; console.log(`        lost so far: ${lost.join(', ') || 'nothing'}`); } };
 
 // Sign in through the device's own login page with the owner key (ADR 0037 D3 (retired 2026-11-12; see in part 0051 / 0054 / 0058 / 0059)).
 const token = process.argv[3] ?? '';
@@ -36,7 +41,7 @@ const ROWS_MS = spki ? 60000 : 20000;
 const rows = await c2.waitFor({ state: 'visible', timeout: ROWS_MS }).then(() => true).catch(() => false);
 check(rows, 'Detect feed shows the heqk C2-4444 detection (rule msg + wire action + class)');
 check(!(await page.getByText('Live detections unavailable').isVisible().catch(() => false)), 'Detect feed is LIVE (no "unavailable" fallback)');
-await page.screenshot({ path: `${process.env.MC_E2E_SHOTS || '/tmp'}/mc-e2e-detect.png`, fullPage: true });
+await shot('detect');
 
 // Home: the "Needs you" queue counts the device's real open incidents (mock says "Nothing to approve").
 await page.goto(`${base}/`, { waitUntil: 'load' });
@@ -46,7 +51,7 @@ await needs.waitFor({ timeout: ROWS_MS });
 await page.waitForFunction(() => /needs? your review/.test(document.querySelector('.needs-msg')?.textContent ?? ''), null, { timeout: ROWS_MS }).catch(() => {});
 const txt = (await needs.textContent())?.trim() ?? '';
 check(/^(1 incident needs|\d+ incidents need) your review\.$/.test(txt), `Home "Needs you" is live: "${txt}"`);
-await page.screenshot({ path: `${process.env.MC_E2E_SHOTS || '/tmp'}/mc-e2e-home.png`, fullPage: true });
+await shot('home');
 
 // Shield v2 (ADR 0052): the DNS page renders the device's live data, not the sample layout.
 await page.goto(`${base}/network/dns`, { waitUntil: 'load' });
@@ -55,14 +60,14 @@ await page.goto(`${base}/network/dns`, { waitUntil: 'load' });
 const live = page.locator('section[aria-label="Lists and policy"]');
 check(await live.waitFor({ state: 'visible', timeout: ROWS_MS }).then(() => true).catch(() => false), 'Shield page renders LIVE device data (/api/dns)');
 check(!(await page.getByText('Sample data').first().isVisible().catch(() => false)), 'Shield page shows no "Sample data" notice');
-await page.screenshot({ path: `${process.env.MC_E2E_SHOTS || '/tmp'}/mc-e2e-shield.png`, fullPage: true });
+await shot('shield');
 
 // My Network (parity G13): the device inventory, grouped by zone — not the sample map.
 await page.goto(`${base}/network/map`, { waitUntil: 'load' });
 const netLive = page.getByText(/known to this device · .* · grouped by zone/);
 check(await netLive.waitFor({ state: 'visible', timeout: ROWS_MS }).then(() => true).catch(() => false), 'My Network renders the LIVE device inventory (/api/devices)');
 check(!(await page.getByText('Sample data').first().isVisible().catch(() => false)), 'My Network shows no "Sample data" notice');
-await page.screenshot({ path: `${process.env.MC_E2E_SHOTS || '/tmp'}/mc-e2e-network.png`, fullPage: true });
+await shot('network');
 
 check(apiCalls.some((c) => c.startsWith('200 /api/detections')) && apiCalls.some((c) => c.startsWith('200 /api/incidents')) && apiCalls.some((c) => c.startsWith('200 /api/dns')),
   `the UI fetched its data from the device: ${[...new Set(apiCalls)].join(', ')}`);

@@ -147,6 +147,22 @@ impl Gate {
     }
 }
 
+/// The oldest detection that no alert was considered for, once. `next`: the number of the first one not seen yet, None before the first look,
+/// which takes none: what was found before an alert could go anywhere is history. Numbers begin at 0, and 0 is a detection like any other.
+/// `each(after, f)` names every detection above `after`, None = all.
+pub fn oldest_unseen<T>(next: &mut Option<u64>, each: impl FnOnce(Option<u64>, &mut dyn FnMut(u64, T))) -> Option<(u64, T)> {
+    let from = *next;
+    let (mut end, mut pick) = (from.unwrap_or(0), None::<(u64, T)>);
+    each(from.and_then(|n| n.checked_sub(1)), &mut |seq, t| {
+        end = end.max(seq + 1);
+        if from.is_some() && pick.as_ref().is_none_or(|p| seq < p.0) {
+            pick = Some((seq, t));
+        }
+    });
+    *next = Some(pick.as_ref().map_or(end, |p| p.0 + 1));
+    pick
+}
+
 struct W<'a> {
     b: &'a mut [u8],
     n: usize,
@@ -291,9 +307,14 @@ pub fn selftest() -> bool {
     let n = request(&h, &a, &mut out);
     let json = core::str::from_utf8(&out[..n]).is_ok_and(|r| r.contains("\"rule_id\":1000124") && r.contains("\"src\":\"10.99.0.10\""));
     let st = status(b"HTTP/1.1 200 OK\r\n") == 200 && status(b"HTTP/1.0 403 Forbidden") == 403 && status(b"garbage") == 0;
-    let pass = rt && refused && gate && ntfy && signed && gotify && json && st;
+    // which detection is next: none of those before the first look, and the very first one of a start (number 0) as well
+    let ring = |from: u64, to: u64| move |after: Option<u64>, f: &mut dyn FnMut(u64, ())| (from..to).rev().filter(|&s| after.is_none_or(|a| s > a)).for_each(|s| f(s, ()));
+    let (mut new, mut old) = (None, None);
+    let mut take = |from, to, old_one: bool| oldest_unseen(if old_one { &mut old } else { &mut new }, ring(from, to)).map(|p| p.0);
+    let order = [take(0, 0, false), take(0, 2, false), take(0, 2, false), take(0, 2, false), take(3, 9, true), take(3, 9, true), take(4, 10, true)] == [None, Some(0), Some(1), None, None, None, Some(9)];
+    let pass = order && rt && refused && gate && ntfy && signed && gotify && json && st;
     arch_aarch64::_print(format_args!(
-        " [P-alerthook] {} — owner alert webhook (operator 2026-11-10; ntfy / Gotify / JSON, signed): config round trip={} bad path / empty target refused={} storm gate (per device+rule hourly, {} an hour, held-back count carried)={} ntfy request={} HMAC signature={} gotify={} json={} response status parse={}\n",
-        if pass { "PASS" } else { "FAIL" }, rt, refused, MAX_PER_HOUR, gate, ntfy, signed, gotify, json, st));
+        " [P-alerthook] {} — owner alert webhook (operator 2026-11-10; ntfy / Gotify / JSON, signed): config round trip={} bad path / empty target refused={} storm gate (per device+rule hourly, {} an hour, held-back count carried)={} ntfy request={} HMAC signature={} gotify={} json={} response status parse={} the first finding of a start is sent, older ones are not={}\n",
+        if pass { "PASS" } else { "FAIL" }, rt, refused, MAX_PER_HOUR, gate, ntfy, signed, gotify, json, st, order));
     pass
 }

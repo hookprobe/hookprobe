@@ -21,244 +21,27 @@ use core::fmt::Write as _;
 use neuro_core::graphsrv::{self as gs, Info, Stats};
 use neuro_core::graphtab::{Hop, Kind, User};
 
-crate::packed::packed_elf!(fn graph_elf = "el0_graph.elf");
+use crate::graphbox::{counts, Server, BASE, BUDGET_US};
 
-#[cfg(feature = "cm5")]
-const BASE: usize = 0x1_4080_0000;
-#[cfg(not(feature = "cm5"))]
-const BASE: usize = 0xB600_0000;
-const IO_PAGES: usize = gs::IO_SIZE / 0x1000;
-const STACK_PAGES: usize = gs::STACK_SIZE / 0x1000;
-/// The A2 table is 920 KB of `.bss`: 225 pages, plus the server's own data.
-const RW_MAX: usize = 256;
-/// Per excursion. On the CM5 a 512-event batch is about 85 µs, a walk 131 µs, a sweep 430 µs, the first call's
-/// `init` 130 µs (#2696, #2715); 5 ms leaves room. QEMU is far slower.
-#[cfg(feature = "cm5")]
-const BUDGET_US: u64 = 5_000;
-#[cfg(not(feature = "cm5"))]
-const BUDGET_US: u64 = 4_000_000;
-#[cfg(feature = "cm5")]
-const _: () = assert!(BASE + gs::WINDOW_END <= arch_aarch64::mmu_cm5::USER_VA_BASE + arch_aarch64::mmu_cm5::AS_WINDOW);
-
-struct Server {
-    entry: usize,
-    aspace: crate::el0as::El0As,
-    sp_top: usize,
-    io: [usize; IO_PAGES],
-    rw: [(usize, usize, usize); RW_MAX],
-    nrw: usize,
-}
-
-/// What the host saw, for `/api/graph`.
-#[derive(Clone, Copy, Default)]
-pub struct Counts {
-    pub calls: u64,
-    pub faults: u64,
-    pub timeouts: u64,
-    pub complaints: u64,
-    pub resets: u64,
-    pub load_failed: bool,
-    /// The worst excursion, in ticks.
-    pub worst_ticks: u64,
-    /// Times the server did not take the owner's kept answers back.
-    pub labels_not_loaded: u32,
-}
-
-static mut SRV: Option<Server> = None;
-static mut TRIED: bool = false;
 /// The server has taken no answer since it was loaded or reset: only then does it accept `CMD_LABELS_LOAD`.
 static mut FRESH: bool = false;
-static mut COUNTS: Counts = Counts { calls: 0, faults: 0, timeouts: 0, complaints: 0, resets: 0, load_failed: false, worst_ticks: 0, labels_not_loaded: 0 };
 
-fn counts() -> &'static mut Counts {
-    unsafe { &mut *core::ptr::addr_of_mut!(COUNTS) }
-}
-
-fn alloc() -> usize {
-    #[cfg(feature = "cm5")]
-    {
-        arch_aarch64::mmu_cm5::alloc_frame()
-    }
-    #[cfg(not(feature = "cm5"))]
-    {
-        use hal::Mmu as _;
-        arch_aarch64::Mmu.alloc_frame()
-    }
-}
-
+/// The server, with the owner's kept answers back in it after a load or a reset.
 fn server() -> Option<&'static mut Server> {
-    unsafe {
-        if !TRIED {
-            TRIED = true;
-            match load() {
-                Ok(s) => {
-                    SRV = Some(s);
-                    FRESH = true;
-                    arch_aarch64::_print(format_args!(" [GRAPH] EL0 evidence graph server loaded at {:#x} (ADR 0089 D4, ids only, observe-only)\n", BASE));
-                }
-                Err(why) => {
-                    counts().load_failed = true;
-                    arch_aarch64::_print(format_args!(" [GRAPH] EL0 graph server FAILED to load ({}): the graph is unavailable\n", why));
-                }
-            }
-        }
-        let s = (*core::ptr::addr_of_mut!(SRV)).as_mut()?;
-        if FRESH && counts().labels_not_loaded < 3 && crate::graphlabel::take_due() {
-            // the owner's answers from before a restart, or from before the server was reset
-            let mut b = [0u8; crate::graphlabel::KEEP * gs::LABEL_IN];
-            let n = crate::graphlabel::image(&mut b);
-            if n > 0 && s.call(gs::CMD_LABELS_LOAD, &b[..n], Some(0), BUDGET_US).map(|(st, _)| st) != Some(gs::ST_OK) {
-                counts().labels_not_loaded += 1;
-            }
-        }
-        Some(s)
-    }
-}
-
-fn load() -> Result<Server, &'static str> {
-    use crate::el0as::Map;
-    let img = graph_elf();
-    let parsed = crate::elf::parse(img).map_err(|_| "ELF parse")?;
-    let aspace = crate::el0as::El0As::new().ok_or("no address space")?;
-    let mut s = Server { entry: parsed.entry, aspace, sp_top: BASE + gs::STACK_OFF + gs::STACK_SIZE, io: [0; IO_PAGES], rw: [(0, 0, 0); RW_MAX], nrw: 0 };
-    for g in parsed.segs[..parsed.nsegs].iter() {
-        if g.vaddr < BASE || g.vaddr + g.memsz > BASE + gs::IMAGE_MAX {
-            return Err("segment outside the window");
-        }
-        if g.executable() && g.writable() {
-            return Err("a W+X segment");
-        }
-        for p in 0..(g.memsz + 0xFFF) >> 12 {
-            let f = alloc();
-            if f == 0 {
-                return Err("out of frames (image)");
-            }
-            let voff = p * 0x1000;
-            let n = g.filesz.saturating_sub(voff).min(0x1000);
-            unsafe { core::ptr::write_bytes(f as *mut u8, 0, 0x1000) };
-            if n > 0 {
-                unsafe { if let Some(src) = img.get(g.offset + voff..g.offset + voff + n) { core::ptr::copy_nonoverlapping(src.as_ptr(), f as *mut u8, n) } };
-            }
-            let kind = if g.executable() {
-                arch_aarch64::mmu::sync_instruction_cache(f, 0x1000);
-                Map::Code
-            } else if g.writable() {
-                if s.nrw == RW_MAX {
-                    return Err("too many RW pages");
-                }
-                s.rw[s.nrw] = (f, g.offset + voff, n);
-                s.nrw += 1;
-                Map::Data
-            } else {
-                Map::DataRo
-            };
-            if !aspace.map(g.vaddr + voff, f, kind) {
-                return Err("map image page refused");
-            }
-        }
-    }
-    for p in 0..STACK_PAGES {
-        let f = alloc();
-        if f == 0 || !aspace.map(BASE + gs::STACK_OFF + p * 0x1000, f, Map::Data) {
-            return Err("map stack refused");
-        }
-    }
-    for p in 0..IO_PAGES {
-        let f = alloc();
-        if f == 0 || !aspace.map(BASE + gs::IO_OFF + p * 0x1000, f, Map::Data) {
-            return Err("map IO refused");
-        }
-        s.io[p] = f;
-    }
-    crate::el0as::register("el0-graph", s.entry, s.aspace);
-    Ok(s)
-}
-
-impl Server {
-    fn write(&self, mut off: usize, mut src: &[u8]) {
-        while !src.is_empty() && off < gs::IO_SIZE {
-            let (pg, po) = (off / 0x1000, off % 0x1000);
-            let n = src.len().min(0x1000 - po);
-            unsafe { core::ptr::copy_nonoverlapping(src.as_ptr(), (self.io[pg] + po) as *mut u8, n) };
-            off += n;
-            src = &src[n..];
-        }
-    }
-    fn read(&self, mut off: usize, mut out: &mut [u8]) {
-        while !out.is_empty() && off < gs::IO_SIZE {
-            let (pg, po) = (off / 0x1000, off % 0x1000);
-            let n = out.len().min(0x1000 - po);
-            unsafe { core::ptr::copy_nonoverlapping((self.io[pg] + po) as *const u8, out.as_mut_ptr(), n) };
-            off += n;
-            out = &mut out[n..];
-        }
-    }
-    fn r32(&self, off: usize) -> u32 {
-        let mut b = [0u8; 4];
-        self.read(off, &mut b);
-        u32::from_le_bytes(b)
-    }
-
-    /// One command. `Some((status, len))` with the output at `OUT_OFF`; None = fault, timeout or a reply that breaks
-    /// the format (the server is reset). `expect`: the exact length an `ST_OK` reply must carry, if fixed.
-    fn call(&mut self, cmd: u32, input: &[u8], expect: Option<usize>, budget_us: u64) -> Option<(u32, usize)> {
-        let n = input.len().min(gs::IN_MAX);
-        self.write(gs::H_MAGIC, &gs::MAGIC.to_le_bytes());
-        self.write(gs::H_CMD, &cmd.to_le_bytes());
-        self.write(gs::H_IN_LEN, &(n as u32).to_le_bytes());
-        self.write(gs::H_STATUS, &gs::ST_PANIC.to_le_bytes());
-        self.write(gs::H_OUT_LEN, &0u32.to_le_bytes());
-        self.write(gs::H_ABI, &gs::ABI_WORD.to_le_bytes());
-        self.write(gs::IN_OFF, &input[..n]);
-        let c = counts();
-        c.calls += 1;
-        let t0 = crate::clock::ticks();
-        let how = crate::el0as::excursion(&self.aspace, self.entry, self.sp_top, budget_us);
-        c.worst_ticks = c.worst_ticks.max(crate::clock::ticks().wrapping_sub(t0));
-        let st = if how == crate::Excursion::Exited { self.r32(gs::H_STATUS) } else { gs::ST_PANIC };
-        if st == gs::ST_PANIC {
-            if how == crate::Excursion::Timeout {
-                c.timeouts += 1;
-            } else {
-                c.faults += 1;
-            }
-            self.reset();
-            return None;
-        }
-        let len = self.r32(gs::H_OUT_LEN) as usize;
-        let well_formed = match st {
-            gs::ST_OK => len <= gs::OUT_MAX && expect.is_none_or(|e| e == len),
-            gs::ST_BAD_INPUT | gs::ST_BAD_CMD | gs::ST_BAD_VERSION => len == 0,
-            _ => false,
-        };
-        if !well_formed {
-            counts().complaints += 1;
-            self.reset();
-            return None;
-        }
-        Some((st, len))
-    }
-
-    /// Back to the signed ELF: every writable page re-copied or zeroed (the table is empty again), the IO cleared.
-    fn reset(&mut self) {
-        counts().resets += 1;
-        // the next command puts the kept answers back
+    let s = crate::graphbox::server()?;
+    if s.take_fresh() {
         unsafe { FRESH = true };
         crate::graphlabel::set_due();
-        let img = graph_elf();
-        for i in 0..self.nrw {
-            let (f, off, n) = self.rw[i];
-            unsafe {
-                core::ptr::write_bytes(f as *mut u8, 0, 0x1000);
-                if n > 0 {
-                    if let Some(src) = img.get(off..off + n) { core::ptr::copy_nonoverlapping(src.as_ptr(), f as *mut u8, n) };
-                }
-            }
-        }
-        for &f in self.io.iter() {
-            unsafe { core::ptr::write_bytes(f as *mut u8, 0, 0x1000) };
+    }
+    if unsafe { FRESH } && counts().labels_not_loaded < 3 && crate::graphlabel::take_due() {
+        // the owner's answers from before a restart, or from before the server was reset
+        let mut b = [0u8; crate::graphlabel::KEEP * gs::LABEL_IN];
+        let n = crate::graphlabel::image(&mut b);
+        if n > 0 && s.call(gs::CMD_LABELS_LOAD, &b[..n], Some(0), BUDGET_US).map(|(st, _)| st) != Some(gs::ST_OK) {
+            counts().labels_not_loaded += 1;
         }
     }
+    Some(s)
 }
 
 /// The server's identity and its table's sizes.
@@ -521,8 +304,7 @@ pub fn labels_each(mut f: impl FnMut(neuro_core::labeltab::Rec)) -> Option<bool>
     if crate::graphlabel::journal_count() > 0 {
         let _ = server();
     }
-    // SAFETY: as `server()`: one core, and no other reference to SRV is live here.
-    let s = unsafe { (*core::ptr::addr_of_mut!(SRV)).as_mut() }?;
+    let s = crate::graphbox::loaded()?;
     let (st, len) = s.call(gs::CMD_LABELS, &0u32.to_le_bytes(), None, BUDGET_US)?;
     if st != gs::ST_OK || len < gs::LABELS_HDR || !(len - gs::LABELS_HDR).is_multiple_of(gs::LABEL_REC) {
         return None;
@@ -1031,65 +813,4 @@ pub fn render_explain(w: &mut crate::mcstate::JsonBuf, seq: u64, mac: Option<&[u
         let _ = write!(w, ",\"note\":\"{}\"", if dst == 0 { "this detection has no IPv4 destination" } else if mac.is_none() { "this detection names no device of this network" } else { "no network history kept for this period" });
     }
     w.raw("}");
-}
-
-/// How often the server went back to its signed image (its tables are then empty). Loads nothing.
-pub fn resets() -> u64 {
-    counts().resets
-}
-
-/// `CMD_ACCESS_EVENTS` (called by `graphaccess::saw` and by nothing else): n x 24 bytes. Some(false) when the server
-/// refused one of them, None when it is off or was reset.
-pub fn access_events(evs: &[u8]) -> Option<bool> {
-    let s = server()?;
-    s.call(gs::CMD_ACCESS_EVENTS, evs, Some(0), BUDGET_US).map(|(st, _)| st == gs::ST_OK)
-}
-
-/// The head of a `CMD_ACCESS` answer.
-pub struct AccessHead {
-    pub total: u32,
-    pub bad: u32,
-    pub unknown: u32,
-    pub sessions_out: u32,
-    pub refused_out: u32,
-    pub over: u32,
-}
-
-/// `CMD_ACCESS`: every record the question asks for, with its class, each to `f`. One answer holds the whole table. None
-/// when the server is off, or its answer breaks the format (then it is reset).
-pub fn access(question: u8, okind: u8, id: u64, mut f: impl FnMut(neuro_core::accesstab::Acc, u8)) -> Option<AccessHead> {
-    const { assert!((gs::OUT_MAX - gs::ACCESS_HDR) / gs::ACCESS_REC >= neuro_core::accesstab::SESSION_RECS + neuro_core::accesstab::REFUSED_RECS) };
-    let s = server()?;
-    let mut inp = [0u8; gs::ACCESS_IN];
-    inp[..2].copy_from_slice(&[question, okind]);
-    inp[8..].copy_from_slice(&id.to_le_bytes());
-    let (st, len) = s.call(gs::CMD_ACCESS, &inp, None, BUDGET_US)?;
-    if st != gs::ST_OK {
-        return None;
-    }
-    let mut hdr = [0u8; gs::ACCESS_HDR];
-    s.read(gs::OUT_OFF, &mut hdr);
-    let u = |i: usize| u32::from_le_bytes([hdr[4 * i], hdr[4 * i + 1], hdr[4 * i + 2], hdr[4 * i + 3]]);
-    let n = len.saturating_sub(gs::ACCESS_HDR) / gs::ACCESS_REC;
-    let mut ok = len == gs::ACCESS_HDR + n * gs::ACCESS_REC && u(0) as usize == n && u(1) as usize == n;
-    for i in 0..if ok { n } else { 0 } {
-        let mut r = [0u8; gs::ACCESS_REC];
-        s.read(gs::OUT_OFF + gs::ACCESS_HDR + i * gs::ACCESS_REC, &mut r);
-        match gs::decode_access(&r) {
-            Some((a, class)) => f(a, class),
-            None => ok = false,
-        }
-    }
-    if !ok {
-        counts().complaints += 1;
-        s.reset();
-        return None;
-    }
-    Some(AccessHead { total: u(0), bad: u(2), unknown: u(3), sessions_out: u(4), refused_out: u(5), over: u(6) })
-}
-
-/// `[P-graphaccess]`: the server fails (its own test command) and is reset.
-#[cfg(not(feature = "cm5"))]
-pub fn fail_once() -> bool {
-    server().is_some_and(|s| s.call(gs::CMD_SELFTEST_FAULT, &[], None, BUDGET_US).is_none())
 }

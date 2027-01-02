@@ -19,30 +19,39 @@ import re
 import sys
 
 SRC = "os/kernel/kernel/src"
-GRAPH = ("graphhost", "graphfeed", "graphaccess", "graphlabel")
+GRAPH = ("graphbox", "graphhost", "graphfeed", "graphaccess", "graphlabel", "srvgraph")
 OUT = {
     # who signed in and did what: a request that was already served, read again
     "graphaccess": ("actionapi::ipv4", "actionapi::mac", "http::Req", "httpreq::form_get", "mcstate::JsonBuf", "mcstate::McState"),
     # frames in, events out. The owner may erase one device from the graph: `graphfeed::forget` reads that request and its address, no more
     "graphfeed": ("actionapi::Ctx", "actionapi::mac", "clock::freq", "clock::ticks", "httpreq::form_get", "mcstate::JsonBuf", "srckey::fnv",
                   "tlshello::client_hello"),
-    # the server in its own address space, and the answers as JSON
-    "graphhost": ("clock::freq", "clock::ticks", "el0as::El0As", "el0as::Map", "el0as::excursion", "el0as::register", "elf::parse",
-                  "mcstate::JsonBuf", "packed::packed_elf"),
+    # the server in its own address space: loaded, called, reset
+    "graphbox": ("clock::ticks", "el0as::El0As", "el0as::Map", "el0as::excursion", "el0as::register", "elf::parse", "packed::packed_elf"),
+    # the home's questions to it, and the answers as JSON
+    "graphhost": ("clock::freq", "clock::ticks", "mcstate::JsonBuf"),
+    # a server on the internet (A8, a test build): frames that left and what is allowed go in, the owner's page comes out. It reads where the
+    # owner's alert hook points, and never whether an alert goes there
+    "srvgraph": ("alerthook::get", "clock::freq", "clock::ticks", "mcstate::JsonBuf", "mcstate::McState", "mcstate::NTP_FLOOR_UNIX",
+                 "srckey::fnv"),   # a hash under the key of this start: an address becomes a number. It reads and writes nothing
     # "Was this right?": the owner's request is checked, and the answer is kept in the owner journal. `actions::rate_ok` only counts requests
     "graphlabel": ("actionapi::Ctx", "actionapi::origin_ok", "actions::rate_ok", "clock::freq", "clock::ticks", "httpreq::form_get", "mcstate::JsonBuf",
                    "mcauth::csrf_ok", "mcauth::session_tag", "mcstate::McState", "mcstate::NTP_FLOOR_UNIX",
                    "ownerapi::append_graph_label", "ownerapi::persistent", "ownerjournal::JErr", "ownerjournal::Kind", "ownerjournal::OP_SET",
-                   "ownerjournal::REASON_MAX", "ownerjournal::Record", "ownerjournal::rec"),
+                   "ownerjournal::REASON_MAX", "ownerjournal::Record", "ownerjournal::rec",
+                   "rulecat::lookup_or_generic"),   # the name of a rule, for the page
 }
 IN = {
     "access": ("graphaccess::saw",),                                     # a copy of the access record; nothing comes back
     "http": ("graphaccess::render", "graphfeed::forget", "graphhost::render", "graphhost::render_explain",
              "graphhost::render_fullcost", "graphhost::render_users", "graphhost::render_walk", "graphlabel::EPOCH_NOT_KEPT", "graphlabel::epoch",
-             "graphlabel::kept_text", "graphlabel::render_answers", "graphlabel::show_begin", "graphlabel::show_end", "graphlabel::submit"),   # the owner's pages
+             "graphlabel::kept_text", "graphlabel::render_answers", "graphlabel::show_begin", "graphlabel::show_end", "graphlabel::submit",
+             "srvgraph::BEGIN", "srvgraph::render"),   # the owner's pages; BEGIN: the connection that a gate build makes on purpose
     "main": ("graphfeed::beat", "graphfeed::tap", "graphlabel::set_boots"),   # frames go in; the functions return nothing
     "mcserve": ("graphaccess::selftest", "graphfeed::explain_selftest", "graphfeed::forget_selftest", "graphfeed::selftest",
-                "graphfeed::users_selftest", "graphhost::selftest", "graphlabel::keep_selftest", "graphlabel::selftest"),
+                "graphfeed::users_selftest", "graphhost::selftest", "graphlabel::keep_selftest", "graphlabel::selftest",
+                "srvgraph::BEGIN", "srvgraph::address", "srvgraph::alert", "srvgraph::allow", "srvgraph::beat", "srvgraph::left", "srvgraph::segment", "srvgraph::selftest",
+                "srvgraph::time"),   # A8: what may leave, and what did; the functions return nothing that the loop acts on
     # the owner's answer is shown beside its detection
     "mcstate": ("graphlabel::Key", "graphlabel::NEAR_MS", "graphlabel::NO_KEY", "graphlabel::showing", "graphlabel::shown_id", "graphlabel::target_of"),
     "ownerjournal": ("graphlabel::journal_apply", "graphlabel::journal_count", "graphlabel::journal_records", "graphlabel::journal_reset"),
@@ -59,7 +68,7 @@ SELFTEST = re.compile(r"\b\w*selftest\w*\s*(?:\(|::<|[,;)])")
 # Other crates, each path named to its second part: what the graph's files may use of them.
 CRATES = {
     "graphaccess": ("arch_aarch64::dhcpd", "hal::access", "hal::coldsort"),   # the address a sign-in came from, the access record; a sort
-    "graphhost": ("arch_aarch64::Mmu", "arch_aarch64::_print", "arch_aarch64::mmu", "arch_aarch64::mmu_cm5", "hal::Mmu"),   # the server's own memory
+    "graphbox": ("arch_aarch64::Mmu", "arch_aarch64::_print", "arch_aarch64::mmu", "arch_aarch64::mmu_cm5", "hal::Mmu"),   # the server's own memory
 }
 # Libraries that calculate and touch no hardware and no kernel state.
 PLAIN = {"neuro_core", "neuro_dp", "core", "crate", "super", "self", "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "bool", "char", "str"}

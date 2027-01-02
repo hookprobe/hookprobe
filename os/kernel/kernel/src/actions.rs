@@ -122,11 +122,21 @@ fn active(e: &Entry, now: u64) -> bool {
     e.live && (e.expires_ms == 0 || now < e.expires_ms)
 }
 
-/// Add an action. Returns its id, or None when the store is full.
+/// Where a new action goes: an acknowledgement of the same alert takes its old place; then a free place; then that of the oldest
+/// acknowledgement. An acknowledgement never ends by itself, so 64 of them would otherwise leave no room for a hold or an isolation.
+/// What the owner has in force (a hold, an isolation, an exception, a pause) never gives way.
+fn place(s: &Store, kind: Kind, target: Target) -> Option<usize> {
+    let is_ack = |e: &Entry| active(e, s.now_ms) && e.kind == Kind::Ack;
+    (kind == Kind::Ack).then(|| s.e.iter().position(|e| is_ack(e) && e.target == target)).flatten()
+        .or_else(|| s.e.iter().position(|e| !active(e, s.now_ms)))
+        .or_else(|| s.e.iter().enumerate().filter(|(_, e)| is_ack(e)).min_by_key(|(_, e)| (e.created_ms, e.id)).map(|(i, _)| i))
+}
+
+/// Add an action. Returns its id, or None when the store is full of actions in force.
 pub fn add(kind: Kind, target: Target, ttl_s: u64) -> Option<u32> {
     let s = store();
     let now = s.now_ms;
-    let slot = s.e.iter().position(|e| !active(e, now))?;
+    let slot = place(s, kind, target)?;
     s.next_id = s.next_id.wrapping_add(1).max(1);
     let id = s.next_id;
     let expires_ms = if kind.has_ttl() { now + clamp_ttl(ttl_s) * 1000 } else { 0 };
@@ -212,6 +222,24 @@ pub fn for_each(f: &mut dyn FnMut(&Entry, u64)) {
     for e in s.e.iter().filter(|e| active(e, now)) {
         f(e, now);
     }
+}
+
+/// Part of `[P-actions]`: acknowledged alerts never take the room of an action in force.
+pub fn room_selftest() -> bool {
+    let count = |k: Kind| { let mut n = 0; for_each(&mut |e, _| n += (e.kind == k) as usize); n };
+    reset();
+    tick(1_000);
+    let same = (0..3).all(|_| add(Kind::Ack, Target::Incident(1), 0).is_some()) && count(Kind::Ack) == 1;
+    let more = (2..=SLOTS as u32 + 6).all(|i| { tick(1_000 + i as u64); add(Kind::Ack, Target::Incident(i), 0).is_some() });
+    let oldest = more && count(Kind::Ack) == SLOTS && !acked(6) && acked(7) && acked(SLOTS as u32 + 6);
+    let hold = add(Kind::HoldIp, Target::Ip(0xCB00_7109), 600).is_some() && ip_held(0xCB00_7109) && !acked(7);
+    let iso = add(Kind::Isolate, Target::Mac([2, 0, 0, 0, 0, 7]), 600).is_some() && isolated(&[2, 0, 0, 0, 0, 7]) && ip_held(0xCB00_7109);
+    // only actions in force: nothing gives way, and that is said
+    let rest = (0..SLOTS as u32 - 2).all(|i| add(Kind::HoldIp, Target::Ip(0xCB00_7200 + i), 600).is_some());
+    let full = rest && count(Kind::Ack) == 0 && add(Kind::Ack, Target::Incident(1), 0).is_none() && add(Kind::HoldIp, Target::Ip(0xCB00_7300), 600).is_none()
+        && ip_held(0xCB00_7109) && isolated(&[2, 0, 0, 0, 0, 7]);
+    reset();
+    same && oldest && hold && iso && full
 }
 
 /// Clear everything (tests).

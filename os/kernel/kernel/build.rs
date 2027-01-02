@@ -168,8 +168,9 @@ fn main() {
         println!("cargo:rerun-if-changed={}", std::path::Path::new(&dir).join("../hal/src/ridtap.rs").display());
     }
     // ADR 0089 D4 (bench): el0-graph, the evidence graph server, lives in os/neuro (Neuro owns it, the kernel hosts it)
-    if std::env::var("CARGO_FEATURE_GRAPHSRV").is_ok() {
-        let feat = std::env::var("CARGO_FEATURE_CM5").is_ok().then_some("cm5");
+    if std::env::var("CARGO_FEATURE_GRAPHSRV").is_ok() || std::env::var("CARGO_FEATURE_SRVGRAPH").is_ok() {
+        // `srvgraph` (A8): the graph of a server on the internet, the same program with another feature
+        let feat = if std::env::var("CARGO_FEATURE_SRVGRAPH").is_ok() { Some("server") } else { std::env::var("CARGO_FEATURE_CM5").is_ok().then_some("cm5") };
         build_el0_crate(&dir, &std::env::var("OUT_DIR").unwrap(), "../neuro/el0-graph", "el0graph-target", feat, "el0_graph.elf");
         println!("cargo:rerun-if-changed={}", std::path::Path::new(&dir).join("../../neuro/neuro-core/src").display());
     }

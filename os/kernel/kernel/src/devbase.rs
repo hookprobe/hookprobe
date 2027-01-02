@@ -6,7 +6,7 @@
 //! of its outbound connection attempts — during a learning window after it is first seen; afterwards a NEVER
 //! seen service (a plug that suddenly opens SSH, SMTP or a crypto-mining pool port) raises rule 128
 //! "device behaviour change". Observe-only (a Behavioral finding: never a drop), at most one alert per
-//! device per hour. General-purpose devices (phones, laptops) are never baselined: their port set is open by
+//! device per hour: a second new service within that hour is reported when it is used after it. General-purpose devices (phones, laptops) are never baselined: their port set is open by
 //! nature — and a device that uses more than `PORTS` distinct services while learning is treated as one.
 //!
 //! Bounded: `DEVS` devices (the least recently seen is replaced), `PORTS` services each, no allocation.
@@ -17,6 +17,8 @@ pub const LEARN_SECS: u64 = 24 * 3600;
 const REALERT_SECS: u64 = 3600;
 const DEVS: usize = 64;
 const PORTS: usize = 16;
+/// Reported services a device with a full list still remembers; the oldest gives way.
+const LATER: usize = 4;
 
 #[derive(Clone, Copy)]
 struct Dev {
@@ -27,9 +29,10 @@ struct Dev {
     kind: u8,
     n: u8,
     ports: [(u8, u16); PORTS],
+    later: [(u8, u16); LATER],
     last_alert: u64,
 }
-const DEV0: Dev = Dev { ip: 0, first: 0, last: 0, kind: 0, n: 0, ports: [(0, 0); PORTS], last_alert: 0 };
+const DEV0: Dev = Dev { ip: 0, first: 0, last: 0, kind: 0, n: 0, ports: [(0, 0); PORTS], later: [(0, 0); LATER], last_alert: 0 };
 static mut T: [Dev; DEVS] = [DEV0; DEVS];
 
 /// Device-identification categories that are single-purpose by nature.
@@ -60,7 +63,7 @@ pub fn observe(ip: u32, single_purpose: impl FnOnce() -> bool, proto: u8, dport:
     if d.kind != 1 {
         return false;
     }
-    let known = d.ports[..d.n as usize].iter().any(|&(p, q)| p == proto && q == dport);
+    let known = d.ports[..d.n as usize].iter().chain(&d.later).any(|&(p, q)| p == proto && q == dport);
     if known {
         return false;
     }
@@ -73,13 +76,17 @@ pub fn observe(ip: u32, single_purpose: impl FnOnce() -> bool, proto: u8, dport:
         }
         return false;
     }
-    // learned: a service this device never used
-    if (d.n as usize) < PORTS {
-        d.ports[d.n as usize] = (proto, dport); // one alert per new service
-        d.n += 1;
-    }
+    // learned: a service this device never used. Within the hour it stays unknown, so its next use after the hour is reported.
     if d.last_alert != 0 && now.saturating_sub(d.last_alert) < REALERT_SECS {
         return false;
+    }
+    // one alert per new service, also when the list is full
+    if (d.n as usize) < PORTS {
+        d.ports[d.n as usize] = (proto, dport);
+        d.n += 1;
+    } else {
+        d.later.rotate_right(1);
+        d.later[0] = (proto, dport);
     }
     d.last_alert = now.max(1);
     crate::rules::baseline_change(ip);
@@ -108,6 +115,13 @@ pub fn selftest() -> bool {
     let new_fires = observe(cam, || true, 6, 25, after + 2); // SMTP from a camera: behaviour change
     let capped = !observe(cam, || true, 6, 3333, after + 60); // another new port within the hour: capped
     let again = observe(cam, || true, 6, 4444, after + 60 + REALERT_SECS); // next hour: alerts again
+    let second = observe(cam, || true, 6, 3333, after + 60 + 2 * REALERT_SECS) // the one from within the hour: reported now,
+        && !observe(cam, || true, 6, 3333, after + 60 + 3 * REALERT_SECS); // and once
+    // a device with a full list: a new service is reported once, not every hour
+    let full = u32::from_be_bytes([10, 99, 0, 83]);
+    let filled = (0..PORTS as u16).all(|p| !observe(full, || true, 6, 3000 + p, t0 + p as u64));
+    let once = filled && observe(full, || true, 6, 25, after) && (1..6).all(|h| !observe(full, || true, 6, 25, after + h * REALERT_SECS))
+        && observe(full, || true, 6, 26, after + 6 * REALERT_SECS) && !observe(full, || true, 6, 25, after + 7 * REALERT_SECS);
     // a phone (general-purpose) is never baselined
     let phone_quiet = (0..40u16).all(|p| !observe(phone, || false, 6, 1000 + p, after + p as u64));
     // a "single-purpose" device that used 20 services while learning is treated as general-purpose
@@ -116,10 +130,10 @@ pub fn selftest() -> bool {
     }
     let busy_quiet = !observe(busy, || true, 6, 9999, after + 5);
     reset();
-    let pass = quiet_learning && known_ok && new_fires && capped && again && phone_quiet && busy_quiet;
+    let pass = quiet_learning && known_ok && new_fires && capped && again && second && once && phone_quiet && busy_quiet;
     arch_aarch64::_print(format_args!(
-        " [P-devbase] {} — per-device behaviour baseline (phase 4, rule 128, observe-only): learning window silent={} learned services stay quiet={} a new service from a camera fires={} capped to one alert an hour={} alerts again next hour={} a phone is never baselined={} a device with 20 services while learning is never baselined={}\n",
-        if pass { "PASS" } else { "FAIL" }, quiet_learning, known_ok, new_fires, capped, again, phone_quiet, busy_quiet));
+        " [P-devbase] {} — per-device behaviour baseline (phase 4, rule 128, observe-only): learning window silent={} learned services stay quiet={} a new service from a camera fires={} capped to one alert an hour={} alerts again next hour={} a phone is never baselined={} a device with 20 services while learning is never baselined={} a second one within the hour is reported after it={} a full list reports a new one once={}\n",
+        if pass { "PASS" } else { "FAIL" }, quiet_learning, known_ok, new_fires, capped, again, phone_quiet, busy_quiet, second, once));
     pass
 }
 

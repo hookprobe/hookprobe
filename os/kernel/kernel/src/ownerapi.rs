@@ -1509,6 +1509,9 @@ pub fn alert_hook(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Resul
     if !auth.reauth_form(c.session, body, c.now_ms) {
         return Err("re-authentication failed");
     }
+    if !installed() {
+        install_ram(&[0u8; 32]); // an image without persistence, a cloud machine today: it lasts until reboot, as an owner rule does
+    }
     let mut r = r;
     r.session = u32::from_le_bytes(tag);
     r.ms = c.now_ms;

@@ -1718,11 +1718,11 @@ fn label_show(out: &mut JsonBuf, tkind: u8, target: Option<u64>, reopen: bool) {
 }
 
 /// Bench `graphsrv`, `GET /api/graph/explain`: what the route needs of the alert ring and the lease table.
-#[cfg(any(feature = "graphsrv", feature = "evqueue"))]
+#[cfg(any(feature = "graphsrv", feature = "srvgraph", feature = "evqueue"))]
 impl McState {
     /// (`src`, rule id, `dst`, time) of the detection with sequence number `seq`, if the ring holds it. The time is
     /// `Det::ts_ms`, on the scale of `epoch_at_ms`.
-    #[cfg(feature = "graphsrv")]
+    #[cfg(any(feature = "graphsrv", feature = "srvgraph"))]
     pub fn explain_det(&self, seq: u64) -> Option<(u32, u16, u32, u64)> {
         (0..self.dlen).filter_map(|i| self.newest(i)).find(|d| d.seq == seq).map(|d| (d.src, d.rule_id, d.dst, d.ts_ms))
     }
@@ -1749,13 +1749,13 @@ impl McState {
 
 /// Did a lease that is `lease_age_s` old exist when a detection `det_age_ms` old was made? The lease's times are
 /// whole seconds, so one second is allowed for.
-#[cfg(any(feature = "graphsrv", feature = "evqueue"))]
+#[cfg(any(feature = "graphsrv", feature = "srvgraph", feature = "evqueue"))]
 pub fn explain_lease_covers(lease_age_s: u64, det_age_ms: u64) -> bool {
     lease_age_s.saturating_add(1).saturating_mul(1000) >= det_age_ms
 }
 
 /// Bench `graphsrv`, `GET /api/graph/access?from=`: the newest detections of a source address, at most `max`.
-#[cfg(feature = "graphsrv")]
+#[cfg(any(feature = "graphsrv", feature = "srvgraph"))]
 impl McState {
     /// Each to `f`: sequence number, rule id, time (`Det::ts_ms`).
     pub fn access_detections(&self, src: u32, max: usize, mut f: impl FnMut(u64, u16, u64)) {
