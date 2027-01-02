@@ -265,6 +265,20 @@ answers `ERROR: Configuration rejected. (refused: ...)` with the reasons above. 
 values as `GET /api/config` `envelope`. The journal keeps only the first two command words, never arguments or the
 envelope. Session elevation (`owner elevate`) no longer exists.
 
+## Read-only: the Wi-Fi in `GET /api/network`
+
+```json
+"wifi": {"ssid": "Home", "source": "signed WIFI.TXT", "channel": 36, "width_mhz": 80,
+         "security": "WPA2-PSK + WPA3-SAE", "security_mode": "wpa3-transition",
+         "chosen": {"psk_set": true, "channel": "40", "country": "DE", "utc_offset": "+02:00"}}
+```
+
+| Field | Meaning |
+|---|---|
+| `security` | What the radio runs now, for people: `WPA2-PSK`, `WPA3-SAE` or `WPA2-PSK + WPA3-SAE`. Until 2027-01-02 it said `WPA2-PSK` whatever ran. |
+| `security_mode` | The same in the word of `WIFI.TXT`: `wpa2`, `wpa3` or `wpa3-transition`. Fill a form from this one. |
+| `chosen` | What the owner has chosen, in the bundle in force or else in `WIFI.TXT`: any of `channel`, `security`, `max_clients`, `country`, `utc_offset`, each as the file writes it. What is missing, the device decides by itself, so a form must not write it into the next file as if it were a choice. `null`: neither says anything (the setup network). The password is never in it, only `psk_set`. |
+
 ## Read-only: `GET /api/system`
 
 Added 2026-11-13 (UI request). Owner session, same auth as `GET /api/config` (401 without a session, 403 on an

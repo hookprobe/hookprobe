@@ -1196,7 +1196,10 @@ pub fn handle(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: imp
                 (Some(n), wan) => {
                     w.raw("{\"available\":true,\"wifi\":{\"ssid\":");
                     w.string(core::str::from_utf8(&n.ssid[..(n.ssid_len as usize).min(32)]).unwrap_or("?"));
-                    let _ = write!(w, ",\"source\":\"{}\",\"channel\":{},\"width_mhz\":{},\"security\":\"WPA2-PSK\"}}", if n.setup_ap { "setup (per-device credential)" } else { "signed WIFI.TXT" }, n.channel, n.width_mhz);
+                    let security = crate::wificfg::running();
+                    let _ = write!(w, ",\"source\":\"{}\",\"channel\":{},\"width_mhz\":{},\"security\":\"{}\",\"security_mode\":\"{}\",\"chosen\":", if n.setup_ap { "setup (per-device credential)" } else { "signed WIFI.TXT" }, n.channel, n.width_mhz, security.0, security.1);
+                    crate::wificfg::render_chosen(crate::wificfg::chosen(), w);
+                    w.raw("}");
                     // ADR 0073 G50: the country the radio runs, and the operator's configured one when it differs
                     let r = crate::aridrv::regulatory();
                     // A fn, not a closure: a closure returning a borrow of its argument cannot elide the lifetime.
