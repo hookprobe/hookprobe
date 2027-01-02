@@ -15,8 +15,22 @@ pub const GET: u8 = 1;
 pub const POST: u8 = 2;
 
 /// What a program may answer. No redirect: it could lead the page elsewhere.
-pub const STATUS: [(u16, &str); 8] =
-    [(200, "OK"), (400, "Bad Request"), (403, "Forbidden"), (404, "Not Found"), (405, "Method Not Allowed"), (409, "Conflict"), (413, "Content Too Large"), (500, "Internal Server Error")];
+///
+/// **A program names a status by its place here, so a new one goes at the end.** The last three came on 2027-01-02. heqk says
+/// 503 itself too, so a page cannot tell from it who is busy.
+pub const STATUS: [(u16, &str); 11] = [
+    (200, "OK"),
+    (400, "Bad Request"),
+    (403, "Forbidden"),
+    (404, "Not Found"),
+    (405, "Method Not Allowed"),
+    (409, "Conflict"),
+    (413, "Content Too Large"),
+    (500, "Internal Server Error"),
+    (201, "Created"),
+    (429, "Too Many Requests"),
+    (503, "Service Unavailable"),
+];
 pub const TYPES: [&str; 12] = [
     "text/html; charset=utf-8",
     "text/css; charset=utf-8",
