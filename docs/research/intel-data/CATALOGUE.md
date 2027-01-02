@@ -5,7 +5,7 @@
 > RESEARCH = research/non-commercial; COMMERCIAL = paid licence; RESTRICTED = agreement/membership; UNKNOWN = not verified.
 > Gate columns are `licensing.decide()` for each purpose: ✅ allowed, — denied.
 
-Sources: COMMERCIAL 18, OPEN 104, RESEARCH 24, RESTRICTED 33, UNKNOWN 54 — total 233.
+Sources: COMMERCIAL 18, OPEN 106, RESEARCH 24, RESTRICTED 33, UNKNOWN 54 — total 235.
 
 ## attack_simulation
 
@@ -265,6 +265,7 @@ Sources: COMMERCIAL 18, OPEN 104, RESEARCH 24, RESTRICTED 33, UNKNOWN 54 — tot
 | `eset-malware-ioc` | [ESET malware-ioc](https://github.com/eset/malware-ioc) | ESET / SK | OPEN | ✅ | ✅ | ✅ | public_download | 3 | verified |
 | `greynoise-community` | [GreyNoise Community API](https://docs.greynoise.io/docs/using-the-greynoise-community-api) | GreyNoise Intelligence / US | COMMERCIAL | — | — | — | api_key | 3 | unverified |
 | `hagezi-dns-blocklists` | [HaGeZi DNS blocklists](https://github.com/hagezi/dns-blocklists) | HaGeZi / - | OPEN | — | ✅ | ✅ | public_download | 3 | partially_verified |
+| `hostsvn` | [hostsVN, Vietnamese names](https://github.com/bigdargon/hostsVN) | BigDargon / VN | OPEN | — | ✅ | ✅ | public_download | 3 | verified |
 | `int-shadowserver-reports` | [Shadowserver network reports and public dashboard](https://www.shadowserver.org/what-we-do/network-reporting/get-reports/) | The Shadowserver Foundation / INT | RESTRICTED | — | — | — | eligibility_restricted | 3 | verified |
 | `ipinfo-lite` | [IPinfo Lite](https://ipinfo.io/lite) | IPinfo / US | OPEN | — | ✅ | ✅ | registration | 3 | verified |
 | `ipsum-stamparm` | [IPsum threat-IP aggregate](https://github.com/stamparm/ipsum) | Miroslav Stampar (stamparm) / HR | UNKNOWN | — | — | — | public_download | 3 | partially_verified |
@@ -281,6 +282,7 @@ Sources: COMMERCIAL 18, OPEN 104, RESEARCH 24, RESTRICTED 33, UNKNOWN 54 — tot
 | `routeviews` | [University of Oregon RouteViews](https://www.routeviews.org/routeviews/) | University of Oregon RouteViews Project / US | UNKNOWN | — | — | — | public_download | 3 | partially_verified |
 | `stevenblack-hosts` | [StevenBlack/hosts (unified)](https://github.com/StevenBlack/hosts) | Steven Black and contributors / - | RESTRICTED | — | — | — | public_download | 3 | partially_verified |
 | `team-cymru-ip-asn` | [Team Cymru IP-to-ASN mapping and Bogon Reference](https://team-cymru.com/ip-asn-mapping) | Team Cymru / US | UNKNOWN | — | — | — | public_download | 3 | partially_verified |
+| `tiuxo-hosts` | [Tiuxo hostlist, ads](https://github.com/tiuxo/hosts) | tiuxo / - | OPEN | — | ✅ | ✅ | public_download | 3 | verified |
 | `tor-collector-exit-lists` | [Tor Metrics CollecTor (exit lists, relay descriptors)](https://metrics.torproject.org/collector.html) | The Tor Project / US | OPEN | ✅ | ✅ | ✅ | public_download | 3 | partially_verified |
 | `volexity-threat-intel` | [Volexity threat-intel IoCs](https://github.com/volexity/threat-intel) | Volexity, Inc. / US | OPEN | ✅ | ✅ | ✅ | public_download | 3 | verified |
 | `alienvault-otx` | [LevelBlue (AlienVault) Open Threat Exchange (OTX)](https://otx.alienvault.com/) | LevelBlue (formerly AT&T Cybersecurity / / US | RESTRICTED | — | — | — | api_key | 2 | partially_verified |
