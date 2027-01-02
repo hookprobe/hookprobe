@@ -100,7 +100,7 @@ use rf_evidence::Provenance;
 use sensor_ingest::{Accepted, Body, Detail, Header, Observation, UnitTime};
 use spectrum_ingest::{classify_window_wide, Rules};
 
-pub use evidence_time::{Source, Stamp, UNBOUNDED};
+pub use evidence_time::{Scale, Source, Stamp, UNBOUNDED};
 pub use rf_evidence::RfEvidence;
 pub use sensor_ingest::Unit;
 pub use spectrum_ingest::{Burst, Detection, PeriodicDetection, SteadyDetection, WindowRef};
@@ -437,6 +437,8 @@ pub struct Path<const M: usize> {
     closed_until_us: u64,
     boot: Option<u32>,
     known: Option<Known>,
+    /// Which clock the units of this node are told: records on the other have no time.
+    scale: Scale,
     seq: u32,
     /// The record number after the highest taken in this boot; `None` before the first
     /// record this path sees, whose number is where its count starts.
@@ -481,6 +483,7 @@ impl<const M: usize> Path<M> {
             closed_until_us: 0,
             boot: None,
             known: None,
+            scale: Scale::Common,
             seq: 0,
             next_record: None,
             first_record: 0,
@@ -495,6 +498,17 @@ impl<const M: usize> Path<M> {
             newest_span_us: 0,
             stats: Stats::default(),
         })
+    }
+
+    /// For a node that hands its units its own monotonic clock and not a date (ADR 0101
+    /// D6). Every stamp is then on that clock, with [`Source::Node`]; the node puts the
+    /// date on with `evidence_time::Clock::date`. [`Config::drift_ppm`] has to be the sum
+    /// of what the unit's oscillator and the node's may drift.
+    ///
+    /// Without this, a record on the node's clock counts as one without a time.
+    pub fn on_node_time(mut self) -> Self {
+        self.scale = Scale::Node;
+        self
     }
 
     pub fn config(&self) -> &Config {
@@ -615,7 +629,7 @@ impl<const M: usize> Path<M> {
                 from_us,
                 until_us,
                 observations,
-                stamp: self.stamp(known_of(header.time), until_us),
+                stamp: self.stamp(known_of(header.time, self.scale), until_us),
             }));
             self.stated_dropped = dropped;
         }
@@ -646,7 +660,7 @@ impl<const M: usize> Path<M> {
                 }
             }
             Detail::Message { protocol, bytes } => {
-                let stamp = self.stamp(known_of(header.time), header.time.mono_us);
+                let stamp = self.stamp(known_of(header.time, self.scale), header.time.mono_us);
                 let provenance = self.provenance(&stamp);
                 let decoded = match protocol {
                     PROTOCOL_REMOTE_ID => rf_evidence::from_remote_id_payload(bytes, provenance),
@@ -668,7 +682,7 @@ impl<const M: usize> Path<M> {
             }
             Detail::Span { .. } => {
                 let Some(span) = on_air::span_of(header.time.mono_us, o) else { return };
-                let stamp = self.stamp(known_of(header.time), header.time.mono_us);
+                let stamp = self.stamp(known_of(header.time, self.scale), header.time.mono_us);
                 let provenance = self.provenance(&stamp);
                 let (mut seen, mut fired) = (None, None);
                 let taken = self.on_air.span(span, o.window_us, |e| match e {
@@ -704,15 +718,15 @@ impl<const M: usize> Path<M> {
                     Some(steady_detector::Event::Detection(found)) => {
                         self.stats.steady += 1;
                         let detection = SteadyDetection { found, evidence: rf_evidence::from_steady(&found, provenance) };
-                        let first_seen = self.stamp(known_of(header.time), found.first_seen_us);
-                        let whole_since = self.stamp(known_of(header.time), self.whole_from_us);
+                        let first_seen = self.stamp(known_of(header.time, self.scale), found.first_seen_us);
+                        let whole_since = self.stamp(known_of(header.time, self.scale), self.whole_from_us);
                         sink(Event::Steady(StaysOnAir { boot, detection, stamp, first_seen, whole_since }));
                     }
                     Some(steady_detector::Event::Periodic(found)) => {
                         self.stats.periodic += 1;
                         let detection = PeriodicDetection { found, evidence: rf_evidence::from_periodic(&found, provenance) };
-                        let first_seen = self.stamp(known_of(header.time), found.first_seen_us);
-                        let whole_since = self.stamp(known_of(header.time), self.whole_from_us);
+                        let first_seen = self.stamp(known_of(header.time, self.scale), found.first_seen_us);
+                        let whole_since = self.stamp(known_of(header.time, self.scale), self.whole_from_us);
                         sink(Event::Periodic(KeepsAPeriod { boot, detection, stamp, first_seen, whole_since }));
                     }
                     _ => {}
@@ -730,7 +744,7 @@ impl<const M: usize> Path<M> {
                     unit: o.unit,
                     gain: o.gain,
                     uncertainty_cdb: o.uncertainty_cdb,
-                    stamp: self.stamp(known_of(header.time), header.time.mono_us),
+                    stamp: self.stamp(known_of(header.time, self.scale), header.time.mono_us),
                 }));
             }
             Detail::Aggregate { peak_cdb, occupancy_pm } => {
@@ -746,7 +760,7 @@ impl<const M: usize> Path<M> {
                     unit: o.unit,
                     gain: o.gain,
                     uncertainty_cdb: o.uncertainty_cdb,
-                    stamp: self.stamp(known_of(header.time), header.time.mono_us),
+                    stamp: self.stamp(known_of(header.time, self.scale), header.time.mono_us),
                 }));
             }
         }
@@ -781,7 +795,7 @@ impl<const M: usize> Path<M> {
         self.gap_open = self.gap_open.saturating_add(core::mem::take(&mut self.gap_pending));
         // the record whose time is best known speaks for the window; of two equally well
         // known the earlier, so that the order of arrival changes nothing
-        if let Some(new) = known_of(time) {
+        if let Some(new) = known_of(time, self.scale) {
             if self.known.is_none_or(|held| (new.uncertainty_us, new.mono_us) < (held.uncertainty_us, held.mono_us)) {
                 self.known = Some(new);
             }
@@ -873,14 +887,19 @@ impl<const M: usize> Path<M> {
 }
 
 /// A record's time, if the unit's clock was set and bounded when it wrote it.
-fn known_of(time: UnitTime) -> Option<Known> {
+fn known_of(time: UnitTime, scale: Scale) -> Option<Known> {
     let source = match time.source {
         sensor_ingest::TimeSource::None => return None,
         sensor_ingest::TimeSource::Rtc => Source::Rtc,
         sensor_ingest::TimeSource::Sntp => Source::Sntp,
         sensor_ingest::TimeSource::Ptp => Source::Ptp,
         sensor_ingest::TimeSource::Gnss => Source::Gnss,
+        sensor_ingest::TimeSource::Owner => Source::Owner,
+        sensor_ingest::TimeSource::Node => Source::Node,
     };
+    if source.scale() != Some(scale) {
+        return None;
+    }
     Some(Known { mono_us: time.mono_us, wall_us: time.wall_us?, uncertainty_us: time.uncertainty_us?, source })
 }
 
@@ -894,3 +913,5 @@ pub(crate) fn drift_over(elapsed_us: u64, ppm: u32) -> u64 {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod node_time_tests;

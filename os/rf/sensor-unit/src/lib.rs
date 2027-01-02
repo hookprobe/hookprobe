@@ -182,7 +182,8 @@ pub struct Tables {
     /// refused: its bound would be at least half of this wide.
     pub max_round_trip_us: u32,
     /// The most the unit's oscillator can gain or lose, in parts per million. The time
-    /// between a heartbeat and its answer is measured on it.
+    /// between a heartbeat and its answer is measured on it. For a node that hands out its
+    /// own clock: the sum of this and what the node's may drift.
     pub drift_ppm: u32,
 }
 
@@ -254,6 +255,11 @@ enum HeldDetail {
     Message { protocol: u8, len: u8, bytes: [u8; MAX_MESSAGE] },
     Floor { covered_pm: u16 },
     Span { above_floor_cdb: u16, on_air_pm: Option<u16>, clipped: bool, starts: u16, period_us: Option<u32> },
+}
+
+/// The time of a unit that knows its own clock alone.
+fn undated(mono_us: u64) -> UnitTime {
+    UnitTime { mono_us, wall_us: None, uncertainty_us: None, source: TimeSource::None }
 }
 
 /// An observation with its own copy of what it carries, and the time it was made.
@@ -353,6 +359,9 @@ pub struct Unit<const N: usize> {
     /// The number and the leaving time of the last heartbeat sent on this channel,
     /// until a time answers it.
     probe: Option<(u64, u64)>,
+    /// The node gave its own clock over this channel. Without that, a time on the node's
+    /// clock is from an earlier channel, and the node may have started again since.
+    node_time: bool,
     last_command: Option<u64>,
     tokens_u: u64,
     filled_us: u64,
@@ -403,6 +412,7 @@ impl<const N: usize> Unit<N> {
             update: None,
             heartbeat_sent_us: None,
             probe: None,
+            node_time: false,
             last_command: None,
             tokens_u: cfg.burst as u64 * TOKEN,
             filled_us: now_us,
@@ -432,9 +442,18 @@ impl<const N: usize> Unit<N> {
         self.link
     }
 
+    /// `time`, without a node's clock from before this channel.
+    fn known_here(&self, time: UnitTime) -> UnitTime {
+        if time.source == TimeSource::Node && !self.node_time {
+            return undated(time.mono_us);
+        }
+        time
+    }
+
     /// One observation, made at `time`. Bounded work, whatever the state of the link:
     /// when the buffer is full the oldest observation goes and is counted.
     pub fn observe(&mut self, time: UnitTime, observation: &Observation<'_>) -> Observed {
+        let time = self.known_here(time);
         // What the node would refuse to read is not held: it is written once here, with
         // the header it would carry, to find out.
         let fits = Held::of(time, observation).filter(|_| {
@@ -527,7 +546,16 @@ impl<const N: usize> Unit<N> {
     /// A channel to the node is open: a handshake completed. The boot report goes first
     /// on it, then the health as it stands and a heartbeat, whatever was sent on an
     /// earlier channel. There is no acknowledgement to say the node has them.
+    ///
+    /// What is known of the **node's own clock** ends here ([`TimeSource::Node`]): a channel
+    /// is also opened anew because the node started again, and then its clock began again
+    /// too. Observations in the buffer that were stamped with it keep the unit's monotonic
+    /// time and no other. A date is kept.
     pub fn link_up(&mut self) {
+        self.node_time = false;
+        for held in self.slots.iter_mut().filter(|h| h.time.source == TimeSource::Node) {
+            held.time = undated(held.time.mono_us);
+        }
         self.link = true;
         self.boot_sent = false;
         self.health_due = self.health.is_some();
@@ -614,6 +642,7 @@ impl<const N: usize> Unit<N> {
                     return Err(CommandRefusal::NoBound);
                 };
                 self.probe = None;
+                self.node_time |= source == TimeSource::Node;
                 Action::SetTime(TimeFix { mono_us: now_us, wall_us, uncertainty_us, source, round_trip_us: round_trip_us as u32 })
             }
         };
@@ -628,6 +657,7 @@ impl<const N: usize> Unit<N> {
     ///
     /// Call it until it answers [`Poll::Idle`].
     pub fn poll(&mut self, now: UnitTime, out: &mut [u8]) -> Poll {
+        let now = self.known_here(now);
         if !self.link {
             return Poll::Idle;
         }
@@ -740,6 +770,49 @@ mod tests {
         assert!((MAX_MESSAGE..=320).contains(&slot), "{slot}");
         let grows_by = core::mem::size_of::<Unit<65>>() - core::mem::size_of::<Unit<64>>();
         assert_eq!(grows_by, slot);
+    }
+
+    /// The node's own clock lasts as long as the channel it was given over: a date lasts on.
+    #[test]
+    fn a_nodes_clock_from_an_earlier_channel_is_never_stated() {
+        let cfg = Config { key_ref: 9, max_record: 320, rate_per_s: 100, burst: 100, heartbeat_period_us: 1_000_000, health_period_us: 9_000_000, bursts_per_record: 1 };
+        let tables = Tables { band_plans: 1, gain_modes: 1, max_round_trip_us: 50_000, drift_ppm: 150 };
+        let on = |source, mono_us| UnitTime { mono_us, wall_us: Some(mono_us + 7), uncertainty_us: Some(40), source };
+        let detail = Detail::Aggregate { peak_cdb: -5_000, occupancy_pm: 1 };
+        let seen = Observation { gain: 0, uncertainty_cdb: 1, centre_khz: 868_300, width_khz: 200, window_us: 1, value_cdb: -7_000, unit: sensor_ingest::Unit::CentiDbfs, detail };
+        let sent = |u: &mut Unit<8>, now: UnitTime| {
+            let (mut out, mut got) = ([0u8; MAX_RECORD], Vec::new());
+            while let Poll::Record { len, kind, seq } = u.poll(now, &mut out) {
+                got.push((kind, seq, sensor_ingest::decode(&out[..len]).unwrap().header.time));
+            }
+            got
+        };
+        for source in [TimeSource::Node, TimeSource::Sntp] {
+            let keeps = source != TimeSource::Node;
+            let given = |t: UnitTime| if keeps { t } else { undated(t.mono_us) };
+            let mut u = Unit::<8>::new(cfg, Firmware { version: 1, version_counter: 1, measurement: [1; 32] }, 1, Reason::PowerOn, 0).unwrap();
+            u.link_up();
+            // before the node gave it on this channel, whatever the caller says
+            let first = sent(&mut u, on(source, 10));
+            assert!(!first.is_empty() && first.iter().all(|r| r.2 == given(on(source, 10))), "{first:?}");
+            let beat = first.iter().find(|r| r.0 == Kind::Heartbeat).unwrap().1;
+            let order = Order::Time { echo_seq: beat, wall_us: 5_000, uncertainty_us: 3, source };
+            let mut wire = [0u8; sensor_command::MAX_COMMAND];
+            let header = sensor_command::Header { minor: 0, key_ref: 9, boot: 1, seq: 1 };
+            let n = sensor_command::encode(&Command { header, order }, &mut wire).unwrap();
+            assert!(matches!(u.on_command(&tables, &wire[..n], 1_010), Ok(Action::SetTime(f)) if f.source == source && f.wall_us == 5_500));
+            // now it is stated
+            u.observe(on(source, 20), &seen);
+            assert_eq!(sent(&mut u, on(source, 30)).iter().map(|r| r.2).collect::<Vec<_>>(), [on(source, 20)]);
+            // held while the link is away, and sent over the next channel
+            u.observe(on(source, 40), &seen);
+            u.link_down();
+            u.observe(on(source, 50), &seen);
+            u.link_up();
+            u.observe(on(source, 60), &seen);
+            let held: Vec<_> = sent(&mut u, on(source, 70)).iter().filter(|r| r.0 == Kind::Observation).map(|r| r.2).collect();
+            assert_eq!(held, [40, 50, 60].map(|t| given(on(source, t))));
+        }
     }
 
     /// A record with a list of bursts spends as much of the rate as any other.

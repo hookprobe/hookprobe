@@ -400,6 +400,8 @@ fn source_of(source: Source) -> TimeSource {
         Source::Sntp => TimeSource::Sntp,
         Source::Ptp => TimeSource::Ptp,
         Source::Gnss => TimeSource::Gnss,
+        Source::Owner => TimeSource::Owner,
+        Source::Node => TimeSource::Node,
     }
 }
 
@@ -410,6 +412,8 @@ fn reading_of(fix: &TimeFix) -> Reading {
         TimeSource::Sntp => Source::Sntp,
         TimeSource::Ptp => Source::Ptp,
         TimeSource::Gnss => Source::Gnss,
+        TimeSource::Owner => Source::Owner,
+        TimeSource::Node => Source::Node,
     };
     // It came through the unit's channel to its own node.
     Reading { wall_us: fix.wall_us, uncertainty_us: fix.uncertainty_us as u64, source, authenticated: true }

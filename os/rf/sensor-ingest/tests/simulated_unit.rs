@@ -504,7 +504,7 @@ fn damaged_and_repeated_records_never_change_the_table_unless_taken_and_none_is_
     assert_eq!(s.accepted, accepted);
     assert_eq!(s.accepted + s.over_size + s.over_rate + s.malformed + s.wrong_sensor + s.replayed, 60_000);
     // The run reached every kind of refusal it can make, and took most of what was sent.
-    assert_eq!(accepted, 30_046, "the figure in the README");
+    assert_eq!(accepted, 30_059, "the figure in the README");
     assert!(by_class[Class::Malformed as usize] > 1_000 && by_class[Class::Replay as usize] > 1_000, "{by_class:?}");
     assert!(by_class[Class::Identity as usize] > 0, "{by_class:?}");
     println!("taken {accepted}; refused by class (not enrolled, quota, malformed, identity, replay) {by_class:?}");

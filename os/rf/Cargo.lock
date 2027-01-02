@@ -244,6 +244,7 @@ dependencies = [
  "hop-detector",
  "rf-correlate",
  "rf-evidence",
+ "sensor-command",
  "sensor-ingest",
  "sensor-unit",
  "slice-airtime",

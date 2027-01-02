@@ -63,6 +63,9 @@ uncertainty yet, and the shipping guard refuses the feature.
 - **Not shown:** the drift of any real oscillator (50 ppm is made up), a real time source, a protocol, or any cost on a CM5.
 - **Accepted since** (ADR 0101, 2027-01-02): the estimator's place (the kernel, if HomePods agrees), and that an SNTP answer alone gives no bound. **Open:** the
   drift figure (a run on a CM5), the second source, and the record format that carries the bound and the trust.
+- **Built since, host tests only** (`os/rf`, 2027-01-02): what counts as confirmed and what may expire by it (D5, D6), and a node that hands its sensors its
+  own clock when it has no date. Two sensors with made-up oscillators were never put in the wrong order, over a restart of the node too.
+  The kernel does not use either.
 
 **R0-1 and R0-3, 2026-12-29: built as the bench feature `ridtap`; not validated on hardware.** `bt.rs` and `cyw43.rs`
 copy each scan event into a bounded ring (8 KiB Bluetooth, 16 KiB Wi-Fi; an event that does not fit is dropped whole and

@@ -123,6 +123,13 @@ that the two directions take equally long. An answer to anything but the last he
 of this channel, a second answer to one heartbeat, and an answer later than the image
 allows are refused.
 
+**A node without a date hands out its own clock** (source "node", ADR 0101 D6). That is enough to
+compare its units with each other. It holds only as long as the channel it came over: a new channel
+may mean that the node started again, with a new clock. So when a channel opens, the unit
+drops that time, from the observations it still holds too. They keep the unit's monotonic time and arrive
+with no other. A date is kept. The drift figure in the image then has to be the sum of the
+unit's and the node's.
+
 Ten simulated minutes each, with a made-up oscillator and link, the node stating its time
 to within 20 ms, an image that states 100 ppm and allows a round trip of 50 ms. The unit
 feeds each fix into an `evidence-time` clock and states that clock's time in its records.
