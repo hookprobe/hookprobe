@@ -103,9 +103,9 @@ def shipping_features(text: str) -> set:
     return {f.strip() for ln in text.splitlines() if ln.strip() and not ln.startswith("#") for f in ln.split(",")}
 
 
-def api_problems(api, read) -> list:
-    """The device serves this in the shipping image: the route is in the kernel's request table, not behind a
-    feature the shipping image lacks, and the named kernel file writes every key."""
+def api_problems(api, read, image=SHIPPING) -> list:
+    """The device serves this in the image whose features `image` lists: the route is in the kernel's request table, not behind a
+    feature that image lacks, and the named kernel file writes every key."""
     if not isinstance(api, list) or not api:
         return ["`api` must name the device API the feature reads"]
     out = []
@@ -119,8 +119,8 @@ def api_problems(api, read) -> list:
         routes = re.findall(r'(?:#\[cfg\(feature = "([^"]+)"\)\]\s*)?"' + re.escape(a["path"]) + '"', read(HTTP_RS) or "")
         if not routes:
             out.append(f"{HTTP_RS} serves no {a['path']}")
-        elif all(f and f not in shipping_features(read(SHIPPING) or "") for f in routes):
-            out.append(f"{a['path']} is only in builds with the feature {routes[0]!r}, which {SHIPPING} does not list")
+        elif all(f and f not in shipping_features(read(image) or "") for f in routes):
+            out.append(f"{a['path']} is only in builds with the feature {routes[0]!r}, which {image} does not list")
         src = read(a["file"])
         if src is None:
             out.append(f"{a['file']} does not exist")
@@ -210,14 +210,19 @@ def backlog_problems(doc, types: dict, protected: list, read, is_dir) -> list:
     return [f"{', '.join(sorted(left))}: `after` goes in a circle"] if left else []
 
 
+def read_tree(path: str, root: str = run.ROOT):
+    """A file of the tree, or None."""
+    try:
+        with open(os.path.join(root, path), encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
 def load(root: str = run.ROOT) -> tuple:
     """(the backlog document, its problems)."""
     def read(path):
-        try:
-            with open(os.path.join(root, path), encoding="utf-8") as f:
-                return f.read()
-        except OSError:
-            return None
+        return read_tree(path, root)
     try:
         doc = json.loads(read(BACKLOG) or "")
     except ValueError as e:
