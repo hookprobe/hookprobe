@@ -1,0 +1,54 @@
+name: tmp-acc
+on: { push: { branches: ["tmp/prog"] } }
+env: { CARGO_TERM_COLOR: never }
+permissions: { contents: read }
+jobs:
+  hal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install stable --profile minimal -c clippy
+      - shell: bash {0}
+        run: |
+          T="--release --target x86_64-unknown-linux-gnu"; a=0; cd os/kernel/hal
+          cargo +stable test $T --lib app || a=1
+          cargo +stable test $T --lib gather || a=1
+          cargo +stable test $T --lib pagestore || a=1
+          cargo +stable clippy $T --tests -- -D warnings || a=1
+          exit $a
+  kernel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { what: site }
+          - { what: builds }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: nightly-2026-07-20
+          components: rust-src, llvm-tools, clippy
+          targets: aarch64-unknown-none-softfloat, aarch64-unknown-uefi, wasm32-wasip1
+      - run: tools/ci/apt-install.sh qemu-system-arm qemu-efi-aarch64 ipxe-qemu qemu-utils mtools dosfstools gdisk fdisk
+      - run: mkdir -p /tmp/dist && echo '<!doctype html><title>x</title>' > /tmp/dist/index.html && echo HEQK_UI_DIST=/tmp/dist >> "$GITHUB_ENV"
+      - name: builds
+        if: matrix.what == 'builds'
+        shell: bash {0}
+        run: |
+          cd os/kernel; a=0
+          for f in "cloud,mcserve,wpa3,visitors" "cloud,mcserve,wpa3,visitors,apps" "cloud,mcserve,wpa3,sitegate,apps" "mcserve,apps" "apps"; do
+            echo "== $f"; cargo build -p kernel --features "$f" 2>&1 | grep -E "^(warning|error)|-->|Finished" | sort | uniq -c | sort -rn | head -40
+            [ "${PIPESTATUS[0]}" = 0 ] || a=1
+          done; exit $a
+      - name: site
+        if: matrix.what == 'site'
+        shell: bash
+        run: SITE=1 os/kernel/tools/oci-a1/cert-gate.sh "$PWD/target/cloud-site" | tee site.log
+      - if: always() && matrix.what == 'site'
+        run: for f in target/cloud-site/cert-*.log; do echo "=== $f"; grep -a "APPS\|recover\|PANIC\|FAIL\|fault" $f | head -40; done
