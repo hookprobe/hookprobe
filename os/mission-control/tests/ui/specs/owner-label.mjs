@@ -179,6 +179,9 @@ async function yourAnswers(t) {
   await show.click();
   ok(await seen(card.locator('tbody tr').first(), 5000) && await table() === 'Slow address sweep · 1200150|0|4|1#Port scan · 1200113|1|0|0#Rule · 1200160|1|0|0', `Your answers: by its number, an answer that only looks like a listed one counts too (${await table()})`);
   await yourAnswersLive(t);
+  await device(true, [], [], 200, { ...kept, answers: [{ ...row(115, 1793000000, 'wrong', 'own_device'), id: null, what: 'Resource-exhaustion shed', severity: 3 }] });
+  await show.click();
+  ok(await seen(card.locator('tbody tr').first(), 5000) && await table() === 'Resource-exhaustion shed · 1200115|0|1|0', `Your answers: an older one has the name of its rule, with no detection listed (${await table()})`);
 
   await device(true, dets, incs, 200, null, 503);
   await show.click();
