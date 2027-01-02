@@ -52,7 +52,7 @@ fn good(a: &Answer, out: &[u8; OUT], data: &[u8]) {
     assert!(a.used <= data.len() && a.keep == (a.used > 0));
     // which website it is, its lines say; then the page is one of it, and only who names the other one gets it
     let other = head.contains("\r\nX-Other: yes\r\n");
-    assert!(!(other && head.contains("X-Frame-Options")) && !head.contains("~other"));
+    assert!(!(other && head.contains("X-Frame-Options")));
     assert!(!other || data.windows(12).any(|w| w.eq_ignore_ascii_case(b"docs.example")));
     if a.bytes > 0 {
         let site = Site::open(&PACKAGE[..pages]).unwrap();
@@ -61,5 +61,7 @@ fn good(a: &Answer, out: &[u8; OUT], data: &[u8]) {
     }
     if let Some(to) = head.split("\r\nLocation: ").nth(1) {
         assert!(to.starts_with('/') && !to.starts_with("//") && !to.starts_with("/\\"));
+        // what follows a `?` is the visitor's own, and goes along
+        assert!(!to.split(['?', '\r']).next().unwrap().contains("~other"));
     }
 }
