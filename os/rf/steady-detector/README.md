@@ -94,9 +94,14 @@ is kept in whole per cent of a window, and a limit of 0.1 % is under that.
 
 **Limits.**
 
-- Tested on synthetic spectra and synthetic samples only. No recording of a real video
-  link, analog or digital, has been used. Whether a real analog video signal keeps some
-  part of its channel above the threshold in 90 % of frames has not been measured.
+- Its tests are on synthetic spectra and synthetic samples. On published recordings of analog
+  video it fired on 23 of 23 at 1240 MHz and 8 of 9 at 5840 MHz and on none of five with no
+  transmitter on, and the video was on air in 94 to 100 % of frames. Each recording
+  was 33 or 65 ms long and was repeated to fill the windows, so how still a real signal
+  holds over seconds has not been tried ([`capture-replay`](../capture-replay/) has the
+  table, with a third frequency where it fired with the transmitter off). No digital video link has been used.
+- A window should be many pictures long. In windows of 7 to 13 ms the width of a real analog
+  signal moved by more than the 1 MHz allowed, and most of its firings were lost.
 - No detection rate, false-alarm rate or range is claimed. Every threshold is a starting
   value chosen here. On the test model a flat 6 MHz signal is seen as a span from 2 dB
   over the noise in each bin and ruled steady from 6 dB; that is a property of the model.

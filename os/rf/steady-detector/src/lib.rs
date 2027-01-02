@@ -74,9 +74,13 @@
 //!
 //! ## Limits
 //!
-//! - Tested on synthetic spectra and synthetic samples only. No recording of a real
-//!   video link, analog or digital, has been used, and no detection or false-alarm rate
+//! - Its tests are on synthetic spectra and synthetic samples. It has fired on published
+//!   recordings of analog video, each far shorter than a window and repeated to fill it
+//!   (`capture-replay` has the table); how still a real signal holds over seconds has
+//!   not been tried, nor any digital video link. No detection or false-alarm rate
 //!   is claimed. Every threshold is a starting value chosen here.
+//! - A window should be many pictures long: over a few milliseconds the width of an analog
+//!   video signal moves by more than [`Config::width_tolerance_hz`] allows.
 //! - The floor is one number for the whole band. A receiver whose pass band is not flat
 //!   within the margin shows a span where there is none; if more than three quarters of
 //!   the band is occupied, the floor is wrong.

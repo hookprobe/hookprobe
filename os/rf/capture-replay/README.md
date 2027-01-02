@@ -14,8 +14,8 @@ way such a file gets in. It runs the same stages the tests run and hands on the 
 events.
 
 Every capture in its tests is made by the tests. **`broadcasts` has read four published
-recordings and the pipeline behind `Replay` three published sets, two of them of a band in
-use** (below); nothing here has read a
+recordings and the pipeline behind `Replay` four published sets, two of them of a band in
+use and one of analog video** (below); nothing here has read a
 recording from a receiver of our own. The tests show that bytes in a stated format reach the pipeline unchanged and that the counts
 are right. They say nothing about any receiver or any transmitter. **Not called by the
 kernel**: the library is `no_std` and reads the bytes it is handed, and the example beside
@@ -276,6 +276,47 @@ of the time.
   worse; they have not been changed.
 - **What this is not.** The link was made up, and each level tried once. No real drone was in
   a band in use. Nothing here is a detection rate.
+
+### Analog video from FPV transmitters
+
+"FPV Analogue Video IQ Dataset" by Y. Mashchenko, 2026, CC BY 4.0
+([doi:10.5281/zenodo.19870020](https://doi.org/10.5281/zenodo.19870020)): 48 sweeps from 100 MHz
+to 6 GHz in steps of 20 MHz, at 20 million samples a second, indoors. 38 were taken with a video
+transmitter on, at 1240, 3445 or 5840 MHz, and 10 with none. Read on 2027-01-02, the step
+around each of those frequencies and the steps beside it: all 38, and every second one of the 10.
+The files are not in the repository.
+
+**A sweep stays 33 or 65 ms on a step, and the steady rule needs 1.6 s.** So each stay was
+repeated to 2 s and given to the pipeline with its settings as they are. That tries the level,
+the width and the time on air of a real signal. It cannot try whether a real signal holds still
+from one window to the next. Repeating also makes
+rhythms that were never on air, so what the hopping rules said is not counted. It was done with a
+program that is not here.
+
+| Step | Steady rule fired, transmitter on, 1024 bins (256 bins) | With none on |
+|---|---|---|
+| 1240 MHz, 25 mW and 1 W, 3 to 27 m, some behind brick walls | 23 of 23 (22 of 23) | 0 of 5 |
+| 5840 MHz, 25 mW, 1.5 and 2 m, some behind a panel | 8 of 9 (7 of 9) | 0 of 5 |
+| 3440 MHz, transmitter at 3445 MHz, 25 mW | 1 of 6 (2 of 6) | **3 of 5 (3 of 5)** |
+
+- **Real analog video is on air in nearly every frame**: 94 to 100 % of them where the rule
+  fired at 1240 and 5840 MHz, with 90 % asked for.
+- **3440 MHz says nothing of the video.** Something else was on air there, or in the receiver,
+  and the rule fired on that as it is meant to. The video itself lay 5 MHz from the edge of the
+  step and was cut by it, and a span that is cut is never ruled on.
+- **The one missed at 5840 MHz** is the one its author calls a very weak plateau: at 1024 bins no
+  span as wide as the 1 MHz asked for.
+- **A short window does not do.** With each stay cut into five windows of 7 or 13 ms in place of
+  repeating it, the rule fired in 5 of 23 and 6 of 9. One picture takes longer than that to send,
+  and the width of the signal went up and down with it by more than the 1 MHz allowed.
+- **The steps beside the transmitter** gave one firing at 1260 MHz in 23, at 1024 bins, and none
+  at 1220, 5820 and 5860 MHz. At 3420 MHz it fired once in 6, and
+  once in 5 with none on.
+- **The file's own faults.** The second half of every record of the longer stays is zeros, and
+  was left out. Read with them, every signal is on air half the time. In one sweep looked at, the 1 W
+  transmitter drove 87 % of the samples to full scale.
+- **What this is not.** One or a few transmitters in two rooms, strong or near. No rate of detection or of
+  false alarms and no range follows, and a span that stays on air is still not a drone.
 
 ## What the made-up recordings show
 
