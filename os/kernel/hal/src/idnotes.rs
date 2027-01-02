@@ -140,19 +140,19 @@ impl Notes {
         Ok(t.map(|t| (t, key.open(&Self::named(place, &t), page))))
     }
 
-    /// The version and the length of the note that counts, which copy it is, and whether one that was newer is damaged.
-    fn both<D: BlockDev + ?Sized>(&self, dev: &D, key: &impl Seal, place: usize, page: &mut [u8; COPY]) -> Result<(Option<(Tail, u64)>, bool), BlockErr> {
+    /// The version and the length of the note that counts, which copy it is, and which copy was newer and is damaged.
+    fn both<D: BlockDev + ?Sized>(&self, dev: &D, key: &impl Seal, place: usize, page: &mut [u8; COPY]) -> Result<(Option<(Tail, u64)>, Option<u64>), BlockErr> {
         let mut best: Option<(Tail, u64)> = None;
-        let mut broken: Option<u64> = None;
+        let mut broken: Option<(u64, u64)> = None;
         for copy in 0..2 {
             match self.copy(dev, key, place, copy, page)? {
                 Some((t, true)) if best.is_none_or(|(b, _)| t.version > b.version) => best = Some((t, copy)),
-                Some((t, false)) => broken = broken.max(Some(t.version)),
+                Some((t, false)) => broken = broken.max(Some((t.version, copy))),
                 _ => {}
             }
         }
         // The tail is written last. So a copy with a tail was whole once.
-        Ok((best, broken.is_some_and(|v| best.is_none_or(|(b, _)| v >= b.version))))
+        Ok((best, broken.filter(|(v, _)| best.is_none_or(|(b, _)| *v >= b.version)).map(|(_, copy)| copy)))
     }
 
     /// This customer's note, in `page`. An error is not `Nothing`: try again, and let nobody in.
@@ -163,7 +163,7 @@ impl Notes {
             return Ok(if self.places.contains(&Place::Unclear) { Got::Damaged } else { Got::Nothing });
         };
         let (best, lost) = self.both(dev, key, place, page)?;
-        if let (Some((t, copy)), false) = (best, lost) {
+        if let (Some((t, copy)), None) = (best, lost) {
             return match self.copy(dev, key, place, copy, page)? {
                 Some((_, true)) => Ok(Got::Note(t.len)),
                 _ => Err(BlockErr::Io), // it was good a moment ago
@@ -180,14 +180,16 @@ impl Notes {
             return Err(BlockErr::OutOfRange);
         }
         let place = self.place(who).or_else(|| self.places.iter().position(|p| *p == Place::Free)).ok_or(BlockErr::OutOfRange)?;
-        let (best, _) = self.both(dev, key, place, page)?;
+        let (best, lost) = self.both(dev, key, place, page)?;
         // above everything that stands there, also above a damaged one: else that one would go on saying that something is lost
         let mut version = 0;
         for copy in 0..2 {
             version = self.tail(dev, place, copy)?.map_or(version, |t| t.version.max(version));
         }
         let t = Tail { whose: *who, version: version.checked_add(1).ok_or(BlockErr::OutOfRange)?, len: note.len() };
-        let to = best.map_or(0, |(_, copy)| 1 - copy);
+        // Over the copy that does not count. When the newest one is damaged, that is the other one, good or not: until the new note stands
+        // there, the damaged one goes on saying that something is lost, also after a power cut.
+        let to = lost.or(best.map(|(_, copy)| copy)).map_or(0, |copy| 1 - copy);
         page.fill(0);
         page[..note.len()].copy_from_slice(note);
         page[VERSION..WHOSE].copy_from_slice(&t.version.to_le_bytes());
