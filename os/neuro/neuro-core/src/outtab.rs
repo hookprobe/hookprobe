@@ -61,7 +61,7 @@ pub struct Out {
     pub source: u64,
     pub first: u32,
     pub last: u32,
-    /// Starts, saturating. A packet sent again counts again: it is how often it was tried, not how often it was answered.
+    /// Starts, saturating: how often it was tried, not how often it was answered.
     pub count: u32,
     /// 0 with TCP and UDP: several ports.
     pub port: u16,

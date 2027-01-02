@@ -10,6 +10,9 @@
 //! storage or policy capability. Nothing in the reflex or the supervisor depends on it: a fault resets it
 //! from its signed ELF and the graph is empty until traffic fills it again.
 //!
+//! With the feature `server` it is the graph of a server on the internet (Amendment A8, `neuro_core::srvgraph`, 24 KiB at
+//! most) in the same window, under a magic of its own.
+//!
 //! The bases and the window are PROPOSED (`graphsrv`); HomePods assigns them.
 #![no_std]
 #![no_main]
@@ -17,7 +20,10 @@
 use core::cell::UnsafeCell;
 use core::ptr::{read_volatile, write_volatile};
 use neuro_core::graphsrv::*;
+#[cfg(not(feature = "server"))]
 use neuro_core::graphtab::A2;
+#[cfg(feature = "server")]
+use neuro_core::srvgraph::{self, ServerGraph};
 
 #[cfg(not(feature = "cm5"))]
 const BASE: usize = 0xB600_0000;
@@ -26,7 +32,14 @@ const BASE: usize = 0x1_4080_0000;
 const IO: usize = BASE + IO_OFF;
 const SYS_EXIT_USER: u64 = 6;
 
+#[cfg(not(feature = "server"))]
 type Graph = Server<40960, 16384>;
+#[cfg(feature = "server")]
+type Graph = ServerGraph;
+#[cfg(not(feature = "server"))]
+const WHO: (u32, u16) = (MAGIC, ABI_MAJOR);
+#[cfg(feature = "server")]
+const WHO: (u32, u16) = (srvgraph::MAGIC, srvgraph::ABI_MAJOR);
 const _: () = assert!(core::mem::size_of::<Graph>() + 0x8000 <= IMAGE_MAX);
 
 struct State(UnsafeCell<Graph>);
@@ -54,10 +67,10 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
 
 #[no_mangle]
 pub extern "C" fn _start() -> ! {
-    if rd32(H_MAGIC) != MAGIC {
+    if rd32(H_MAGIC) != WHO.0 {
         exit(ST_BAD_CMD, 0);
     }
-    if rd32(H_ABI) >> 16 != ABI_MAJOR as u32 {
+    if rd32(H_ABI) >> 16 != WHO.1 as u32 {
         exit(ST_BAD_VERSION, 0);
     }
     let cmd = rd32(H_CMD);
@@ -74,6 +87,9 @@ pub extern "C" fn _start() -> ! {
             &mut *STATE.0.get(),
         )
     };
+    #[cfg(not(feature = "server"))]
     let (status, len) = g.run(A2, cmd, inb, out);
+    #[cfg(feature = "server")]
+    let (status, len) = g.run(cmd, inb, out);
     exit(status, len)
 }

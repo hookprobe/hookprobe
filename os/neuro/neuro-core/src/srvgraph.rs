@@ -3,7 +3,8 @@
 //! `accesstab` (who signed in, and from where), and the commands around them. It is what `graphsrv` is for a home, without
 //! devices, names and traffic. **No visitor is in it:** it has no command that takes an incoming connection.
 //!
-//! **PROPOSED, version 0.** Nothing calls it: no shell, no kernel side, no image. Safe code, tested on the host.
+//! **PROPOSED, version 0.** Its shell is `el0-graph` with the feature `server`: the window and the IO region are those of the home's, the magic
+//! is another. No kernel hosts it yet and no image holds it. Safe code, tested on the host.
 //! It observes; it has no command that decides anything (ADR 0023, C9).
 //!
 //! The IO header, the statuses and the two access commands are those of `graphsrv`. The rest:
@@ -25,6 +26,12 @@ use crate::graphsrv::{access_asked, access_events, access_page, le16, le32, le64
 use crate::graphsrv::{ACCESS_HDR, CMD_ACCESS, CMD_ACCESS_EVENTS, CMD_RESET, CMD_SWEEP, ST_BAD_CMD, ST_BAD_INPUT, ST_OK};
 use crate::graphtab::{CLASS_DECLARED, CLASS_OBSERVED};
 use crate::outtab::{Decl, Out, OutTab};
+
+/// Not the home's: a kernel that talks to the wrong one of the two gets `ST_BAD_CMD`.
+pub const MAGIC: u32 = u32::from_le_bytes(*b"HQSG");
+pub const ABI_MAJOR: u16 = 0;
+pub const ABI_MINOR: u16 = 1;
+pub const ABI_WORD: u32 = (ABI_MAJOR as u32) << 16 | ABI_MINOR as u32;
 
 pub const CMD_OUT_EVENTS: u32 = 32;
 pub const CMD_OUT: u32 = 33;

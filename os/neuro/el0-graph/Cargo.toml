@@ -16,6 +16,8 @@ path = "src/main.rs"
 
 [features]
 cm5 = []
+# The graph of a server on the internet (ADR 0089 A8, `neuro_core::srvgraph`) in place of the home's. In no image.
+server = []
 
 [dependencies]
 neuro-core = { path = "../neuro-core", features = ["graphtab"] }

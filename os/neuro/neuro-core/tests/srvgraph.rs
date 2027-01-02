@@ -4,7 +4,7 @@
 use neuro_core::accesstab as at;
 use neuro_core::graphsrv::{encode_access, CMD_ACCESS, CMD_ACCESS_EVENTS, CMD_RESET, CMD_SWEEP, ST_BAD_CMD, ST_BAD_INPUT, ST_OK};
 use neuro_core::graphtab::{CLASS_DECLARED, CLASS_OBSERVED};
-use neuro_core::outstart::{start, Start};
+use neuro_core::outstart::{start, Sent, Start};
 use neuro_core::outtab::*;
 use neuro_core::peerkey::Ip;
 use neuro_core::srvgraph::*;
@@ -262,8 +262,8 @@ fn a_week_later_it_is_forgotten_and_what_is_in_force_stays() {
 
 #[test]
 fn what_leaves_is_read_or_said_to_be_unread() {
-    let to = |proto, port| Some(Start { proto, dst: Some(Ip::V4(HOOK)), port });
-    let lost = Some(Start { proto: UNREAD, dst: None, port: 0 });
+    let to = |proto, port| Some(Start { proto, dst: Some(Ip::V4(HOOK)), port, syn: (0, 0) });
+    let lost = Some(Start { proto: UNREAD, dst: None, port: 0, syn: (0, 0) });
     let f = |p, b: &[u8]| v4(ME, HOOK, p, b);
     assert_eq!(start(&f(TCP, &tcp(443, 0x02))), to(TCP, 443));
     assert_eq!(start(&f(TCP, &tcp(443, 0xC2))), to(TCP, 443), "ECN set-up");
@@ -369,4 +369,30 @@ fn a_record_cannot_say_more_than_it_may() {
     for c in [1, 3, 4, 8, 12, 16, 17] {
         assert_eq!(g.run(c, &[0; 24], &mut [0; 99]).0, ST_BAD_CMD);
     }
+}
+
+#[test]
+fn a_syn_that_is_sent_again_is_one_start() {
+    let syn = |sport: u16, seq: u32, ip| {
+        let mut b = tcp(443, 2);
+        b[..2].copy_from_slice(&sport.to_be_bytes());
+        b[4..8].copy_from_slice(&seq.to_be_bytes());
+        v4(ME, ip, TCP, &b)
+    };
+    let mut k = Sent::new();
+    assert_eq!(k.sent(&syn(33_000, 7, HOOK)).map(|s| s.syn), Some((33_000, 7)));
+    for _ in 0..5 {
+        assert!(k.sent(&syn(33_000, 7, HOOK)).is_none());
+    }
+    // another sequence number, source port or place is another start
+    for f in [syn(33_000, 8, HOOK), syn(33_001, 7, HOOK), syn(33_000, 7, CLOCK)] {
+        assert!(k.sent(&f).is_some() && k.sent(&f).is_none());
+    }
+    // the clock asks from one port, each time anew
+    assert!((0..3).all(|_| k.sent(&v4(ME, CLOCK, UDP, &udp(123))).is_some()));
+    // noise can make one count twice, never hide one
+    for i in 0..1000 {
+        assert!(k.sent(&syn(34_000, i, HOOK)).is_some());
+    }
+    assert!(k.sent(&syn(33_000, 7, HOOK)).is_some());
 }
