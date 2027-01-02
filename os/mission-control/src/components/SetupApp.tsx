@@ -17,11 +17,12 @@ import { healthChecked, loadHealth } from '../store/health';
 import { networkState, networkView, startNetworkLive } from '../store/networkLive';
 import { uploadPack, refreshUploads, uploadView } from '../store/packUpload';
 import { backupOk, ownerKey, loadOwnerKey, signPack, signBundle, ownerKeyId, enrollProof, PACKS, download } from '../store/signing';
-import { anchorView, anchorState, refreshAnchor, enroll } from '../store/anchor';
+import { anchorView, anchorState, lockedWhy, refreshAnchor, enroll } from '../store/anchor';
 import { configView, refreshConfig, restNote } from '../store/configState';
 import { buildBundle, fromLegacy } from '../store/hqcfg';
 import { nextGeneration } from '../store/bundle';
 import ConfigBanners from './ConfigBanners';
+import LockedNotice from './LockedNotice';
 import { askOwnerKey } from '../store/approve';
 import ApproveSheet from './ApproveSheet';
 import { buildWan, buildWifi, checkWifi, checkWan, wanFormNow, type WanForm } from '../store/configBuild';
@@ -176,13 +177,14 @@ const SetupApp: Component = () => {
       <ApproveSheet />
 
       <main class="setup-main">
+        <Show when={step() !== 'done'}><LockedNotice restart /></Show>
         <Show when={step() === 'hi'}>
           <div class="setup-grow" />
           <div class="setup-orb" role="img" aria-label="HookProbe" />
           <h1 class="setup-h1">Hi. Let's get you online.</h1>
           <p class="setup-p">Your internet, your Wi-Fi name and password, and a signing key that keeps your settings yours. Your internet and Wi-Fi do not change until you tap Launch.</p>
           <div class="setup-grow" />
-          <button class="hp-btn hp-btn--primary setup-cta" onClick={() => go('internet')}>Start</button>
+          <button class="hp-btn hp-btn--primary setup-cta" disabled={lockedWhy() !== null} onClick={() => go('internet')}>Start</button>
         </Show>
 
         <Show when={step() === 'internet'}>
