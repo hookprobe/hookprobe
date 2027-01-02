@@ -16,7 +16,7 @@ use hal::appdata::{self as data, Got, DATA, PAGE};
 use hal::BlockDev;
 
 /// So long one request may take, with all blocks and pieces. Nothing else runs meanwhile.
-pub const MOST_US: u64 = if cfg!(feature = "cm5") { 40_000 } else { 4_000_000 };
+pub const MOST_US: u64 = if crate::apps::REAL { 40_000 } else { 4_000_000 };
 /// Blocks one program may write in a day since its start: all it can have, twice.
 const WRITES: u32 = 2 * data::BLOCKS;
 const DAY_MS: u64 = 24 * 3600 * 1000;
@@ -184,7 +184,7 @@ pub fn clock<D: BlockDev + ?Sized>(p: &mut Program, k: &mut Kept, dev: &mut D, n
 }
 
 /// `[P-app-data]`: two programs that keep something on one disk, from the first block to the removal.
-#[cfg(not(feature = "cm5"))]
+#[cfg(not(any(feature = "cm5", feature = "cloud")))]
 pub fn selftest() -> bool {
     use crate::applive::{Live, State};
     use crate::apps::testdisk::{Disk, KEPT, ROOM, SECTORS_KEPT, START};

@@ -83,6 +83,13 @@ pub fn install(dev: &'static mut dyn BlockDev, start: u64, rooms: [&'static mut 
     r
 }
 
+/// How many are installed, and how many of them run.
+#[cfg(any(feature = "appersist", feature = "cloud"))]
+pub fn count() -> (usize, usize) {
+    let of = |s: fn(&State) -> bool| host().map_or(0, |h| h.live.seen().iter().filter(|p| s(&p.state)).count());
+    (of(|s| *s != State::Empty), of(|s| *s == State::Runs))
+}
+
 /// The device itself: the programs on its own disk, with a handle that writes nowhere else.
 #[cfg(feature = "appersist")]
 pub fn bring_up() {
@@ -115,8 +122,8 @@ pub fn bring_up() {
     // SAFETY: once, at boot, core 0; nothing else names these four
     let (dev, rooms, desk) = unsafe { ((*core::ptr::addr_of_mut!(DEV)).insert(dev), &mut *core::ptr::addr_of_mut!(ROOMS), &mut *core::ptr::addr_of_mut!(DESK)) };
     let r = install(dev, start, rooms.each_mut().map(|r| &mut r[..]), desk, |_| &[], vault);
-    let of = |s: fn(&State) -> bool| host().map_or(0, |h| h.live.seen().iter().filter(|p| s(&p.state)).count());
-    arch_aarch64::_print(format_args!(" [APPS] programs from LBA {}: {} installed, {} running{}, {} ms\n", start, of(|s| *s != State::Empty), of(|s| *s == State::Runs),
+    let (installed, running) = count();
+    arch_aarch64::_print(format_args!(" [APPS] programs from LBA {}: {} installed, {} running{}, {} ms\n", start, installed, running,
         if r.is_err() { " (their table does not read)" } else { "" }, crate::clock::ticks().wrapping_sub(t) / (crate::clock::freq() / 1000).max(1)));
 }
 
@@ -141,7 +148,7 @@ pub fn bring_up() {
 }
 
 /// Look after one program.
-#[cfg(any(feature = "appersist", all(feature = "mcserve", not(any(feature = "cm5", feature = "cloud")))))]
+#[cfg(any(feature = "appersist", all(feature = "mcserve", not(feature = "cm5"))))]
 pub fn beat(now_ms: u64) {
     if let Some(h) = host() {
         h.live.beat(&mut *h.dev, now_ms);
@@ -357,7 +364,7 @@ pub fn submit(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<Do
 }
 
 /// Tests only: end everything and forget the disk.
-#[cfg(not(feature = "cm5"))]
+#[cfg(not(any(feature = "cm5", feature = "cloud")))]
 pub fn over() -> bool {
     let ended = host().is_some_and(|h| h.live.end());
     // SAFETY: as in `host`; nothing of it runs any more
@@ -366,7 +373,7 @@ pub fn over() -> bool {
 }
 
 /// `[P-app-owner]`: an owner's requests, from the list to the last page given back, over a disk in memory.
-#[cfg(not(feature = "cm5"))]
+#[cfg(not(any(feature = "cm5", feature = "cloud")))]
 pub fn selftest() -> bool {
     use crate::apps::testdisk::{Disk, ROOM, SECTORS_KEPT, START};
     use crate::mcauth::{session_hex, verifier_for, Auth, Owner};

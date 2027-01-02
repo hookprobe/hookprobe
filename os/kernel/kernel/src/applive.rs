@@ -201,7 +201,7 @@ impl Live {
 }
 
 /// `[P-app-live]`: two programs on one disk, from the start of the device to an update that fails.
-#[cfg(not(feature = "cm5"))]
+#[cfg(not(any(feature = "cm5", feature = "cloud")))]
 pub fn selftest() -> bool {
     use crate::apps::testdisk::{Disk, ROOM, SECTORS_KEPT, START};
     use crate::apps::Answer;

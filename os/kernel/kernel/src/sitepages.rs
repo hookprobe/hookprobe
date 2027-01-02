@@ -130,7 +130,7 @@ fn proven<'f, M: Medium + ?Sized>(m: &M, c: &Checked, front: &'f mut [u8], room:
 
 /// The public halves of the key that `build.rs` makes for the gate.
 #[cfg(any(feature = "scsigate", feature = "sitegate"))]
-mod test_key {
+pub mod test_key {
     use super::Pair;
     include!(concat!(env!("OUT_DIR"), "/pages/key.rs"));
 }

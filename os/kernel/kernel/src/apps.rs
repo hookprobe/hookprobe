@@ -42,13 +42,16 @@ const TARGET: u8 = wl::TARGET_CM5_A76;
 #[cfg(all(feature = "apps", not(feature = "cm5")))]
 const TARGET: u8 = wl::TARGET_QEMU_VIRT;
 
-/// The longest one call may take, whatever its manifest says.
-#[cfg(feature = "cm5")]
-const BUDGET_US: u32 = 20_000;
-#[cfg(not(feature = "cm5"))]
-const BUDGET_US: u32 = 2_000_000;
-/// All calls of one program per second, in ms. 0 = measured only: emulated time says nothing about the device.
-const CPU_MS: u32 = if cfg!(feature = "cm5") { 100 } else { 0 };
+/// A machine of its own, not the emulator of one: only there time says something.
+pub const REAL: bool = cfg!(any(feature = "cm5", all(feature = "cloud", not(feature = "vmgate"))));
+/// The longest one call of an installed program may take, whatever its manifest says.
+#[cfg(feature = "apps")]
+const BUDGET_US: u32 = if REAL { 20_000 } else { 2_000_000 };
+/// All calls of one installed program per second, in ms. 0 = measured only. The value for a cloud machine is the one of the CM5, not measured there yet.
+const CPU_MS: u32 = if REAL { 100 } else { 0 };
+/// The same for a program that is part of this image (`visitors`): it serves everybody at once, so it has no share of a second.
+#[cfg(feature = "visitors")]
+const OWN: (u32, u32) = (2_000_000, 0);
 
 /// The largest answer of a program: it has to fit into the 64 KiB of a connection.
 pub const WEB_KIB: u32 = 60;
@@ -167,6 +170,7 @@ pub struct Program {
     elf: &'static [u8],
     entry: usize,
     budget_us: u32,
+    cpu_ms: u32,
     space: crate::el0as::El0As,
     /// The page of the program at each place of its part, 0 for a gap.
     image: [usize; abi::IMAGE_MAX / PAGE],
@@ -234,7 +238,7 @@ pub fn check(package: &[u8]) -> Result<hal::apps::App<'_>, Why> {
 pub fn load(package: &'static [u8], front: &[u8]) -> Result<Program, Why> {
     let app = check(package)?;
     let m = app.package.manifest;
-    begin(app.package.elf, m.mem_max, m.budget_us, &app.rights, front)
+    begin(app.package.elf, m.mem_max, (m.budget_us.min(BUDGET_US), CPU_MS), &app.rights, front)
 }
 
 /// Start the page server (`visitors`), the one program that is part of this kernel's own image: nobody installed it, so its package is the
@@ -247,7 +251,7 @@ pub fn page_server(front: &[u8]) -> Result<Program, Why> {
     if front.len() > abi::FRONT_MAX {
         return Err(Why::Memory);
     }
-    begin(PROGRAM, abi::IMAGE_MAX as u64, BUDGET_US, &Rights { io_pages: IO_PAGES, front_kib: MOST.front_kib, web_kib: 0, store_kib: 0, timer_s: 0, memory_kib: 0, line: 0 }, front)
+    begin(PROGRAM, abi::IMAGE_MAX as u64, OWN, &Rights { io_pages: IO_PAGES, front_kib: MOST.front_kib, web_kib: 0, store_kib: 0, timer_s: 0, memory_kib: 0, line: 0 }, front)
 }
 
 /// Start the reader of one form of a public website: as [`page_server`], with exchange memory and nothing else. Ended after that form.
@@ -256,10 +260,11 @@ pub fn form_reader() -> Result<Program, Why> {
     static PROGRAM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/el0_form.elf"));
     /// Room for the longest form, and for what it says.
     const IO_PAGES: u32 = 13;
-    begin(PROGRAM, abi::IMAGE_MAX as u64, BUDGET_US, &Rights { io_pages: IO_PAGES, front_kib: 0, web_kib: 0, store_kib: 0, timer_s: 0, memory_kib: 0, line: 0 }, &[])
+    begin(PROGRAM, abi::IMAGE_MAX as u64, OWN, &Rights { io_pages: IO_PAGES, front_kib: 0, web_kib: 0, store_kib: 0, timer_s: 0, memory_kib: 0, line: 0 }, &[])
 }
 
-fn begin(elf: &'static [u8], mem_max: u64, budget_us: u32, rights: &Rights, front: &[u8]) -> Result<Program, Why> {
+/// `limits`: the longest one call may take, in us, and all calls of a second together, in ms (0: no limit).
+fn begin(elf: &'static [u8], mem_max: u64, (budget_us, cpu_ms): (u32, u32), rights: &Rights, front: &[u8]) -> Result<Program, Why> {
     let data_n = (rights.memory_kib as usize * 1024).div_ceil(PAGE);
     let parsed = program(elf, mem_max).ok_or(Why::Program)?;
     let io = Io::new(rights.io_pages as usize).ok_or(Why::NoExchange)?;
@@ -276,7 +281,8 @@ fn begin(elf: &'static [u8], mem_max: u64, budget_us: u32, rights: &Rights, fron
     let mut p = Program {
         elf,
         entry: parsed.entry,
-        budget_us: budget_us.min(BUDGET_US),
+        budget_us,
+        cpu_ms,
         space,
         image: [0; abi::IMAGE_MAX / PAGE],
         stack: [0; abi::STACK / PAGE],
@@ -513,7 +519,7 @@ impl Program {
         if input.len() > self.io.in_max() || cmd == abi::CMD_START || cmd == abi::CMD_MORE && !(self.more && input.is_empty()) || cmd == abi::CMD_BLOCK && !self.asked {
             return Answer::NotNow;
         }
-        if !self.sup.ready(now) || !self.cpu.admit(now, CPU_MS).0 {
+        if !self.sup.ready(now) || !self.cpu.admit(now, self.cpu_ms).0 {
             return Answer::NotNow;
         }
         if !self.ready {
@@ -548,7 +554,7 @@ impl Program {
     }
 
     /// Tests only: the wait after a failure is over.
-    #[cfg(not(feature = "cm5"))]
+    #[cfg(not(any(feature = "cm5", feature = "cloud")))]
     pub fn no_wait(&mut self) {
         self.sup.next_ok_ms = 0;
     }
@@ -565,7 +571,7 @@ impl Program {
 
 #[cfg(feature = "apps")]
 /// `[P-app-host]`: the test program (`el0-apptest`), twice, in the same place of two address spaces.
-#[cfg(not(feature = "cm5"))]
+#[cfg(not(any(feature = "cm5", feature = "cloud")))]
 pub fn selftest() -> bool {
     macro_rules! pkg { ($n:literal) => { include_bytes!(concat!(env!("OUT_DIR"), "/app/", $n, ".hqw")) }; }
     static A: &[u8] = pkg!("a");
@@ -720,7 +726,7 @@ pub fn selftest() -> bool {
 
 #[cfg(feature = "apps")]
 /// `[P-app-memory]`: what a program took is free again after its end, wherever its load stopped.
-#[cfg(not(feature = "cm5"))]
+#[cfg(not(any(feature = "cm5", feature = "cloud")))]
 pub fn memory_selftest() -> bool {
     use arch_aarch64::framefree as ff;
     static A: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app/a.hqw"));
@@ -843,7 +849,7 @@ pub fn memory_selftest() -> bool {
 #[cfg(feature = "apps")]
 /// `[P-app-site]`: the page server (`el0-pages`), the first real program, with a small website as its data package. The
 /// kernel sends the page itself, from the place the program names.
-#[cfg(not(feature = "cm5"))]
+#[cfg(not(any(feature = "cm5", feature = "cloud")))]
 pub fn site_selftest() -> bool {
     static PROGRAM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app/site.hqw"));
     static SITE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app/site.pkg"));
@@ -970,7 +976,7 @@ pub fn tend<D: hal::BlockDev + ?Sized>(dev: &mut D, start: u64, name: &[u8; 16],
 #[cfg(feature = "apps")]
 /// A disk in memory for the tests: the store's table, the beginning of each half of the first two places, and behind the
 /// store the first blocks of what the first two programs keep.
-#[cfg(not(feature = "cm5"))]
+#[cfg(not(any(feature = "cm5", feature = "cloud")))]
 pub mod testdisk {
     use hal::appstore as st;
     use hal::{BlockDev, BlockErr};
@@ -1030,7 +1036,7 @@ pub mod testdisk {
 
 #[cfg(feature = "apps")]
 /// `[P-app-store]`: from a package to a running program and back, over a disk in memory.
-#[cfg(not(feature = "cm5"))]
+#[cfg(not(any(feature = "cm5", feature = "cloud")))]
 pub fn store_selftest() -> bool {
     use hal::appstore::{self as st, Put};
     static A: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app/a.hqw"));
