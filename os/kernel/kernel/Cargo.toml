@@ -282,6 +282,9 @@ sitepages = ["cloud", "hal/pagestore", "dep:fips205", "dep:heqk-site"]
 visitors = ["sitepages", "programs", "dep:heqk-inbox"]
 # Tests only, NEVER an image for anybody: a website signed for this build is put on an empty data disk, and its key is trusted.
 sitegate = ["visitors", "vmgate"]
+# The database of accounts (ADR 0092, ADR 0095 A1): the owner's setting for it, and the one connection of the installed program that speaks to it. Not in
+# an image before the sign-in is, and before images have `apps`.
+accounts = ["visitors", "apps", "hal/appline"]
 # QEMU gates, never shipped: QEMU's machine has no random numbers for its guest, so the root secret is made from the clock.
 vmgate = ["cloud"]
 # ADR 0060 amendment S0a + its [P-smp-boot] QEMU gate: core 0 starts cores 1..n over PSCI HVC; each comes up at

@@ -36,6 +36,9 @@ pub struct Req<'a> {
 
 /// Largest accepted request body (the login form and ADR 0053 action forms).
 pub const MAX_BODY: usize = 1024;
+/// The owner's setting for the database of accounts has a whole certificate in it. What is left of the 4 KiB is for the head of the request.
+#[cfg_attr(not(feature = "accounts"), allow(dead_code))]
+pub const DATABASE_MAX: usize = 3072;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum ParseErr {
@@ -100,7 +103,7 @@ pub fn parse(buf: &[u8]) -> Result<Req<'_>, ParseErr> {
         }
     }
     // ADR 0056: upload chunks carry raw bytes (still inside the 4 KiB request buffer)
-    let cap = if path == "/api/upload/chunk" || cfg!(feature = "apps") && path == "/api/apps/chunk" || cfg!(feature = "visitors") && path == "/api/site/chunk" { UPLOAD_CHUNK_MAX } else { MAX_BODY };
+    let cap = if path == "/api/upload/chunk" || cfg!(feature = "apps") && path == "/api/apps/chunk" || cfg!(feature = "visitors") && path == "/api/site/chunk" { UPLOAD_CHUNK_MAX } else if cfg!(feature = "accounts") && path == "/api/accounts/database" { DATABASE_MAX } else { MAX_BODY };
     if clen > cap {
         return Err(ParseErr::Bad);
     }
@@ -143,7 +146,7 @@ pub fn query_str<'b>(query: &str, key: &str, buf: &'b mut [u8; 96]) -> Option<&'
 }
 
 /// One form field, percent/plus-decoded into `buf`.
-pub fn form_get<'b>(body: &[u8], key: &str, buf: &'b mut [u8; 192]) -> Option<&'b str> {
+pub fn form_get<'b, const N: usize>(body: &[u8], key: &str, buf: &'b mut [u8; N]) -> Option<&'b str> {
     let s = core::str::from_utf8(body).ok()?;
     let v = s.split('&').find_map(|kv| kv.split_once('=').filter(|(k, _)| *k == key).map(|(_, v)| v))?;
     let b = v.as_bytes();

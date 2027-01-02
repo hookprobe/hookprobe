@@ -39,7 +39,7 @@ const TCP_RX: usize = if cfg!(feature = "visitors") { 8192 } else { 2048 };
 const TCP_TX: usize = 16 * 1024;
 const SCRATCH: usize = 64 * 1024;
 const HTTP_PORT: u16 = 80;
-const HTTPS_PORT: u16 = 443; #[cfg(all(feature = "visitors", feature = "mctls", not(feature = "cm5")))] mod doors; /* :443 is open at the doors there, never at Mission Control's own places */ const OWN_DOOR: bool = cfg!(not(feature = "visitors"));
+const HTTPS_PORT: u16 = 443; #[cfg(all(feature = "visitors", feature = "mctls", not(feature = "cm5")))] mod doors; /* :443 is open at the doors there, never at Mission Control's own places */ #[cfg(all(feature = "accounts", feature = "mcserve", not(feature = "cm5")))] mod line; const OWN_DOOR: bool = cfg!(not(feature = "visitors"));
 /// A plain-HTTP slot that makes no progress for this long is aborted (never an SSE stream).
 const STALL_ABORT_MS: i64 = 30_000;
 /// A plain-HTTP slot the device closed: aborted when nothing of the response has moved for this long (a client that
@@ -65,7 +65,7 @@ const TLS_N: usize = hal::tlsabi::SLOTS;
 #[cfg(not(feature = "mctls"))]
 const TLS_N: usize = 0;
 /// Every TCP connection slot: plain HTTP `0..CONNS`, HTTPS `CONNS..ALL`.
-pub const ALL: usize = CONNS + TLS_N; #[cfg(all(feature = "visitors", feature = "mctls", not(feature = "cm5")))] const MORE: usize = 2 + doors::DOORS; #[cfg(not(all(feature = "visitors", feature = "mctls", not(feature = "cm5"))))] const MORE: usize = 2;
+pub const ALL: usize = CONNS + TLS_N; #[cfg(all(feature = "visitors", feature = "mctls", not(feature = "cm5")))] const MORE: usize = 2 + doors::DOORS + cfg!(feature = "accounts") as usize; #[cfg(not(all(feature = "visitors", feature = "mctls", not(feature = "cm5"))))] const MORE: usize = 2;
 
 #[cfg(not(feature = "cm5"))]
 #[inline]
@@ -550,7 +550,7 @@ impl McNode {
         if self.leased {
             self.sntp_step(now_ms);
         }
-        self.alert_step(st, now_ms);
+        self.alert_step(st, now_ms); #[cfg(all(feature = "accounts", feature = "mcserve", not(feature = "cm5")))] self.line_step(st, now_ms);
         let dev = unsafe { &mut DEV };
         self.iface.poll(Instant::from_millis(now_ms), dev, &mut self.sockets);
         changed
@@ -916,7 +916,7 @@ pub fn run() -> ! {
     let _ = crate::itest::selftest(); // QEMU integration-test profile: virtio-rng entropy (or FAIL-CLOSED without it)
     #[cfg(feature = "qemu-itest")]
     let _ = crate::itest::volume_selftest(); // the per-VM sealed volume: VEK under the fw_cfg KEK, identity, at-rest / integrity / wrong-key / rotation
-    let _ = crate::el0as::report(); #[cfg(all(feature = "apps", not(any(feature = "appersist", feature = "cm5", feature = "cloud"))))] crate::appsapi::bring_up(); #[cfg(all(feature = "apps", feature = "visitors", not(feature = "cm5")))] crate::cloudapps::bring_up(); // ADR 0065 S0: every resident EL0 server loaded by now is in its own address space
+    let _ = crate::el0as::report(); #[cfg(all(feature = "apps", not(any(feature = "appersist", feature = "cm5", feature = "cloud"))))] crate::appsapi::bring_up(); #[cfg(all(feature = "apps", feature = "visitors", not(feature = "cm5")))] crate::cloudapps::bring_up(); #[cfg(all(feature = "accounts", feature = "mcserve", not(feature = "cm5")))] crate::accounts::bring_up(); // ADR 0065 S0: every resident EL0 server loaded by now is in its own address space
     #[cfg(feature = "hsh")]
     let _ = crate::hsh::selftest_web(0); // R6 = D: owner-signed HQMGMT1 envelopes on the web carrier
     let now_ms = || (cntpct().wrapping_sub(t0) / (frq / 1000).max(1)) as i64;
@@ -1883,7 +1883,7 @@ impl McNode {
         }
         let hook = crate::alerthook::get().map(|h| crate::srvgraph::alert(h.ip, h.port));
         let time = |ip: Option<[u8; 4]>| ip.filter(|_| self.leased).map(crate::srvgraph::time);
-        let may = [self.dhcp.map(|_| crate::srvgraph::address([255; 4])), self.dhcp_at.map(crate::srvgraph::address), time(self.gw), time(Some(TIME_AT[0])), time(Some(TIME_AT[1])), hook];
+        let may = [self.dhcp.map(|_| crate::srvgraph::address([255; 4])), self.dhcp_at.map(crate::srvgraph::address), time(self.gw), time(Some(TIME_AT[0])), time(Some(TIME_AT[1])), hook, #[cfg(all(feature = "accounts", feature = "mcserve", not(feature = "cm5")))] crate::accounts::goes_to().map(|(ip, port)| crate::srvgraph::program(ip, port))];
         crate::srvgraph::allow(may.into_iter().flatten());
         self.flush(|f| {
             let taken = tx(f);

@@ -31,9 +31,9 @@ pub struct Vault {
     pub random: fn() -> Option<[u8; 16]>,
 }
 
-struct Key {
-    cipher: [u8; 32],
-    nonce: [u8; 32],
+pub struct Key {
+    pub cipher: [u8; 32],
+    pub nonce: [u8; 32],
 }
 impl Key {
     fn new(root: &[u8; 32], name: &[u8; 16], random: &[u8; 32]) -> Key {
@@ -45,22 +45,31 @@ impl Key {
         Key { cipher: hkdf_expand32(&prk, b"HQ-app-data-v1 cipher"), nonce: hkdf_expand32(&prk, b"HQ-app-data-v1 nonce") }
     }
 }
-/// XChaCha20-Poly1305. The nonce is a keyed hash over the name and the data, so it repeats only for the same block with the
-/// same content, whatever the random numbers are worth.
-impl data::Seal for Key {
-    fn seal(&self, named: &[u8], page: &mut [u8; PAGE]) -> bool {
+impl Key {
+    /// Closes `d`. The first 40 bytes of `tail` are for it.
+    pub fn close(&self, named: &[u8], d: &mut [u8], tail: &mut [u8]) -> bool {
         use chacha20poly1305::{aead::AeadInPlace, KeyInit, XChaCha20Poly1305, XNonce};
-        let (d, tail) = page.split_at_mut(DATA);
         let h = boot_abi::kdf::hmac_sha256_2(&self.nonce, named, d);
         tail[..24].copy_from_slice(&h[..24]);
         let Ok(t) = XChaCha20Poly1305::new((&self.cipher).into()).encrypt_in_place_detached(XNonce::from_slice(&h[..24]), named, d) else { return false };
         tail[24..40].copy_from_slice(&t);
         true
     }
-    fn open(&self, named: &[u8], page: &mut [u8; PAGE]) -> bool {
+    pub fn open(&self, named: &[u8], d: &mut [u8], tail: &[u8]) -> bool {
         use chacha20poly1305::{aead::AeadInPlace, KeyInit, Tag, XChaCha20Poly1305, XNonce};
-        let (d, tail) = page.split_at_mut(DATA);
         XChaCha20Poly1305::new((&self.cipher).into()).decrypt_in_place_detached(XNonce::from_slice(&tail[..24]), named, d, Tag::from_slice(&tail[24..40])).is_ok()
+    }
+}
+/// XChaCha20-Poly1305. The nonce is a keyed hash over the name and the data, so it repeats only for the same block with the
+/// same content, whatever the random numbers are worth.
+impl data::Seal for Key {
+    fn seal(&self, named: &[u8], page: &mut [u8; PAGE]) -> bool {
+        let (d, tail) = page.split_at_mut(DATA);
+        self.close(named, d, tail)
+    }
+    fn open(&self, named: &[u8], page: &mut [u8; PAGE]) -> bool {
+        let (d, tail) = page.split_at_mut(DATA);
+        Key::open(self, named, d, tail)
     }
 }
 

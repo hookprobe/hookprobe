@@ -167,6 +167,64 @@ fn web(io: Io, input: &[u8]) -> ! {
     }
 }
 
+/// The other side of the one connection (ADR 0095 A1): a server of the gate. It is told name, user and password in one line, and says `ready` or why not.
+#[cfg(feature = "line")]
+mod line {
+    use super::*;
+    use hal::appwire::{Far, Side};
+    struct Gate {
+        out: [u8; 256],
+        from: usize,
+        to: usize,
+        ready: bool,
+        time: u64,
+    }
+    impl Far for Gate {
+        fn open(setting: &[u8], random: &[u8; 32], now: u64) -> Result<Self, &'static str> {
+            let g = hal::lineset::Given::read(setting).ok_or("the setting does not read")?;
+            if *random == [0; 32] || now == 0 {
+                return Err("no random numbers or no time");
+            }
+            let mut s = Gate { out: [0; 256], from: 0, to: 0, ready: false, time: now };
+            for part in [g.name.as_bytes(), b"|", g.user.as_bytes(), b"|", g.password, b"\n"] {
+                s.out.get_mut(s.to..s.to + part.len()).ok_or("too long")?.copy_from_slice(part);
+                s.to += part.len();
+            }
+            Ok(s)
+        }
+        fn received(&mut self, bytes: &[u8]) -> Result<(), &'static str> {
+            self.ready = bytes == b"ready\n";
+            if self.ready { Ok(()) } else { Err("the server does not know this user and password") }
+        }
+        fn to_send(&self) -> &[u8] {
+            &self.out[self.from..self.to]
+        }
+        fn sent(&mut self, n: usize) {
+            self.from += n;
+        }
+        fn ready(&self) -> bool {
+            self.ready
+        }
+        fn ask(&mut self, _: &[u8]) -> Result<(), &'static str> {
+            Err("nobody asks here")
+        }
+        fn reply(&mut self, _: &mut [u8]) -> Option<usize> {
+            None
+        }
+        fn time(&self) -> Option<u64> {
+            Some(self.time)
+        }
+    }
+    static mut SIDE: Side<Gate> = Side::new();
+    pub fn call(io: Io, cmd: u32, input: &[u8]) -> ! {
+        let o = unsafe { core::slice::from_raw_parts_mut((IO + io.out_at()) as *mut u8, io.out_max()) };
+        match unsafe { &mut *addr_of_mut!(SIDE) }.call(cmd, input, o) {
+            Some(n) => end(ST_OK, n as u32),
+            None => end(ST_BAD_INPUT, 0),
+        }
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn _start() -> ! {
     let Some(io) = Io::new(r32(H_SIZE) as usize / 4096).filter(|_| r32(0) == MAGIC) else { leave() };
@@ -185,6 +243,8 @@ pub extern "C" fn _start() -> ! {
         },
         CMD_MORE => piece(io),
         CMD_WEB => web(io, input),
+        #[cfg(feature = "line")]
+        c @ (CMD_LINE | CMD_ASK) => line::call(io, c, input),
         CMD_BLOCK if input.len() >= 4 => goes_on(io, input),
         CMD_TIMER => {
             let mut t = [0; 8];

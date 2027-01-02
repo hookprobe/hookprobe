@@ -70,6 +70,15 @@ pub fn web_program(name: &[u8; 16]) -> Option<(Running, u32)> {
     Some((Running { program, kept, dev: &mut *h.dev }, kib))
 }
 
+/// The program that runs and has the right to the one connection, and its package. With several: the first.
+#[cfg(feature = "accounts")]
+pub fn line_program() -> Option<(Running, [u8; 32])> {
+    let h = host()?;
+    let (name, hash) = h.live.seen().iter().filter(|s| s.state == State::Runs).find_map(|s| s.runs.filter(|p| p.rights.line > 0).map(|p| (*s.name, p.hash)))?;
+    let (program, kept) = h.live.running(&name)?;
+    Some((Running { program, kept, dev: &mut *h.dev }, hash))
+}
+
 fn host() -> Option<&'static mut Host> {
     // SAFETY: core 0 only, and no function here calls another one that takes it
     unsafe { (*core::ptr::addr_of_mut!(HOST)).as_mut() }

@@ -23,6 +23,8 @@ vmcert = ["heqk-tlsprov/vmcert", "dep:heqk-certreq"]
 apps = []
 # ADR 0097 A1: a piece of a new website is too.
 visitors = []
+# ADR 0092: the owner's setting for the database of accounts has a certificate in it.
+accounts = []
 
 [dependencies]
 heqk-tlsprov = { path = "../tlsprov" }
