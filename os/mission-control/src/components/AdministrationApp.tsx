@@ -71,6 +71,8 @@ const AdministrationApp: Component = () => {
   const [step, setStep] = createSignal<UploadStep | null>(null);
   const [sent, setSent] = createSignal(0);
   const [msg, setMsg] = createSignal('');
+  /** What became of the upload: beside its button, because the top of the page is out of sight there on a phone. */
+  const [upMsg, setUpMsg] = createSignal<{ ok: boolean; text: string } | null>(null);
   const [newKey, setNewKey] = createSignal('');
   const [newKey2, setNewKey2] = createSignal('');
   const [erase, setErase] = createSignal('');
@@ -86,15 +88,15 @@ const AdministrationApp: Component = () => {
 
   const upload = async () => {
     const f = file(); if (!f) return;
-    setMsg(''); setSent(0);
+    setUpMsg(null); setSent(0);
     try {
       const r = await uploadPack(packType(), f, () => (packType() === 'os_image'
         ? askOwnerKey('Update this device now?', 'The device checks the signature and that the image is newer, writes it, and restarts by itself. If it is your router, internet and Wi-Fi are gone until it is back.', 'Update and restart')
         : askOwnerKey('Send this pack to the device?', 'It changes what the device enforces. The device checks the signature and that it is newer first.', 'Send')), (s, n) => { setStep(s); setSent(n); });
-      setRolledStaged(r.staged); setMsg(r.text);
+      setRolledStaged(r.staged); setUpMsg({ ok: true, text: r.text });
     } catch (e) {
       setStep(null);
-      setMsg(e instanceof Error ? e.message : String(e));
+      setUpMsg({ ok: false, text: e instanceof Error ? e.message : String(e) });
       void refreshUploads(); // the refusal is in the device's own audit trail; show it
     }
   };
@@ -222,7 +224,7 @@ const AdministrationApp: Component = () => {
                   )}</For>
                 </div>
                 <label class="l0-card-sub" style={{ display: 'flex', 'flex-direction': 'column', gap: '4px' }}>Container file
-                  <input type="file" style={Object.assign({}, field, { padding: '8px' })} onChange={(e) => setFile(e.currentTarget.files?.[0] ?? null)} /></label>
+                  <input type="file" style={Object.assign({}, field, { padding: '8px' })} onChange={(e) => { setFile(e.currentTarget.files?.[0] ?? null); setUpMsg(null); }} /></label>
                 <Show when={step()}>
                   <ol class="plan-steps" aria-label="Upload progress">
                     <For each={STEPS}>{([s, label]) => {
@@ -234,6 +236,7 @@ const AdministrationApp: Component = () => {
                 <div class="l0-card-foot">
                   <button class="hp-btn hp-btn--primary" disabled={sample() || !file() || (step() !== null && step() !== 'done')} onClick={() => void upload()}>Upload and verify</button>
                 </div>
+                <Show when={upMsg()}><p class={upMsg()!.ok ? 'l0-card-sub' : 'plan-diff-warn'} role="status" style={{ margin: 0 }}>{upMsg()!.text}</p></Show>
                 <Show when={sample()}><p class="gate-reason">Preview: on a device this uploads, verifies and activates the pack (device password once; activation is signed with your signing key).</p></Show>
               </div>
             </Show>
@@ -333,7 +336,7 @@ const AdministrationApp: Component = () => {
                       </Show>
                       <p class="l0-card-sub" style={{ margin: 0 }}>Updates are signed OS images: the device checks the signature and that the image is newer, keeps the previous one, and restarts by itself to start the new one.</p>
                       <div class="l0-card-foot">
-                        <button class="hp-btn" onClick={() => { setSec('packs'); setPackType('os_image'); setMsg(''); }}>Update</button>
+                        <button class="hp-btn" onClick={() => { setSec('packs'); setPackType('os_image'); setMsg(''); setUpMsg(null); }}>Update</button>
                         {/* The signed pack rollback (msg 24) covers data packs only; an OS image falls back through the boot
                             loader's A/B trial, which the device does not report here yet — so no button that cannot work. */}
                         <span class="gate gate--off"><span class="gate-body" ref={(el) => el.setAttribute('inert', '')} aria-hidden="true"><button class="hp-btn">Roll back</button></span>

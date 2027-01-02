@@ -14,6 +14,8 @@ import { fetchJson } from './api';
 import { NoAnswer, post, whyFailed } from './actions';
 import { postSigned, MSG, TYPE_CODE } from './envelope';
 import { sha256Pure } from './sha256';
+import { imageProblem } from './osImage';
+import type { SystemView } from './system';
 
 export interface PackSlot { type: string; cap: number; generation: number; source: 'store' | 'boot'; applies?: 'now' | 'next_boot';
   /** The verified generation a rollback would return to (GET /api/upload, kernel PR #1047; null = nothing to roll back to). */
@@ -66,6 +68,10 @@ async function endOpen(): Promise<void> {
 /** Run the whole flow; `progress` reports the step and the bytes sent. Throws with the device's refusal. */
 export async function uploadPack(type: string, file: File, askKey: () => Promise<string | null> | string | null, progress: (s: UploadStep, sent: number) => void): Promise<UploadResult> {
   const bytes = new Uint8Array(await file.arrayBuffer());
+  if (type === 'os_image') {
+    const why = await imageProblem(bytes, (await fetchJson<SystemView>('/api/system').catch(() => null))?.boot_loader, sha256Hex);
+    if (why) throw new Error(why);
+  }
   const sha = await sha256Hex(bytes);
   const key = await askKey();
   if (!key) throw new Error('Cancelled.');
