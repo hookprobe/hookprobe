@@ -14,6 +14,7 @@
   policy-sign.py sign-rules KEYFILE RULES.BIN GEN OUT.SIG       # compiled rule pack (tools/rulepack.py, <= 64 KiB)
   policy-sign.py sign-oui KEYFILE OUI.TXT GEN OUT.SIG           # IEEE OUI vendor registry (<= 4 MiB; os/build/fpgen/gen_oui.py)
   policy-sign.py sign-wan KEYFILE WAN.TXT GEN OUT.SIG           # WAN mode / VLANs / mgmt_floor (<= 512 B; audit finding 11)
+  policy-sign.py check SUBCOMMAND PUBKEY_HEX FILE GEN FILE.SIG   # is this .SIG right? needs the public key only (SUBCOMMAND = the one that signs)
   policy-sign.py enroll-proof OWNERKEY                          # ADR 0058 D3: public_key + proof for POST /api/anchor/enroll
   policy-sign.py rotate OLDKEY NEWKEY GEN [DEVICE_ID]           # ADR 0058 D3: public_key + proof + signature for /api/anchor/rotate
                  (DEVICE_ID = device_id of GET /api/anchor, optional: with it the order names the device, HQROT2)
@@ -42,7 +43,8 @@ BLOCK.SIG / ALLOW.SIG (512 B): "HQBSIG1\\0"/"HQASIG1\\0" | gen u64 LE | len u64 
 Ed25519(key, "HQBLK1"/"HQALW1" | gen | len | sha256) | 0-pad. Distinct tags: a BLOCK signature never verifies as ALLOW. Keep KEYFILE off the device (it is the operator's authority).
 """
 import datetime, hashlib, os, struct, sys
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from cryptography.hazmat.primitives import serialization as ser
 
 
@@ -114,6 +116,52 @@ TYPE_CODE = {"shield_block": 0, "shield_allow": 1, "ioc": 2, "rules": 3, "oui": 
 def fp8(pk):
     """An owner key's fingerprint as rotate envelopes carry it in `arg`: SHA-256(public key)[..8], little-endian."""
     return struct.unpack("<Q", hashlib.sha256(pk).digest()[:8])[0]
+
+
+# the signed files besides POLICY.TXT: what is signed first, the magic of the .SIG, the largest file
+KINDS = {
+    "sign-blocklist": (b"HQBLK1", b"HQBSIG1\0", 16 << 20),
+    "sign-allowlist": (b"HQALW1", b"HQASIG1\0", 16 << 20),
+    "sign-renewed-block": (b"HQLBK1", b"HQLBSG1\0", 16 << 20),
+    "sign-renewed-allow": (b"HQLAW1", b"HQLASG1\0", 16 << 20),
+    "sign-ioc": (b"HQIOC1", b"HQISIG1\0", 16 << 20),
+    "sign-devices": (b"HQDEV1", b"HQDSIG1\0", 16 << 10),
+    "sign-wifi": (b"HQWIF1", b"HQWSIG1\0", 1 << 10),
+    "sign-rules": (b"HQRUL1", b"HQRSIG1\0", 64 << 10),
+    "sign-oui": (b"HQOUI1", b"HQOSIG1\0", 4 << 20),
+    "sign-wan": (b"HQWAN1", b"HQNSIG1\0", 512),
+}
+
+
+def parts(sub, body, gen):
+    """(the .SIG without its signature and padding, the signed message) for one file."""
+    d = hashlib.sha256(body).digest()
+    if sub == "sign":
+        if len(body) != 4096 or not body.startswith(b"HQPOL1"):
+            sys.exit("POLICY.TXT must be the exact 4096-byte staged file starting with HQPOL1")
+        meta, (tag, magic) = struct.pack("<Q", gen), (b"HQPOL1", b"HQPSIG1\0")
+    else:
+        tag, magic, cap = KINDS[sub]
+        if len(body) > cap:
+            sys.exit(f"file larger than {cap} bytes")
+        meta = struct.pack("<QQ", gen, len(body))
+    return magic + meta + d, tag + meta + d
+
+
+def check(sub, pub, body, gen, sig):
+    """Why this .SIG does not belong to this file under this key and generation, or None."""
+    head, msg = parts(sub, body, gen)
+    if len(sig) != 512 or sig[:8] != head[:8] or sig[len(head) + 64:].strip(b"\0"):
+        return "this is no signature file of this kind"
+    if sig[8:16] != head[8:16]:
+        return f"it is for generation {struct.unpack('<Q', sig[8:16])[0]}, not {gen}"
+    if sig[:len(head)] != head:
+        return "it was made for other contents"
+    try:
+        Ed25519PublicKey.from_public_bytes(pub).verify(sig[len(head):len(head) + 64], msg)
+    except InvalidSignature:
+        return "another key signed it, or it is damaged"
+    return None
 
 
 def mgmt_args(rest):
@@ -238,26 +286,11 @@ def main():
         print(pubhex(load(a[1])))
     elif a[:1] == ["sign"] and len(a) == 5:
         k, pol, gen, out = load(a[1]), open(a[2], "rb").read(), int(a[3]), a[4]
-        if len(pol) != 4096 or not pol.startswith(b"HQPOL1"):
-            sys.exit("POLICY.TXT must be the exact 4096-byte staged file starting with HQPOL1")
-        d = hashlib.sha256(pol).digest()
-        sig = k.sign(b"HQPOL1" + struct.pack("<Q", gen) + d)
-        open(out, "wb").write((b"HQPSIG1\0" + struct.pack("<Q", gen) + d + sig).ljust(512, b"\0"))
+        head, msg = parts("sign", pol, gen)
+        open(out, "wb").write((head + k.sign(msg)).ljust(512, b"\0"))
         print(f"POLICY.SIG written (generation {gen})")
-    elif a[:1] in (["sign-blocklist"], ["sign-allowlist"], ["sign-ioc"], ["sign-devices"], ["sign-wifi"], ["sign-rules"], ["sign-oui"], ["sign-wan"], ["sign-renewed-block"], ["sign-renewed-allow"]) and len(a) == 5:
+    elif len(a) == 5 and a[0] in KINDS:
         k, body, gen, out = load(a[1]), open(a[2], "rb").read(), int(a[3]), a[4]
-        tag, magic, cap = {
-            "sign-blocklist": (b"HQBLK1", b"HQBSIG1\0", 16 << 20),
-            "sign-allowlist": (b"HQALW1", b"HQASIG1\0", 16 << 20),
-            "sign-renewed-block": (b"HQLBK1", b"HQLBSG1\0", 16 << 20),
-            "sign-renewed-allow": (b"HQLAW1", b"HQLASG1\0", 16 << 20),
-            "sign-ioc": (b"HQIOC1", b"HQISIG1\0", 16 << 20),
-            "sign-devices": (b"HQDEV1", b"HQDSIG1\0", 16 << 10),
-            "sign-wifi": (b"HQWIF1", b"HQWSIG1\0", 1 << 10),
-            "sign-rules": (b"HQRUL1", b"HQRSIG1\0", 64 << 10),
-            "sign-oui": (b"HQOUI1", b"HQOSIG1\0", 4 << 20),
-            "sign-wan": (b"HQWAN1", b"HQNSIG1\0", 512),
-        }[a[0]]
         if a[0].startswith("sign-renewed"):
             try:
                 ok = 2026 <= datetime.datetime.strptime(a[3][:8], "%Y%m%d").year <= 2099 and len(a[3]) == 10 and int(a[3][8:]) > 0
@@ -265,13 +298,13 @@ def main():
                 ok = False
             if not ok:
                 sys.exit("the number of a renewed list is its day and a counter from 01, YYYYMMDDNN")
-        if len(body) > cap:
-            sys.exit(f"file larger than {cap} bytes")
-        d = hashlib.sha256(body).digest()
-        meta = struct.pack("<QQ", gen, len(body))
-        sig = k.sign(tag + meta + d)
-        open(out, "wb").write((magic + meta + d + sig).ljust(512, b"\0"))
+        head, msg = parts(a[0], body, gen)
+        open(out, "wb").write((head + k.sign(msg)).ljust(512, b"\0"))
         print(f"{a[0][5:].upper()} signature written (generation {gen}, {len(body)} bytes)")
+    elif a[:1] == ["check"] and len(a) == 6 and (a[1] == "sign" or a[1] in KINDS):
+        why = check(a[1], bytes.fromhex(a[2]), open(a[3], "rb").read(), int(a[4]), open(a[5], "rb").read())
+        if why:
+            sys.exit(f"{a[5]}: {why}")
     elif a[:1] == ["enroll-proof"] and len(a) == 2:
         k = load(a[1])
         pk = bytes.fromhex(pubhex(k))
