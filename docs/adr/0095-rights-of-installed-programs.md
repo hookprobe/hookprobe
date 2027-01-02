@@ -124,8 +124,8 @@ that it can hold for them, and it does not allow them.
 
 **Status:** the operator has decided that a program may have one connection to the outside, to the address that the owner enters, and to no other. How, below, is
 the software factory's proposal with the kernel session's rules. **Built as a library (2027-01-02):** the right in the manifest, what kernel and program write to each other, when
-the connection opens and ends, the questions and the time limits (`hal/src/appline.rs`, `appwire.rs`), with a program that lies and another side that fails in the tests. **Not built:** the network connection
-itself, the owner's page for address and password, rules 7 and 8. **No kernel gives the right yet.** The number is taken here so that nobody takes it twice: **right 7,
+the connection opens and ends, the questions and the time limits (`hal/src/appline.rs`, `appwire.rs`), with a program that lies and another side that fails in the tests. **Built for a cloud machine (2027-01-02, feature `accounts`, tested in its emulator only):** the connection itself, the owner's request for
+address, name, user, password and authority (`GET` and `POST /api/accounts/database`), and rule 8 in a build with the graph. **Not built:** anybody who asks the program something, and with that rule 7. **No image gives the right yet.** The number is taken here so that nobody takes it twice: **right 7,
 commands 7 and 8.** (`Pages`, handing pages to a website, is a separate proposal and is meant to get right 8.)
 
 **What for:** the sign-in of ADR 0092 on a cloud machine keeps its list of changes in an external database. The program that speaks to the database gets this right.
@@ -145,7 +145,7 @@ It is an ordinary signed program, so it has its own memory, its own budget and n
 2. One connection at a time, and a growing pause after a failure.
 3. **It opens only with a known time and good random numbers.** Without the time no certificate can be checked. There is no way around either.
 4. **A password** comes from the sealed settings with the message "opened". It never goes to a web page or into a log line. A new one overwrites the former one in both copies on the disk, and whoever changes one thing
-   enters everything again (`hal/src/lineset.rs`, built and not used yet).
+   enters everything again (`hal/src/lineset.rs`).
 5. **The sign-in waits across many calls, so the wait has an end:** a fixed number of questions, a time limit, and "no" when it runs out.
 6. **What the program says is not believed.** The sign-in checks each change itself (ADR 0092 D9). A program that answers for another customer, with an old answer or
    to another question is part of the tests.
