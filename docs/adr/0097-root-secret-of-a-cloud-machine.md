@@ -149,7 +149,7 @@ behind them lie a table and two halves of 32 MiB.
 - One partition at most is open for writing, and only while something is written there. Before, the one with the secret stayed open.
 - **Who signs** (operator, 2027-01-01): the operator, with a key that signs pages and nothing else. It is not a slot of `trustkeys`, where an empty slot means the boot key: without this key no
   package is shown. The file is 8 KiB with both signatures, Ed25519 and SLH-DSA-SHA2-128s, then the package (`heqk_site::signed`, `heqk-sign pages`). The signatures are over its front, which holds the
-  sum of every page, its length and its generation; the generation is the version in the table. No key is in the source yet.
+  sum of every page, its length and its generation; the generation is the version in the table. The operator's two public halves are in `sitepages.rs`; the tests use a key that their build makes.
 - **The package says which website it is:** its names are signed with its pages, at most eight. A package without a name is not shown. It is shown under the first one; the others lead there (301, asked again each time), so that nobody finds a page twice. So the order of the names has a meaning, and the website's certificate has to hold all of them: without that a browser never gets as far as being led on.
 - **One package can hold two websites,** for example a website and its documentation (2027-01-02). They are signed once and change together. The second has names and header lines of its own, and its
   pages lie below `/~other` in the package. That is no address: a page of one website is never shown under a name of the other, and the kernel checks that itself for each answer. A form belongs to the

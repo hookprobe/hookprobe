@@ -17,8 +17,18 @@ pub struct Pair {
     pub slh: [u8; 32],
 }
 
-/// The key that signs pages and nothing else: the two public halves that `heqk-sign keygen` writes. The operator puts it in.
-pub const KEY: Option<Pair> = None;
+/// The key that signs pages and nothing else: the two public halves that `heqk-sign keygen` writes. A new
+/// one is a new image, and what the old one signed is not shown by it.
+pub const KEY: Option<Pair> = Some(Pair {
+    ed: [
+        0x51, 0x49, 0x9c, 0x90, 0xc7, 0xa6, 0x85, 0x95, 0xa0, 0xed, 0xfb, 0x27, 0xbf, 0x68, 0xbc, 0xed,
+        0x26, 0xec, 0xcc, 0xf6, 0x70, 0xa7, 0x29, 0xa1, 0x03, 0xdf, 0xa2, 0xd0, 0x66, 0xbb, 0x7a, 0x7f,
+    ],
+    slh: [
+        0x67, 0xa4, 0xf3, 0x71, 0x72, 0xd2, 0x58, 0xe2, 0x95, 0xe4, 0xab, 0xea, 0x1d, 0xe2, 0x89, 0xa2,
+        0x98, 0x23, 0xbd, 0x80, 0xce, 0xff, 0xff, 0x6e, 0xd6, 0x55, 0x99, 0x95, 0xe7, 0xad, 0x32, 0x73,
+    ],
+});
 
 /// The gate's key, only while the gate runs. In `sitegate` from the start: that image is for tests, and shows a website to a browser.
 #[cfg(any(feature = "scsigate", feature = "sitegate"))]
@@ -198,7 +208,7 @@ pub fn gate() -> bool {
     };
     let mut s = Store::new(0);
     let refused = |why| Err(Why::Package(why));
-    row("no key: a signed package is not shown", KEY.is_some() || bring(&mut s, &mut m, ONE, 1, None, front, room) == refused(Bad::Signature));
+    row("without the gate's key: what it signed is not shown, by this image's own key or none", bring(&mut s, &mut m, ONE, 1, None, front, room) == refused(Bad::Signature));
     // SAFETY: as above
     unsafe { *core::ptr::addr_of_mut!(TEST) = Some(TEST_KEY) };
     let from = crate::clock::ticks();

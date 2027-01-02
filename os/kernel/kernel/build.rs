@@ -132,7 +132,7 @@ fn main() {
         gen_test_site(&dir, &std::env::var("OUT_DIR").unwrap());
         gen_app_packages(&dir, &std::env::var("OUT_DIR").unwrap());
     }
-    if std::env::var("CARGO_FEATURE_SCSIGATE").is_ok() || std::env::var("CARGO_FEATURE_SITEGATE").is_ok() {
+    if std::env::var("CARGO_FEATURE_VMGATE").is_ok() && std::env::var("CARGO_FEATURE_SITEPAGES").is_ok() {
         gen_signed_pages(&dir, &std::env::var("OUT_DIR").unwrap());
     }
     // ADR 0092 D1 (bench): el0-iam, everything that checks who somebody is, in a process of its own
