@@ -45,7 +45,7 @@
         }
       ],
       "not_known": "no `memory` object in the answer",
-      "note": "heqk's own two stores, not all of the machine's memory. The heap gives nothing back, so its number only goes up until the next start."
+      "note": "heqk's own two stores, not all of the machine's memory. The heap gives nothing back, so its number only goes up until the next start. On the model it stayed the same in two runs with 13 sign-ins each and 1,160 requests in all, so it says little about load of that kind."
     },
     {
       "name": "machine.cores.found",
@@ -186,7 +186,7 @@
         }
       ],
       "not_known": "never",
-      "note": "Sessions, not people. A device has one person today, the owner."
+      "note": "Sessions, not people. A device has one person today, the owner. Never more than 8: a ninth sign-in puts the oldest session out, the number stays 8, and no count says that it happened."
     },
     {
       "name": "signin.events",
