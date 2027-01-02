@@ -128,6 +128,10 @@ esac
 # Without the private key on this host: --policy-pubkey (or HEQK_POLICY_PUBKEY) and --policy-sigs, see sign-staged.sh.
 TOOL="$HEQK/tools/policy-sign.py"
 . "$HERE/sign-staged.sh"
+# A release without a named key: HookProbe's own public one, from the source. Its files are signed where the private half is.
+if [ -z "$POLICY_KEY$POLICY_PUB" ] && [ "${HOOKPROBE_DEBUG_ACCESS:-0}" != 1 ]; then
+  POLICY_PUB="$(python3 -I "$HERE/heqk_boot_root.py" policy-pubkey)"
+fi
 if [ -n "$POLICY_KEY" ]; then
   pub="$(python3 -I "$TOOL" pubkey "$POLICY_KEY")" || { echo "FATAL: --policy-key unreadable"; exit 1; }
   [ -z "$POLICY_PUB" ] || [ "$POLICY_PUB" = "$pub" ] || { echo "FATAL: --policy-key is not the private half of the given public policy key"; exit 1; }
