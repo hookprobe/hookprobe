@@ -16,7 +16,7 @@ use std::{collections::{BTreeMap, HashMap}, time::Instant};
 struct Mem(HashMap<u64, Box<Page>>);
 impl Store for Mem {
     type Error = ();
-    fn get(&mut self, k: u64, out: &mut Page) -> Result<bool, ()> { Ok(self.0.get(&k).map(|p| *out = **p).is_some()) }
+    fn get(&mut self, k: u64, out: &mut Page) -> Result<Got, ()> { Ok(self.0.get(&k).map(|p| *out = **p).is_some().into()) }
     fn put(&mut self, k: u64, p: &Page) -> Result<(), ()> { self.0.insert(k, Box::new(*p)); Ok(()) }
     fn commit(&mut self) -> Result<(), ()> { Ok(()) }
 }

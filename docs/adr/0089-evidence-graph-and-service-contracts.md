@@ -997,7 +997,7 @@ over device-to-device mesh.
 3. The feed starts its clock at 8 days and refills. HomePods'.
 4. Proof: QEMU, traffic, restart, the same walk. Then the CM5, on the operator's word.
 
-**What the graph does when the date is wrong** (2027-01-02, K-NIR, on a host; the rule is D6 of ADR 0101, approved by the operator the same day and in force when #3587 is merged). Nothing in the graph goes because of a date: its
+**What the graph does when the date is wrong** (2027-01-02, K-NIR, on a host; the rule is D6 of ADR 0101, in force since the same day). Nothing in the graph goes because of a date: its
 week, the labels' ids and the record of sign-ins count from the start of the machine or by their number. Dates come in at one place, the refill, and there two things were missing:
 
 | The date at the refill | Before | Now (`graphfill`) |
