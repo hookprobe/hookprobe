@@ -140,11 +140,12 @@ It is an ordinary signed program, so it has its own memory, its own budget and n
 
 **Rules**
 
-1. **The address** is a number, or a name that the kernel resolves and holds to. Never the machine itself, a loopback or a link-local address: a cloud provider's
+1. **The address** is a number. A name would begin a connection to a name server that nobody has declared (K-NIR's review, ADR 0089 A8.2). Never the machine itself, a loopback or a link-local address: a cloud provider's
    address for machine data is one of those.
 2. One connection at a time, and a growing pause after a failure.
 3. **It opens only with a known time and good random numbers.** Without the time no certificate can be checked. There is no way around either.
-4. **A password** comes from the sealed settings with the message "opened". It never goes to a web page or into a log line.
+4. **A password** comes from the sealed settings with the message "opened". It never goes to a web page or into a log line. A new one overwrites the former one in both copies on the disk, and whoever changes one thing
+   enters everything again (`hal/src/lineset.rs`, built and not used yet).
 5. **The sign-in waits across many calls, so the wait has an end:** a fixed number of questions, a time limit, and "no" when it runs out.
 6. **What the program says is not believed.** The sign-in checks each change itself (ADR 0092 D9). A program that answers for another customer, with an old answer or
    to another question is part of the tests.
@@ -152,7 +153,8 @@ It is an ordinary signed program, so it has its own memory, its own budget and n
 8. The watch over the machine's own connections is told about this one, so that it reports every other.
 
 **What is missing before a program can run on a cloud machine** *(kernel session, 2027-01-02)*: nothing starts programs there, they have no place on its data disk, and the
-limits for one call are the emulator's (2 s). The limits have to be measured on such a machine first, with the longest step of a TLS handshake. Nothing of `apps` has
+limits for one call are the emulator's (2 s). The limits have to be measured on such a machine first, with the longest step of a TLS handshake: 6.8 million instructions in one call, and 22,752 bytes of stack,
+measured on an emulated Cortex-A76. Nothing of `apps` has
 run on a real cloud machine yet.
 
 **Gates:** the program cannot reach another address; the line opens without time or random numbers in no case; each rule above has a test; the CM5's image is the same, byte for byte.

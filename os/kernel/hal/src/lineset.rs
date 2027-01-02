@@ -15,10 +15,12 @@
 //! stored password to an address and an authority of their own.
 //!
 //! **The password is in four places, and each is wiped:** the page's form (the caller's buffer), [`Kept`] (wipes itself), the copy on
-//! the disk (sealed by the caller), and the program's memory (its own to wipe). No text here shows it: [`Wrong::why`] names a field and
+//! the disk ([`store`] and [`remove`] overwrite the former one), and the program's memory (its own to wipe). No text here shows it: [`Wrong::why`] names a field and
 //! never what was in it, and `Debug` of [`Setting`] and [`Given`] gives its length.
 use crate::appline::{may_reach, MAX_SETTING};
 use crate::iamabi::{R, W};
+use crate::idnotes::{Got, Notes, Seal, COPY, LINE};
+use crate::{BlockDev, BlockErr};
 pub use crate::wpaauth::wipe;
 
 /// The name in the certificate: a common name has at most 64 characters (X.520).
@@ -259,6 +261,49 @@ impl Drop for Kept {
     fn drop(&mut self) {
         self.clear();
     }
+}
+
+/// What the disk has.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Found {
+    /// Nobody has entered anything, or it was removed.
+    Nothing,
+    /// It is in [`Kept`]. Whether its address may still be reached, [`Kept::setting`] says.
+    Here,
+    /// There was one. The owner has to enter it again.
+    Damaged,
+}
+
+/// Onto the disk, in place of what was there. **Twice:** a note has two copies, and after one write the other would go on holding the
+/// former password. `Ok(false)`: this one counts from now on, and the former one may still stand in the other copy. An error: what
+/// stands there is the former one, this one, or damaged; the owner tries again. `page` is wiped.
+pub fn store<D: BlockDev + ?Sized>(notes: &mut Notes, dev: &mut D, key: &impl Seal, kept: &Kept, page: &mut [u8; COPY]) -> Result<bool, BlockErr> {
+    let once = notes.write(dev, key, &LINE, kept.bytes(), page);
+    let twice = once.and_then(|()| Ok(notes.write(dev, key, &LINE, kept.bytes(), page).is_ok()));
+    wipe(page);
+    twice
+}
+
+/// At the start. An error is not [`Found::Nothing`]: the disk did not answer. `page` is wiped.
+pub fn fetch<D: BlockDev + ?Sized>(notes: &Notes, dev: &D, key: &impl Seal, kept: &mut Kept, page: &mut [u8; COPY]) -> Result<Found, BlockErr> {
+    kept.clear();
+    let found = match notes.read(dev, key, &LINE, page) {
+        Ok(Got::Note(n)) if page.get(..n).is_some_and(|b| kept.load(b)) && kept.setting(&[]).is_some() => Ok(Found::Here),
+        Ok(Got::Nothing) => Ok(Found::Nothing),
+        Ok(_) => Ok(Found::Damaged),
+        Err(e) => Err(e),
+    };
+    if found != Ok(Found::Here) {
+        kept.clear();
+    }
+    wipe(page);
+    found
+}
+
+/// The owner takes it away. The memory first: whatever the disk says, nothing is sent with it any more.
+pub fn remove<D: BlockDev + ?Sized>(notes: &mut Notes, dev: &mut D, kept: &mut Kept) -> Result<(), BlockErr> {
+    kept.clear();
+    notes.erase(dev, &LINE)
 }
 
 /// The authority as the owner pastes it: one certificate as text, between its two lines. How long it is in `out`, as DER. Spaces and

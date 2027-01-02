@@ -450,3 +450,122 @@ fn random_bytes() {
     // the test did reach the inside: some of what it made was a setting
     assert!(settings > 1000, "{settings} settings, {texts} addresses");
 }
+
+/// A disk that takes so many more writes, and then none.
+struct Disk {
+    s: Vec<[u8; 512]>,
+    left: usize,
+    dead: bool,
+}
+impl Disk {
+    fn new() -> Disk {
+        Disk { s: vec![[0; 512]; crate::idnotes::SECTORS as usize], left: usize::MAX, dead: false }
+    }
+    fn has(&self, what: &[u8]) -> bool {
+        self.s[..64].concat().windows(what.len()).any(|w| w == what)
+    }
+}
+impl BlockDev for Disk {
+    fn block_count(&self) -> u64 {
+        self.s.len() as u64
+    }
+    fn read_block(&self, lba: u64, buf: &mut [u8; 512]) -> Result<(), BlockErr> {
+        if self.dead {
+            return Err(BlockErr::Io);
+        }
+        *buf = self.s[lba as usize];
+        Ok(())
+    }
+    fn write_block(&mut self, lba: u64, buf: &[u8; 512]) -> Result<(), BlockErr> {
+        self.left = self.left.checked_sub(1).ok_or(BlockErr::Io)?;
+        self.s[lba as usize] = *buf;
+        Ok(())
+    }
+    fn flush(&mut self) -> Result<(), BlockErr> {
+        Ok(())
+    }
+}
+/// It hides nothing, so that a password that was left behind is found.
+struct Open;
+impl Seal for Open {
+    fn seal(&self, named: &[u8], copy: &mut [u8; COPY]) -> bool {
+        let m = boot_abi::kdf::hmac_sha256_2(&[7; 32], named, &copy[..crate::idnotes::NOTE]);
+        copy[crate::idnotes::NOTE..][..32].copy_from_slice(&m);
+        true
+    }
+    fn open(&self, named: &[u8], copy: &mut [u8; COPY]) -> bool {
+        boot_abi::kdf::hmac_sha256_2(&[7; 32], named, &copy[..crate::idnotes::NOTE]) == copy[crate::idnotes::NOTE..][..32]
+    }
+}
+const FORMER: &[u8] = b"the former password";
+const LATER: &[u8] = b"and the later one";
+
+fn kept(password: &[u8]) -> Kept {
+    let d = der(300);
+    let (mut s, mut k) = (good(&d), Kept::new());
+    s.given.password = password;
+    k.keep(&s, &[]).unwrap();
+    k
+}
+/// As after a start: what was found, and the password.
+fn started(d: &Disk) -> (Result<Found, BlockErr>, Vec<u8>) {
+    let (mut n, mut k, mut page) = (Notes::new(0), kept(b"what was in memory"), [9; COPY]);
+    let found = n.look(d).and_then(|_| fetch(&n, d, &Open, &mut k, &mut page));
+    assert!(page == [0; COPY] || d.dead);
+    (found, k.setting(&[]).map_or(vec![], |s| s.given.password.to_vec()))
+}
+
+#[test]
+fn on_the_disk_the_former_password_goes() {
+    let (mut d, mut n, mut page) = (Disk::new(), Notes::new(0), [0; COPY]);
+    assert_eq!(started(&d), (Ok(Found::Nothing), vec![]));
+    assert_eq!(store(&mut n, &mut d, &Open, &kept(FORMER), &mut page), Ok(true));
+    assert_eq!((started(&d), page == [0; COPY]), ((Ok(Found::Here), FORMER.to_vec()), true));
+    assert_eq!(store(&mut n, &mut d, &Open, &kept(LATER), &mut page), Ok(true));
+    assert_eq!((started(&d), d.has(FORMER), d.has(LATER)), ((Ok(Found::Here), LATER.to_vec()), false, true));
+    let mut k = kept(LATER);
+    remove(&mut n, &mut d, &mut k).unwrap();
+    assert_eq!((started(&d), d.has(LATER), k.is_empty()), ((Ok(Found::Nothing), vec![]), false, true));
+}
+
+#[test]
+fn a_disk_that_stops_leaves_one_of_the_two() {
+    let (mut first, mut n, mut page) = (Disk::new(), Notes::new(0), [0; COPY]);
+    store(&mut n, &mut first, &Open, &kept(FORMER), &mut page).unwrap();
+    let mut seen = [0; 3];
+    for left in 0..=40 {
+        let mut d = Disk { s: first.s.clone(), left, dead: false };
+        let mut n = Notes::new(0);
+        n.look(&d).unwrap();
+        let said = store(&mut n, &mut d, &Open, &kept(LATER), &mut page);
+        assert!(page == [0; COPY]);
+        let (found, password) = started(&d);
+        assert_eq!(found, Ok(Found::Here), "{left} writes");
+        // what it says is what stands there
+        match said {
+            Err(_) => assert_eq!(password, FORMER),
+            Ok(both) => assert_eq!((password, both), (LATER.to_vec(), !d.has(FORMER) && left >= 34), "{left} writes"),
+        }
+        seen[said.map_or(0, |both| 1 + usize::from(both))] += 1;
+    }
+    assert!(seen.iter().all(|n| *n > 0), "{seen:?}");
+}
+
+#[test]
+fn what_does_not_open_is_damaged_and_a_silent_disk_is_no_empty_one() {
+    let (mut d, mut n, mut page) = (Disk::new(), Notes::new(0), [0; COPY]);
+    store(&mut n, &mut d, &Open, &kept(FORMER), &mut page).unwrap();
+    for copy in 0..2 {
+        d.s[copy * 16][20] ^= 1;
+    }
+    assert_eq!(started(&d), (Ok(Found::Damaged), vec![]));
+    // a note that opens and is no setting
+    n.write(&mut d, &Open, &LINE, b"something else", &mut page).unwrap();
+    assert_eq!(started(&d), (Ok(Found::Damaged), vec![]));
+    let mut k = kept(FORMER);
+    d.dead = true;
+    assert_eq!((fetch(&n, &d, &Open, &mut k, &mut page), k.is_empty(), page == [0; COPY]), (Err(BlockErr::Io), true, true));
+    // taking it away ends its use, also when the disk does not answer
+    let mut k = kept(FORMER);
+    assert_eq!((remove(&mut n, &mut d, &mut k), k.is_empty()), (Err(BlockErr::Io), true));
+}
