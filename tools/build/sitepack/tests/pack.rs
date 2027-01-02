@@ -139,7 +139,9 @@ fn a_second_website_in_the_same_package() {
         assert_eq!((a.status, got.as_slice()), (status, body.as_bytes()), "{host}{path}");
         assert!(head.contains(&format!("\r\n{line}\r\n")), "{host}{path}: {head}");
     }
-    assert!(pack("", "", &items).is_err() && pack("example.org\n", "", &items).is_err() && pack("docs.example.org\n", "Set-Cookie: a=b\r\n", &items).is_err());
+    let same = "X-Frame-Options: DENY\r\n";
+    assert!(pack("docs.example.org\n", same, &items).is_ok() && pack("docs.example.org\n", "", &items).is_err(), "nobody would be told that it goes out without any");
+    assert!(pack("", same, &items).is_err() && pack("example.org\n", same, &items).is_err() && pack("docs.example.org\n", "Set-Cookie: a=b\r\n", &items).is_err());
     let odd = folder("odd-site", &[("~other/index.html", b"x")]);
     assert!(sitepack::pack(&read_folder(&odd).unwrap(), "", 1).is_err(), "an address that nobody could open");
     for root in roots.into_iter().chain([odd]) {

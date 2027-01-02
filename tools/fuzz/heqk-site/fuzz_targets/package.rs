@@ -23,7 +23,7 @@ static GOOD: LazyLock<Vec<u8>> = LazyLock::new(|| {
 static TWO: LazyLock<Vec<u8>> = LazyLock::new(|| {
     let page = |path: &str| (path.to_string(), Item { kind: Kind::Page, content_type: 1, body: path.into() });
     let other = Other { names: "d.example\n", items: &[page("/"), page("/b/")].into(), lines: "X-A: b\r\n" };
-    let mut package = pack_two("a.example\n", &[page("/"), page("/a/")].into(), "", "", Some(other), 1).unwrap();
+    let mut package = pack_two("a.example\n", &[page("/"), page("/a/")].into(), "X-C: d\r\n", "", Some(other), 1).unwrap();
     package.truncate(front(&package).unwrap());
     package
 });

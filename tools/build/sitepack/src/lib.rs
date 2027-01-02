@@ -140,6 +140,9 @@ pub fn pack_two(names: &str, items: &Items, lines: &str, list: &str, other: Opti
     if !are_lines(lines) || !are_lines(other_lines) {
         return Err("a header line that is not allowed".into());
     }
+    if other.is_some() && lines.is_empty() != other_lines.is_empty() {
+        return Err("one of the two websites has no header lines".into());
+    }
     if let Some(path) = items.keys().find(|p| is_other(p)) {
         return Err(format!("{path}: no website can have this address"));
     }

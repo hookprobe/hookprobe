@@ -36,8 +36,7 @@ impl Not {
         match self {
             Not::Package(why) => why.is_the_package(),
             Not::Store(why) => why == Refusal::Damaged,
-            Not::NoName => true,
-            Not::Program(_) | Not::Busy => false,
+            Not::NoName | Not::Program(_) | Not::Busy => false,
         }
     }
 }
