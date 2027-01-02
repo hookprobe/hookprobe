@@ -1188,6 +1188,28 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         self.set(key, Ptr::NONE)
     }
 
+    /// The first key of the raw block table at or after `from` that has a block, if any: a cursor that costs one path and needs
+    /// nothing kept between calls. Changes that are not committed yet are seen.
+    pub fn next_key(&mut self, from: u64) -> Result<Option<u64>, FsError> {
+        if raw_key(from).is_err() {
+            return Ok(None);
+        }
+        let top = self.tree()?;
+        Ok(tree::first(&mut self.dev, self.node, top, from, RAW_END)?.map(|(k, _)| k))
+    }
+
+    /// Remove every key in `lo..hi` of the raw block table. What is written does not grow with their number: the nodes at the two
+    /// ends of the range. Their blocks stay untouched on the device, as with [`Fs::delete`].
+    pub fn delete_keys(&mut self, lo: u64, hi: u64) -> Result<(), FsError> {
+        if hi > RAW_END {
+            return Err(FsError::Key);
+        }
+        if lo >= hi {
+            return Ok(());
+        }
+        self.clear(lo, hi)
+    }
+
     pub(crate) fn set(&mut self, key: u64, p: Ptr) -> Result<(), FsError> {
         // What the change does to the namespace's count is worked out first (it reads), and made once the tree
         // has changed (it cannot fail): the two never differ.
@@ -1656,9 +1678,12 @@ impl<'m, D: BlockDev> Fs<'m, D> {
     }
 }
 
+/// Where the keys of the raw block table end: the engine keeps the last ones for itself.
+const RAW_END: u64 = (1 << object::TABLE_SHIFT) - quota::RESERVED;
+
 /// The raw block table is keys below 2^40; the other tables are the object layer's ([`object`]).
 fn raw_key(key: u64) -> Result<(), FsError> {
-    if key < (1 << object::TABLE_SHIFT) - quota::RESERVED {
+    if key < RAW_END {
         Ok(())
     } else {
         Err(FsError::Key)
