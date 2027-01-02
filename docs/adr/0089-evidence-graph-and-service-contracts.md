@@ -803,6 +803,10 @@ one that was not used for the longest time, if that is more than 8 days; a devic
 
 Tried with a home that brings a third more places than its table holds: the same graph as with a table 29 times as large, after a restart and after an erase, and every event has its name in its chapter.
 
+**The day never comes from the clock alone** (2027-01-02, on a host; the same rule as in the store's keeper). "Not used for 8 days" is a question of time. With a day years ahead
+every row looks old, so a full table gives up what was used this week, and what is used on that day is never old again. Both are shown in a test. `placenum::Days` goes on from the time of the store's last sealing and counts the
+time since the start; only a second source or the owner sets it (`Keeper::confirm`). After weeks switched off it is too early until then, so a place keeps its row too long and never too short. A stored event whose time lies after today counts as today.
+
 **"Who ever tried to reach this address?"** (2026-12-31, on a host, the same test.) Looking back like this after an incident is the reason for the year (A6.4). A place that came back after its row went has several numbers, so
 the question goes in two steps: collect every number that the store has with this address or name (`placenum::Numbers`), and give them to HSDE as one small table (`hsde-query`, `Field::Joined`). A new number needs more than 8 days
 of silence, so one place has about 40 a year at most. In a home of 40 days, 66 addresses and names had several numbers: which devices, how often, first and last were the same as counted from the plain list of events, in all 66, and also in
