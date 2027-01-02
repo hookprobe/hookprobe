@@ -235,7 +235,7 @@ mod rulecat;
 mod mcstate;
 // Parity G11: SNTP over the WAN uplink for the AP image (its Mission Control node is LAN-side).
 #[cfg(feature = "netsvc")]
-mod wanntp; #[cfg(feature = "svcdeps")] mod wandns; #[cfg(feature = "svcdeps")] mod svcprobe; #[cfg(feature = "quictap")] mod quictap; #[cfg(feature = "graphtab")] mod graphcost; #[cfg(feature = "graphsrv")] mod graphhost; #[cfg(feature = "graphsrv")] mod graphfeed; #[cfg(feature = "graphsrv")] mod graphlabel; #[cfg(feature = "graphsrv")] mod graphaccess; // ADR 0089 D3 probes, D7 QUIC Initials, A2.5 graph cost (bench)
+mod wanntp; #[cfg(feature = "svcdeps")] mod wandns; #[cfg(feature = "svcdeps")] mod svcprobe; #[cfg(feature = "quictap")] mod quictap; #[cfg(feature = "graphtab")] mod graphcost; #[cfg(feature = "graphsrv")] mod graphhost; #[cfg(any(feature = "graphsrv", feature = "srvgraph"))] mod graphbox; #[cfg(feature = "srvgraph")] mod srvgraph; #[cfg(feature = "graphsrv")] mod graphfeed; #[cfg(feature = "graphsrv")] mod graphlabel; #[cfg(any(feature = "graphsrv", feature = "srvgraph"))] mod graphaccess; // ADR 0089 D3 probes, D7 QUIC Initials, A2.5 graph cost (bench)
 #[cfg(feature = "netsvc")]
 mod access; #[cfg(feature = "iamsrv")] mod iamhost; #[cfg(feature = "actlog")] mod lastrec; #[cfg(feature = "hsdekeys")] #[cfg_attr(feature = "cm5", allow(dead_code))] mod hsdekeys; #[cfg(feature = "devnum")] mod devnums; #[cfg(feature = "evqueue")] mod evqueue; // ADR 0092 step 1: who did what in Mission Control
 #[cfg(feature = "netsvc")]

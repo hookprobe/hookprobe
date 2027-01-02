@@ -15,6 +15,8 @@
 #   packet in two halves; many visitors who ask nothing, and many connections that say nothing, do not keep the owner out
 #   a visitor sends a form: nobody can before the owner has made a key for it; then the owner reads it, and no other session; it is there after
 #   a restart; with a new system disk that has another owner key the former one opens it once more, and from then on the new one does (A2)
+# With SRVGRAPH=1 too (feature `srvgraph`, ADR 0089 A8, a test build only): what the machine began by itself, as its owner reads it. Visitors and a scan
+#   leave nothing there, a wrong owner key many times over reaches the owner's alert hook, and one connection that nothing allows is there at once
 # Without SITE the features are those of the real image (and `vmgate`, because QEMU has no random numbers): all come in at the
 # doors, the owner signs in, and a website that is not signed with the operator's key is refused.
 # Usage: cert-gate.sh <out-dir>   env: HEQK_EFI (an efiboot.efi that carries a kernel with cloud,mcserve,wpa3,visitors,vmgate; without
@@ -23,7 +25,7 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 OUT=${1:?usage: cert-gate.sh <out-dir>}; mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
 if [ -z "${HEQK_EFI:-}" ]; then
-  HEQK_FEATURES=cloud,mcserve,wpa3,$([ "${SITE:-0}" = 1 ] && echo sitegate || echo visitors,vmgate) BOOT=0 "$HERE/boot-heqk.sh" "$OUT/build"
+  HEQK_FEATURES=cloud,mcserve,wpa3,$([ "${SITE:-0}" = 1 ] && echo sitegate || echo visitors,vmgate)$([ "${SRVGRAPH:-0}" = 1 ] && echo ,srvgraph || true) BOOT=0 "$HERE/boot-heqk.sh" "$OUT/build"
   HEQK_EFI=$OUT/build/efiboot/aarch64-unknown-uefi/release/efiboot.efi
 fi
 # an owner for this test
@@ -506,6 +508,84 @@ def slow():
     step(f"PASS visitors who take a large page slowly: the next one got a page after {took[0]:.1f} s behind 8 of them, after {took[1]:.1f} s behind {PLACES}")
 
 
+def outgoing(m):
+    """What this machine began by itself (ADR 0089 A8): every address it may ask, and nobody who came to it."""
+    assert "[P-srvgraph] PASS" in m.text, "the self-test"
+    o = Owner("a.example.org")
+    at = "/api/graph/outgoing"
+    assert o.get("/api/capabilities")["graph_outgoing"] is True
+    with reach(o.name) as t:
+        assert ask(t, at, o.name)[0] == 401, "for somebody who is not signed in"
+
+    def look(said):
+        assert said["complete"] is True, said
+        return [r for r in said["records"] if r["expected"]], [r for r in said["records"] if not r["expected"]]
+    # the visitors and the silent connections of the last test are behind us; and now somebody who tries every door
+    for p in (port, port + 1):
+        for _ in range(60):
+            s = socket.socket()
+            s.settimeout(5)
+            try:
+                s.connect(("127.0.0.1", p))
+            except OSError:
+                pass
+            s.close()
+    allowed, odd = look(o.get(at))
+    assert not odd, f"odd, with only the time and the address: {odd}"
+    kinds = {(r["purpose"], r["protocol"], r["port"]) for r in allowed}
+    assert kinds == {("address", "udp", 67), ("time", "udp", 123)}, kinds
+    assert all(r["address"] and r["session"] is None and r["source"] is None for r in allowed), allowed
+    step(f"PASS {PLACES} visitors, 40 silent connections and 120 quick ones leave nothing in the list of what this machine began; there is its address and the time: {len(allowed)}")
+    # the owner's alert hook: a server of this test, which says nothing but "taken"
+    hook = socket.create_server(("127.0.0.1", 0))
+    got = []
+
+    def take():
+        while True:
+            c, _ = hook.accept()
+            c.settimeout(20)
+            try:
+                got.append(c.recv(4096))
+                c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                time.sleep(1)
+            except OSError:
+                pass
+            c.close()
+    threading.Thread(target=take, daemon=True).start()
+    to = hook.getsockname()[1]
+    said = o.post("/api/alert-hook", f"op=set&ip=10.0.2.2&port={to}&format=json&path=/heqk&secret=0123456789abcdef&min_severity=low&reason=test&permanent=true"
+                  f"&seq={int(time.time())}&owner_key={o.key}")
+    assert said.get("ok"), said
+    # ten wrong owner keys in ten minutes are a detection, and that is an alert. One address has five tries a minute
+    wrong, end = 0, time.time() + 300
+    while wrong < 10 and time.time() < end:
+        with reach(o.name) as t:
+            body = b"token=wrong"
+            t.sendall(f"POST /api/login HTTP/1.1\r\nHost: {o.name}\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body)
+            counted = b" 303 " in t.recv(4096).split(b"\r\n")[0]
+        wrong += counted
+        if not counted:
+            time.sleep(5)
+    assert wrong == 10, wrong
+    end = time.time() + 120
+    while not got and time.time() < end:
+        time.sleep(1)
+    assert got and got[0].startswith(b"POST /heqk"), f"no alert came: {got}"
+    allowed, odd = look(o.get(at))
+    alert = [r for r in allowed if r["purpose"] == "alert"]
+    assert not odd and len(alert) == 1, (odd, alert)
+    me = [s["session"] for s in o.get("/api/graph/access")["sessions"] if any(d["action"] == "setting" for d in s["did"])]
+    assert (alert[0]["address"], alert[0]["port"], alert[0]["count"]) == ("10.0.2.2", to, len(got)) and [alert[0]["session"]] == me and alert[0]["source"] == "10.0.2.2", (alert, me, len(got))
+    step("PASS an alert goes to the owner's hook: one allowed connection, with the session that set the hook and where that one was")
+    # one connection that nothing allows; its SYN leaves twice
+    o.get(at + "?begin-one")
+    time.sleep(2)
+    allowed, odd = look(o.get(at))
+    assert [(r["address"], r["protocol"], r["port"], r["purpose"], r["count"], r["session"]) for r in odd] == [("10.0.2.2", "tcp", 9, None, 1, None)], odd
+    step("PASS a connection that nothing allows is there at its first SYN, and the second one is no other")
+    time.sleep(61)   # the wrong keys above closed the sign-in for this address for a minute
+
+
 LETTER = {"name": "Zo\u00eb \u00c5ngstr\u00f6m", "email": "zoe@example.org", "subject": "Partner", "message": "Hello,\r\n<b>this</b> is \u0448 & more \U0001f642.", "more": ""}
 
 
@@ -759,6 +839,8 @@ if SITE:
     assert "visitors at a time from now on" not in m.text, "a TLS server for visitors whom nobody needs"
     crowd()
     assert f"{PLACES} visitors at a time from now on\n" in m.text, "not every TLS server for visitors has started"
+    if os.environ.get("SRVGRAPH") == "1":
+        outgoing(m)
     fault(m)
     update()
     slow()

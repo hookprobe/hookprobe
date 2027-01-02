@@ -392,6 +392,10 @@ graphtab = ["mcserve", "dep:neuro-core", "neuro-core/graphtab"]
 # the AP loop's frames into its events (needs `neuro` for the taps). Gate [P-graphfeed]. Shipping since the operator's
 # decision of 2026-12-29 (tools/ci/shipping-features.txt).
 graphsrv = ["mcserve", "dep:neuro-core", "dep:neuro-dp", "neuro-core/graphtab", "arch-aarch64/graphwin"]
+# ADR 0089 Amendment A8 (a test build only; never with graphsrv, never on a CM5): what a server on the internet began by itself, and what
+# allowed it. el0-graph is built with its feature `server`. GET /api/graph/outgoing (owner). Gates [P-srvgraph] and
+# tools/oci-a1/cert-gate.sh with SITE=1 SRVGRAPH=1. Use: cloud,mcserve,wpa3,visitors,srvgraph. Not in any image.
+srvgraph = ["mcserve", "dep:neuro-core", "neuro-core/graphtab"]
 # ADR 0092 D8 (bench): who did what, kept across restarts (crate heqk-actlog, kernel/src/lastrec.rs): written before an act
 # runs, its outcome after it; GET /api/access/log (owner). Gate [P-actlog]. Not in tools/ci/shipping-features.txt.
 actlog = ["netsvc", "dep:heqk-actlog"]

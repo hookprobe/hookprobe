@@ -306,7 +306,7 @@ const NTP_LOCAL_PORT: u16 = 39_223;
 const ALERT_PORTS: core::ops::Range<u16> = 32_768..39_000;
 const _: () = assert!(NTP_LOCAL_PORT < arch_aarch64::nat::EXT_BASE && ALERT_PORTS.end <= arch_aarch64::nat::EXT_BASE);
 const NTP_RETRY_MS: i64 = 16_000;
-const NTP_RESYNC_MS: i64 = 3_600_000;
+const NTP_RESYNC_MS: i64 = 3_600_000; const TIME_AT: [[u8; 4]; 2] = [[162, 159, 200, 1], [162, 159, 200, 123]]; // two anycast servers
 struct Sntp {
     sock: SocketHandle,
     /// Our outstanding request's transmit timestamp (0 = none outstanding).
@@ -348,7 +348,7 @@ pub struct McNode {
     mac: [u8; 6],
     pub ip: [u8; 4],
     pub leased: bool,
-    gw: Option<[u8; 4]>,
+    gw: Option<[u8; 4]>, #[cfg(feature = "srvgraph")] dhcp_at: Option<[u8; 4]>,
     ntp: Sntp,
     alert_sock: SocketHandle,
     alert: AlertSt,
@@ -429,7 +429,7 @@ impl McNode {
             sockets.add(tcp::Socket::new(rx, tx))
         };
         Some(McNode {
-            iface, sockets, handles, conns: [Conn::Reading { got: 0, since: 0, served: 0 }; ALL], plain_seen: [((0, 0), 0); CONNS], tls_open: [false; TLS_N], tls_hs: [false; TLS_N], tls_at: [[0; 2]; TLS_N], #[cfg(feature = "mctls")] syn_q: [([0; SYN_FRAME], 0, 0); SYN_Q], dhcp, mac, ip, leased: dhcp.is_none(), gw,
+            iface, sockets, handles, conns: [Conn::Reading { got: 0, since: 0, served: 0 }; ALL], plain_seen: [((0, 0), 0); CONNS], tls_open: [false; TLS_N], tls_hs: [false; TLS_N], tls_at: [[0; 2]; TLS_N], #[cfg(feature = "mctls")] syn_q: [([0; SYN_FRAME], 0, 0); SYN_Q], dhcp, mac, ip, leased: dhcp.is_none(), gw, #[cfg(feature = "srvgraph")] dhcp_at: None,
             ntp: Sntp { sock: ntp_sock, nonce: 0, rng: seed | 1, server: None, next_ms: 0, tries: 0, synced_once: false, result: None },
             alert_sock, alert: AlertSt::Idle, alert_cursor: None, alert_port: ALERT_PORTS.start + (seed % 6_000) as u16,
         })
@@ -500,7 +500,7 @@ impl McNode {
                     if let Some(r) = c.router {
                         let _ = self.iface.routes_mut().add_default_ipv4_route(r);
                     }
-                    self.gw = c.router.map(|r| r.octets());
+                    self.gw = c.router.map(|r| r.octets()); #[cfg(feature = "srvgraph")] { self.dhcp_at = Some(c.server.address.octets()); }
                     self.ntp.next_ms = 0; // a new lease: try time right away
                     self.ip = a;
                     self.leased = true;
@@ -513,7 +513,7 @@ impl McNode {
                         let _ = v.push(IpCidr::new(IpAddress::v4(ll[0], ll[1], ll[2], ll[3]), 16));
                     });
                     self.iface.routes_mut().remove_default_ipv4_route();
-                    self.gw = None;
+                    self.gw = None; #[cfg(feature = "srvgraph")] { self.dhcp_at = None; }
                     self.ip = ll;
                     self.leased = false;
                     changed = true;
@@ -757,7 +757,7 @@ impl McNode {
             return;
         }
         // Candidate list: the router this lease named, then two anycast servers.
-        let cands: [Option<[u8; 4]>; 3] = [self.gw, Some([162, 159, 200, 1]), Some([162, 159, 200, 123])];
+        let cands: [Option<[u8; 4]>; 3] = [self.gw, Some(TIME_AT[0]), Some(TIME_AT[1])];
         let pick = cands.iter().cycle().skip(n.tries as usize % 3).take(3).flatten().next().copied();
         let Some(srv) = pick else { return };
         n.rng ^= n.rng << 13;
@@ -913,7 +913,7 @@ pub fn run() -> ! {
     #[cfg(feature = "mctls")]
     let _ = crate::superv::complain_selftest(); // autoheal harness H4c: the complaint channel (every EL0 server loaded by now)
     #[cfg(all(feature = "hsh", feature = "mctls"))]
-    let _ = crate::hsh::probe_selftest(); /* D1: the functional probe of el0-hsh */ #[cfg(all(feature = "svcdeps", not(feature = "cm5")))] let _ = crate::svcprobe::selftest(); #[cfg(all(feature = "svcdeps", not(feature = "cm5")))] let _ = crate::svcprobe::live_selftest(); #[cfg(all(feature = "quictap", not(feature = "cm5")))] let _ = crate::quictap::selftest(); #[cfg(all(feature = "graphsrv", not(feature = "cm5")))] let _ = (crate::graphhost::selftest(), crate::graphfeed::selftest()); #[cfg(all(feature = "graphsrv", not(feature = "cm5")))] let _ = crate::graphlabel::selftest(); #[cfg(all(feature = "graphsrv", not(feature = "cm5")))] let _ = crate::graphlabel::keep_selftest(); #[cfg(all(feature = "graphsrv", not(feature = "cm5")))] let _ = (crate::graphfeed::explain_selftest() & crate::graphfeed::forget_selftest() & crate::graphfeed::users_selftest(), crate::graphaccess::selftest()); // + ADR 0089 D3 [P-svcdeps] [P-svcdeps-live], D7 [P-quictap] (bench)
+    let _ = crate::hsh::probe_selftest(); #[cfg(feature = "srvgraph")] let _ = crate::srvgraph::selftest(); /* D1: the functional probe of el0-hsh */ #[cfg(all(feature = "svcdeps", not(feature = "cm5")))] let _ = crate::svcprobe::selftest(); #[cfg(all(feature = "svcdeps", not(feature = "cm5")))] let _ = crate::svcprobe::live_selftest(); #[cfg(all(feature = "quictap", not(feature = "cm5")))] let _ = crate::quictap::selftest(); #[cfg(all(feature = "graphsrv", not(feature = "cm5")))] let _ = (crate::graphhost::selftest(), crate::graphfeed::selftest()); #[cfg(all(feature = "graphsrv", not(feature = "cm5")))] let _ = crate::graphlabel::selftest(); #[cfg(all(feature = "graphsrv", not(feature = "cm5")))] let _ = crate::graphlabel::keep_selftest(); #[cfg(all(feature = "graphsrv", not(feature = "cm5")))] let _ = (crate::graphfeed::explain_selftest() & crate::graphfeed::forget_selftest() & crate::graphfeed::users_selftest(), crate::graphaccess::selftest()); // + ADR 0089 D3 [P-svcdeps] [P-svcdeps-live], D7 [P-quictap] (bench)
     #[cfg(feature = "neuro")]
     let _ = crate::neuro::selftest(); // HookProbe Neuro N0: el0-neuro hosted (ABI, golden, fault, validation, backpressure)
     #[cfg(feature = "qemu-itest")]
@@ -989,7 +989,7 @@ pub fn run() -> ! {
             kprint!(" [MC] heqk Mission Control serving on http://{}.{}.{}.{}:{} ({})\n",
                 node.ip[0], node.ip[1], node.ip[2], node.ip[3], HTTP_PORT, if node.leased { "DHCP lease" } else { "link-local fallback" });
         }
-        node.flush(|f| nic.tx(f)); #[cfg(feature = "sensorsvc")] crate::sensorsvc::poll(mac, node.ip, [st.seen, st.forwarded, st.dropped].map(|v| v as u64), &mut |f| packet::verdict(f).1 == packet::PASS && nic.tx(f));
+        #[cfg(not(feature = "srvgraph"))] node.flush(|f| nic.tx(f)); #[cfg(feature = "srvgraph")] node.flush_told(|f| nic.tx(f)); #[cfg(feature = "sensorsvc")] crate::sensorsvc::poll(mac, node.ip, [st.seen, st.forwarded, st.dropped].map(|v| v as u64), &mut |f| packet::verdict(f).1 == packet::PASS && nic.tx(f));
         // the storage service's turn; what it sends passes the same egress verdict as every other frame
         #[cfg(feature = "storsvc")]
         if st.epoch_at_ms(0) != 0 {
@@ -1873,5 +1873,45 @@ impl McNode {
             self.handles[i] = Some(self.sockets.add(s));
         }
         kprint!(" [MC-TLS] HTTPS ready on :443\n");
+    }
+}
+
+/// ADR 0089 A8: this machine's frames, and what it began with them.
+#[cfg(feature = "srvgraph")]
+impl McNode {
+    /// `flush`, with what this machine may begin told before, and what it did begin after.
+    fn flush_told(&mut self, mut tx: impl FnMut(&[u8]) -> bool) {
+        #[cfg(feature = "vmgate")]
+        if crate::srvgraph::BEGIN.swap(false, core::sync::atomic::Ordering::Relaxed) {
+            self.begin_one();
+        }
+        let hook = crate::alerthook::get().map(|h| crate::srvgraph::alert(h.ip, h.port));
+        let time = |ip: Option<[u8; 4]>| ip.filter(|_| self.leased).map(crate::srvgraph::time);
+        let may = [self.dhcp.map(|_| crate::srvgraph::address([255; 4])), self.dhcp_at.map(crate::srvgraph::address), time(self.gw), time(Some(TIME_AT[0])), time(Some(TIME_AT[1])), hook];
+        crate::srvgraph::allow(may.into_iter().flatten());
+        self.flush(|f| {
+            let taken = tx(f);
+            if taken {
+                crate::srvgraph::left(f);
+            }
+            taken
+        });
+        crate::srvgraph::beat();
+    }
+
+    /// The gate's own connection to a place that nothing allows: its SYN, twice.
+    #[cfg(feature = "vmgate")]
+    #[allow(static_mut_refs)]
+    fn begin_one(&mut self) {
+        let f = crate::srvgraph::segment(self.ip, self.mac, self.gw.unwrap_or([0; 4]), (38_999, 9), 1, 2);
+        // SAFETY: as in `flush`: the serve loop alone uses the card's queue.
+        let dev = unsafe { &mut DEV };
+        for _ in 0..2 {
+            if dev.txn < TXQ {
+                dev.txq[dev.txn].0[..f.len()].copy_from_slice(&f);
+                dev.txq[dev.txn].1 = f.len();
+                dev.txn += 1;
+            }
+        }
     }
 }
