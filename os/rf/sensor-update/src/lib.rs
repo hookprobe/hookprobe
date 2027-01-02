@@ -45,7 +45,7 @@
 //! - **Not a verifier.** Whether an image is signed, by whom and with which schemes is
 //!   the caller's answer, [`Found`]. The signing identity for sensor firmware is not
 //!   decided, and nothing here touches a key.
-//! - **Not firmware and not a first stage.** No processor is chosen. Nothing calls this.
+//! - **Not firmware and not a first stage.** No processor is chosen. Only a bench calls this.
 //! - **[`Stored`] must survive a restart and be written whole or not at all.** [`store`]
 //!   keeps it in two copies so that a write cut short is not read as a whole one, on
 //!   the conditions it states. One that cannot be read starts the recovery image.
