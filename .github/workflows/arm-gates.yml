@@ -60,7 +60,7 @@ jobs:
           toolchain: nightly-2026-07-20
           components: rust-src, llvm-tools, clippy
           targets: aarch64-unknown-none-softfloat, wasm32-wasip1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1   # v7.1.0 — g4r: the shipping flavour embeds the Mission Control UI (gates.sh ensure_ui)
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce   # v7.1.0 — g4r: the shipping flavour embeds the Mission Control UI (gates.sh ensure_ui)
         with: { node-version: "24" }
       - name: Gate tooling (idempotent; the VM is pre-provisioned with the same list)
         run: tools/ci/apt-install.sh qemu-system-arm mtools dosfstools fdisk device-tree-compiler shellcheck python3-yaml
