@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The note of the devices that are erased, against a plain list, on a disk that loses power at each write.
+#![cfg(feature = "graphtab")]
 use neuro_core::leave::*;
 use neuro_core::splitmix64;
 use std::collections::BTreeMap;

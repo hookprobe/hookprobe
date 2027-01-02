@@ -189,13 +189,13 @@ pub const DEVICE_LEN: usize = 12;
 pub const STATS_LEN: usize = 112;
 pub const INFO_LEN: usize = 40;
 
-fn le16(b: &[u8]) -> u16 {
+pub(crate) fn le16(b: &[u8]) -> u16 {
     u16::from_le_bytes([b[0], b[1]])
 }
-fn le32(b: &[u8]) -> u32 {
+pub(crate) fn le32(b: &[u8]) -> u32 {
     u32::from_le_bytes([b[0], b[1], b[2], b[3]])
 }
-fn le64(b: &[u8]) -> u64 {
+pub(crate) fn le64(b: &[u8]) -> u64 {
     let mut a = [0u8; 8];
     a.copy_from_slice(&b[..8]);
     u64::from_le_bytes(a)
@@ -372,6 +372,46 @@ pub struct Server<const E: usize, const N: usize> {
     resets: u32,
     answers_unused: u32,
     events_refused: u32,
+}
+
+/// `CMD_ACCESS_EVENTS`, also of the graph of a server (`srvgraph`).
+pub(crate) fn access_events(t: &mut AccessTab, inb: &[u8]) -> u32 {
+    let (recs, rest) = inb.as_chunks::<ACCESS_EV>();
+    let mut bad = !rest.is_empty();
+    for r in recs {
+        bad |= !t.event(Acc { session: le64(r), target: le64(&r[8..]), last: le32(&r[16..]), kind: r[20], okind: r[21], act: r[22], res: r[23], ..Acc::default() });
+    }
+    if bad { ST_BAD_INPUT } else { ST_OK }
+}
+
+/// The IN of `CMD_ACCESS` is well formed.
+pub(crate) fn access_asked(inb: &[u8]) -> bool {
+    inb.len() == ACCESS_IN && inb[0] <= Q_TARGET && inb[2..4] == [0; 2]
+}
+
+/// `CMD_ACCESS`, for an `inb` that `access_asked` accepts and an `out` of `ACCESS_HDR` bytes at least.
+pub(crate) fn access_page(t: &AccessTab, inb: &[u8], out: &mut [u8]) -> usize {
+    let (skip, room) = (le32(&inb[4..]), (out.len() - ACCESS_HDR) / ACCESS_REC);
+    let (hdr, body) = out.split_at_mut(ACCESS_HDR);
+    let (mut total, mut put) = (0u32, 0usize);
+    t.each(inb[0], inb[1], le64(&inb[8..]), |r| {
+        if total >= skip && put < room {
+            let o = &mut body[put * ACCESS_REC..(put + 1) * ACCESS_REC];
+            o[0..8].copy_from_slice(&r.session.to_le_bytes());
+            o[8..16].copy_from_slice(&r.target.to_le_bytes());
+            o[16..20].copy_from_slice(&r.first.to_le_bytes());
+            o[20..24].copy_from_slice(&r.last.to_le_bytes());
+            o[24..26].copy_from_slice(&r.count.to_le_bytes());
+            o[26..32].copy_from_slice(&[r.kind, r.okind, r.act, r.res, crate::accesstab::class_of(r.kind), 0]);
+            put += 1;
+        }
+        total += 1;
+    });
+    let c = t.c;
+    for (i, v) in [total, skip.min(total) + put as u32, c.bad, c.unknown, c.sessions_out, c.refused_out, c.over, 0].iter().enumerate() {
+        hdr[4 * i..4 * i + 4].copy_from_slice(&v.to_le_bytes());
+    }
+    ACCESS_HDR + put * ACCESS_REC
 }
 
 impl<const E: usize, const N: usize> Server<E, N> {
@@ -610,37 +650,8 @@ impl<const E: usize, const N: usize> Server<E, N> {
                 }
                 (ST_OK, LABELS_HDR + n * LABEL_REC)
             }
-            CMD_ACCESS_EVENTS => {
-                let (recs, rest) = inb.as_chunks::<ACCESS_EV>();
-                let mut bad = !rest.is_empty();
-                for r in recs {
-                    bad |= !self.access.event(Acc { session: le64(r), target: le64(&r[8..]), last: le32(&r[16..]), kind: r[20], okind: r[21], act: r[22], res: r[23], ..Acc::default() });
-                }
-                (if bad { ST_BAD_INPUT } else { ST_OK }, 0)
-            }
-            CMD_ACCESS if inb.len() == ACCESS_IN && inb[0] <= Q_TARGET && inb[2..4] == [0; 2] && out.len() >= ACCESS_HDR => {
-                let (skip, room) = (le32(&inb[4..]), (out.len() - ACCESS_HDR) / ACCESS_REC);
-                let (hdr, body) = out.split_at_mut(ACCESS_HDR);
-                let (mut total, mut put) = (0u32, 0usize);
-                self.access.each(inb[0], inb[1], le64(&inb[8..]), |r| {
-                    if total >= skip && put < room {
-                        let o = &mut body[put * ACCESS_REC..(put + 1) * ACCESS_REC];
-                        o[0..8].copy_from_slice(&r.session.to_le_bytes());
-                        o[8..16].copy_from_slice(&r.target.to_le_bytes());
-                        o[16..20].copy_from_slice(&r.first.to_le_bytes());
-                        o[20..24].copy_from_slice(&r.last.to_le_bytes());
-                        o[24..26].copy_from_slice(&r.count.to_le_bytes());
-                        o[26..32].copy_from_slice(&[r.kind, r.okind, r.act, r.res, crate::accesstab::class_of(r.kind), 0]);
-                        put += 1;
-                    }
-                    total += 1;
-                });
-                let c = self.access.c;
-                for (i, v) in [total, skip.min(total) + put as u32, c.bad, c.unknown, c.sessions_out, c.refused_out, c.over, 0].iter().enumerate() {
-                    hdr[4 * i..4 * i + 4].copy_from_slice(&v.to_le_bytes());
-                }
-                (ST_OK, ACCESS_HDR + put * ACCESS_REC)
-            }
+            CMD_ACCESS_EVENTS => (access_events(&mut self.access, inb), 0),
+            CMD_ACCESS if access_asked(inb) && out.len() >= ACCESS_HDR => (ST_OK, access_page(&self.access, inb, out)),
             CMD_RESET if inb.is_empty() => {
                 self.labels.clear();
                 self.labels_live = false;
