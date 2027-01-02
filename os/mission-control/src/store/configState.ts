@@ -10,6 +10,7 @@ import { createSignal } from 'solid-js';
 import { fetchJson } from './api';
 import { postSigned, MSG } from './envelope';
 import { approve } from './approve';
+import { refusedText } from './refused';
 
 export interface ConfigView {
   state: 'none' | 'trial' | 'committed' | 'reverted' | 'refused' | string;
@@ -59,7 +60,7 @@ async function act(path: string, ask: string): Promise<string> {
   const r = await postSigned<Res & { ok: boolean }>(path, { reason: reason.trim(), permanent: 'true' },
     (e) => ({ msg: confirm ? MSG.CFG_CONFIRM : MSG.CFG_ROLLBACK, generation: e.generation, digest: e.digest }));
   await refreshConfig();
-  if (!r.ok) throw new Error(`The device refused: ${r.refused}`);
+  if (!r.ok) throw new Error(refusedText(r.refused));
   return confirm ? `Kept: configuration generation ${r.generation} is now committed.` : `Rolled back: the device is going back to the previous configuration (from generation ${r.generation}).`;
 }
 export const confirmConfig = () => act('/api/config/confirm', 'Keep this configuration?');

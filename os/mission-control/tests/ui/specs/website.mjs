@@ -61,7 +61,7 @@ export default async function (t) {
 
   await input.setInputFiles(file(4));
   await button.click(); await t.approve({ key: 'wrong' });
-  await page.locator('text=The device password is wrong. Nothing changed.').waitFor({ timeout: 5000 });
+  await page.locator('text=The device did not accept the password, so nothing changed.').waitFor({ timeout: 5000 });
   ok(got.length === 0, 'a wrong password: said in words, and not one piece is sent');
 
   drop = 2;

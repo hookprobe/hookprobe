@@ -32,6 +32,7 @@ import RestartButton from './RestartButton';
 import Icon from './Icon';
 import { Logo } from './LogoMark';
 import Answer from './Answer';
+import { refusedText } from '../store/refused';
 
 type Step = 'hi' | 'internet' | 'wifi' | 'key' | 'review' | 'launch' | 'done';
 const ORDER: Step[] = ['hi', 'internet', 'wifi', 'key', 'review', 'launch', 'done'];
@@ -82,7 +83,7 @@ const SetupApp: Component = () => {
       if (!k) return;
       const p = await enrollProof();
       const r = await enroll({ public_key: p.publicKey, proof: p.proof, owner_key: k });
-      if (!r.ok) { setEnrollMsg(`The device refused: ${r.refused}`); if (/DataVolume|no (artifact|configuration) store/i.test(r.refused ?? '')) setNoBundle(true); void refreshAnchor(); }
+      if (!r.ok) { setEnrollMsg(refusedText(r.refused)); if (/DataVolume|no (artifact|configuration) store/i.test(r.refused ?? '')) setNoBundle(true); void refreshAnchor(); }
       else setEnrollMsg('Done: the device now trusts this signing key.');
     } catch (e) { setEnrollMsg(e instanceof Error ? e.message : String(e)); }
   };

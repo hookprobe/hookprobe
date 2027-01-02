@@ -12,6 +12,7 @@
 import { createSignal } from 'solid-js';
 import { fetchJson } from './api';
 import { NoAnswer, post, whyFailed } from './actions';
+import { refusedText } from './refused';
 
 export interface WebsiteView {
   available: boolean;
@@ -56,7 +57,7 @@ async function patient<T>(ask: () => Promise<T>): Promise<T> {
 
 async function send(b: Uint8Array, generation: bigint, key: string): Promise<void> {
   const begun = await post<Resp>('/api/site/begin', { size: String(b.length), generation: String(generation), owner_key: key });
-  if (!begun.ok || !begun.id) throw new Told(begun.refused === 're-authentication failed' ? 'The device password is wrong. Nothing changed.' : `The device refused it: ${begun.refused}`);
+  if (!begun.ok || !begun.id) throw new Told(refusedText(begun.refused));
   const most = begun.chunk_max ?? 2048;
   const { csrf } = await fetchJson<{ csrf: string }>('/api/session');
   // a device that does not say `ahead` takes one piece after the other
@@ -69,7 +70,7 @@ async function send(b: Uint8Array, generation: bigint, key: string): Promise<voi
       const r = await fetch(`/api/site/chunk?id=${begun.id}&off=${off}`, { method: 'POST', credentials: 'same-origin', headers: { 'X-HQ-CSRF': csrf, 'content-type': 'application/octet-stream' }, body: part }).catch(() => null);
       const j = r && (await r.json().catch(() => null)) as Resp | null;
       if (j?.ok && typeof j.received === 'number') return arrived(j.received);
-      if (j && !j.ok) throw new Told(`The device refused it: ${j.refused}`);
+      if (j && !j.ok) throw new Told(refusedText(j.refused));
       // no answer: the piece may have arrived or not, and the device knows how much it has
       const c = (await patient(() => fetchJson<WebsiteView>('/api/site'))).coming;
       if (!c || c.checking || c.size !== b.length || typeof c.received !== 'number') throw new Told('The device no longer has the part that was sent. Begin again.');
@@ -94,7 +95,7 @@ async function send(b: Uint8Array, generation: bigint, key: string): Promise<voi
   for (let n = 1; ; n++) {
     try {
       const f = await post<Resp>('/api/site/finish', { id: begun.id });
-      if (!f.ok) throw new Told(`The device refused it: ${f.refused}`);
+      if (!f.ok) throw new Told(refusedText(f.refused));
       return;
     } catch (e) {
       if (!(e instanceof NoAnswer) || n >= TRIES) throw e;

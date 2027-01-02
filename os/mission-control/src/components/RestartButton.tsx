@@ -7,6 +7,7 @@ import { type Component, Show, createSignal } from 'solid-js';
 import { post } from '../store/actions';
 import { approve } from '../store/approve';
 import Answer from './Answer';
+import { refusedText } from '../store/refused';
 
 const RestartButton: Component<{ sample?: boolean; primary?: boolean; label?: string }> = (props) => {
   const [msg, setMsg] = createSignal('');
@@ -20,7 +21,7 @@ const RestartButton: Component<{ sample?: boolean; primary?: boolean; label?: st
       const o = await post<{ ok: boolean; note?: string; refused?: string }>('/api/reboot', { reason: reason.trim(), permanent: 'true', owner_key: key });
       setMsg(o.ok ? `Restarting: ${o.note ?? 'the device restarts in a few seconds'}. This page reconnects when it is back.`
         : /HTTP 404/.test(o.refused ?? '') ? 'This device cannot be restarted from Mission Control yet. Power-cycle it instead.'
-        : `The device refused: ${o.refused}`);
+        : refusedText(o.refused));
     } catch (e) {
       setMsg(e instanceof Error ? e.message : String(e));
     } finally { setBusy(false); }

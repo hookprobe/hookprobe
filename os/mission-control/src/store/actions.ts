@@ -6,6 +6,7 @@
 import { createSignal } from 'solid-js';
 import { fetchJson } from './api';
 import { approve } from './approve';
+import { refusedText } from './refused';
 
 export interface ActiveAction { id: number; kind: string; target: string; expires_in_s: number }
 export interface AuditRow { session: string; kind: string; target: string; ttl_s: number; ok: boolean; result: string; reason: string }
@@ -49,7 +50,7 @@ export function whyFailed(e: unknown): string {
 }
 /** A click must always end in words: a write that throws becomes a refusal with the reason. */
 export const said = (w: Promise<Result>): Promise<Result & { failed?: boolean }> => w.catch((e) => ({ ok: false, failed: true, refused: whyFailed(e) }));
-export const refusal = (r: Result & { failed?: boolean }): string => (r.failed ? r.refused! : `Refused by the device: ${r.refused}`);
+export const refusal = (r: Result & { failed?: boolean }): string => (r.failed ? r.refused! : refusedText(r.refused, 'Refused by the device'));
 
 /** Run one action. `ownerKey` is required for isolate / shield_allow (re-authentication). */
 export function runAction(kind: Kind, target: string, ttlS: number, reason: string, ownerKey?: string) {
