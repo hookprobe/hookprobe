@@ -31,7 +31,8 @@ counts (its accounts, its devices, its tunnels) is not described in this reposit
 ## Served today
 
 The check finds the request and every key of these ten entries in the kernel's source, and that neither the image for the CM5 nor
-the one for a cloud machine leaves the request out. **None of them was asked of a running cloud machine.**
+the one for a cloud machine leaves the request out. **All ten were asked of a running machine, on the model of an Oracle
+machine** (below). None was asked of a real cloud machine.
 
 | Name | Request | What it is |
 |---|---|---|
@@ -45,8 +46,48 @@ the one for a cloud machine leaves the request out. **None of them was asked of 
 | `signin.sessions_now` | `GET /api/session` | Sessions that are live now |
 | `signin.events` | `GET /api/access` | Sign-ins, refused keys, denied requests and changes since the start |
 
-**Perhaps absent on a cloud machine:** the three figures of `GET /api/capabilities` come from the device tree, and a cloud machine may describe
-itself in another way. To be looked at on the next one.
+### Asked of a running machine, 2 January 2027
+
+The model of an Oracle machine in QEMU: an emulated Neoverse-N1 with four cores and 2 GiB, which describes itself by ACPI and
+has no device tree. A test build with the cloud image's features and `vmgate` (the model has no random numbers). The machine
+got a data disk and a certificate as an owner gives them, and the six requests were asked over HTTPS with the owner signed in.
+
+| Figure | On the model |
+|---|---|
+| `machine.memory.total_bytes`, `machine.cores.found`, `machine.cores.running` | **Not there.** `GET /api/capabilities` has no `hardware` object. They have `not_on` for a cloud machine now |
+| `machine.memory.used_bytes` | There: 236,192 of 1,048,576 bytes of the heap, 5,124,096 of 505,413,632 bytes of frames, pressure 22 |
+| `machine.cpu.part_us` | There, for seven parts |
+| `machine.storage.used_bytes` | `null`, as its entry says |
+| `machine.restarts`, `machine.frames` | There |
+| `signin.sessions_now`, `signin.events` | There: one session, one sign-in. The rows beside the totals hold the address of whoever signed in, so a reader takes the totals only |
+
+So a cloud machine says how full heqk's own stores are, and not how much memory or how many cores it has. Whether the clock is
+set is in the answer already: `clock` in `GET /api/health`, "unsynced" on the model.
+
+### The same machine under load, 2 January 2027
+
+Two runs on the model, each read by the signed-in owner in between: 500 requests on one connection, 100 new connections one
+after the other, 12 more sign-ins, then 560 new connections in 2, 4 and 8 lanes side by side. Every request was answered, no
+frame was dropped and nothing crashed.
+
+| Figure | What it did |
+|---|---|
+| `machine.memory.used_bytes` | **Nothing.** Heap, frames and pressure were the same number in every one of 66 readings |
+| `machine.cpu.part_us` | The only one that moved. The part that serves HTTPS went from 2 to 3 thousandths of a second at rest to between 24 and 160, mostly 70 to 100, with 213 once, of the 500 it may use. It was never held back |
+| `signin.sessions_now` | Rose to 8 and stayed there. The ninth sign-in put the oldest session out. The count of sign-ins went on to 13 in each run, and no count says that five were put out |
+| `machine.frames`, `machine.restarts` | Frames went up, none dropped, no crash |
+
+What this says for a recommendation, and what it does not:
+
+- **Memory in use is no sign of load of this kind.** It may still be a sign of something that was not tried here.
+- **More lanes brought no more connections:** about 9 new connections in a second with 2, 4 and 8 lanes alike, while the part
+  that serves HTTPS used a fifth of its time at most. So the time went somewhere that no figure shows. This is what
+  `machine.cpu.busy_share` under Missing is for. The 9 is the speed of an emulated processor on a Mac and says nothing about
+  a real machine.
+- **A full table of sessions looks like a calm one.** Whoever reads `signin.sessions_now` has to know that 8 is the most.
+
+Not shown by this: a real cloud machine, the image as it ships (without `vmgate`), a public website with visitors, the
+tunnel, and load that lasts longer than two minutes.
 
 ## Missing
 

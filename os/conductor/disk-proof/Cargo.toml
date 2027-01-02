@@ -1,0 +1,31 @@
+# disk-proof: a BARE-METAL test program (no OS of any kind) that runs HPSF on a real NVMe drive with the kernel's own driver,
+# on the NanoPi M5 or on QEMU `virt`. U-Boot starts it with `booti`, as it starts os/kernel/m5probe. Bench tool, never in an image.
+[package]
+name = "disk-proof"
+version = "0.0.26"
+edition = "2021"
+publish = false
+license = "LicenseRef-HookProbe-HRL-1.0"
+
+[workspace]
+
+[[bin]]
+name = "disk-proof"
+path = "src/main.rs"
+test = false
+bench = false
+
+[features]
+default = ["storvol"]
+# The name that the kernel's driver (arch-aarch64/src/nvme.rs, used here as it is) knows its write half by.
+storvol = []
+
+[dependencies]
+hpsf = { path = "../hpsf" }
+
+[profile.release]
+panic = "abort"
+opt-level = 2
+lto = true
+codegen-units = 1
+overflow-checks = true

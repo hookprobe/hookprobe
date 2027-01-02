@@ -5,7 +5,7 @@
 //! (phase 1b of its road), and of phase 2 [`intake`], the way in for events, and [`log`], the newest events on the disk in a
 //! lasting layout. Of phase 3 [`segment`], the packed form of older events, [`partly`], which pages of it a question has read, [`ahead`], several pages with one request, and [`chapter`],
 //! what is missing in the stretch of the log they came from; [`catalogue`] keeps chapters and lets go of them; [`named`] keeps what the numbers in events stand for; [`round`]
-//! takes people out for good; [`keeper`] says when each of these is due.
+//! takes people out for good; [`keeper`] says when each of these is due; [`place`] says where each page lies on a volume.
 //!
 //! **The layouts are lasting ones since 2026-12-30** (`HSDELOG1`, `HSDESEG1`, `HSDECHA1`, `HSDECAT2`), after an A76 had measured the
 //! packing. Every later HSDE reads them: `tests/lasting.rs` keeps bytes of that day. What another version wrote is told apart from
@@ -23,6 +23,7 @@ pub mod log;
 pub mod named;
 pub mod pack;
 pub mod partly;
+pub mod place;
 pub mod round;
 pub mod probe;
 pub mod seal;

@@ -23,7 +23,18 @@ survey of main at `dad19d37` (2026-12-08).
 | K11 | A memory budget for storage beside the models | None: the models reserve their windows before the workers start; no table names consumers | Buffers and the block cache. The engine's own need, measured: a 32-block cache (128 KiB) and a 64-entry queue (256 KiB) whatever the volume size, plus the space bitmap (1 bit per block) (HPSF spec 11a). An object commit and a chunk upload now run in bounded steps: every operation, at every object and chunk size (4 MiB included), completes with a 32-entry queue and 20 cache blocks (spec 11a). A whole replication pass (copy, publish, read-back) runs in bounded steps too, one volume per step: 32 requests and 24 cache blocks on each volume (spec 10). A repair (a pass that also reads back what the secondary holds) needs the same. A storage step may ask the device to drop its cache (`BlockDev::forget`), so a read-back reads the medium |
 | K12 | Local discovery (DNS-SD `_hsp._udp`) | **Partly there:** an mDNS responder for the device's own names (`heqk.local`, policy-gated, rate-limited); no service records. Adding them is small | Clients finding the node |
 
-**Two hardware items gate K1 to K3 on metal: an 8 GB CM5, and an NVMe drive with an M.2 carrier for the bench.**
+**Corrected 2027-01-02: the bench has an NVMe drive.** The line that stood here (2026-12-08) asked for one with an M.2 carrier for the CM5. Two days later the NanoPi M5 arrived with a 512 GB NVMe
+drive in its own slot, which was measured under Linux (`docs/design/heqk-nanopi-m5-bench-runbook-2026-11-26.md`). So K3 on a real drive needs no purchase. It needs heqk on that board: its
+boot chain, its PCIe controller, and then the NVMe driver that runs in QEMU today. By ADR 0064 A1 that port waits for H0, which is the operator's to change. The drive holds a Linux partition, so nothing
+writes to it without the operator's word. An 8 GB CM5 is needed only for K1 on a CM5.
+
+**Decided by the operator, 2027-01-02: an NVMe drive on the CM5 is not a viable option, because of its cost.** So no gate may wait for one. K2 on the CM5 is not pursued, and K3 on
+a real drive belongs to a board that has a slot of its own. H0 (ADR 0064) never asked for NVMe and is unchanged. What the CM5 stores on, its eMMC or a USB disk (K4), is open.
+
+**The operator, 2027-01-02: "m5 is the way forward for now."** So HPSF meets its first real NVMe drive on the NanoPi M5. `os/conductor/disk-proof` is the program for it: no
+operating system, the kernel's own NVMe driver, started by U-Boot. It reads only, unless someone types `ERASE` at its console. It passes in QEMU (reading, 1,000 commits, the
+emulator stopped at four moments, each followed by a whole volume; no write was lost there, so that is no power cut). **It has not run on the board.** It is not a port of heqk: what ADR 0064 A1 says about H0 and
+the RK3576 drivers stands until the operator changes it.
 
 ## 2. Block interface (K6), stated as behaviour
 

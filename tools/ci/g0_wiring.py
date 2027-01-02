@@ -77,6 +77,7 @@ CARGO_NOT_IN_GATES = {
     "os/conductor/el0-harness": "Conductor harness as an EL0 server, bare-metal target, not wired into os/kernel; not yet gated",
     "os/conductor/neon-proof": "bare-metal NEON test program for QEMU virt, build-host tooling; not yet gated",
     "os/conductor/avx-proof": "bare-metal AVX2 test program for QEMU pc, build-host tooling; not yet gated",
+    "os/conductor/disk-proof": "bare-metal HPSF-on-NVMe test program for the NanoPi M5 and QEMU virt, bench tooling; not yet gated",
 }
 
 # W6: gate -> regex that must match the text of at least one root workflow.

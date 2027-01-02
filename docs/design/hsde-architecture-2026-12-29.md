@@ -144,6 +144,9 @@ Every event has: `id` (device, start number, counter), `kind`, `schema`, `tenant
 - **One small save writes 27 blocks of 4 KiB** (measured on that disk), as the estimate of 26 in section 6 assumed.
 - The layout holds events as they come, 80 bytes each. The packed form is that of the chapters (below); the log keeps events as they came.
 - **On a small or full volume (2026-12-30):** HPSF gives old blocks back only when it is asked. Saves and clearings run inside `Fs::run`, which undoes a failed one; then the volume is asked and the same save is done again. Tested over 150 rounds on a volume of 1 MB, with the power cut between the two.
+- **The whole store on HPSF (2027-01-02, build host):** log, chapters, list, letting go and a round on one volume (`hsde-store/tests/onfs.rs`; until then only the log had run on HPSF). `hsde_store::place` says which page has which number there, and **these numbers are a lasting layout.** HPSF got two calls for it, without a new format: `Fs::next_key` and `Fs::delete_keys`.
+  - 400 made-up days of one home on a volume of 32 MB that was full 16 to 27 times: everything younger than a year is there, once; the device that asked is out; no block is left behind.
+  - The power cut at 250 places in three days with a chapter sealed in them, unconfirmed writes lost, kept or torn: what was saved is there, once. **Not covered there:** a cut during a round (that is tested on the shelf in memory), the seal's cipher, and a real disk.
 
 ## 4. Storage format (deliverable 4)
 
