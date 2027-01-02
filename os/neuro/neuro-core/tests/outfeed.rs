@@ -112,17 +112,73 @@ fn without_a_clock_it_says_so() {
 fn the_order_decides_and_not_the_beat() {
     let mut k = kernel();
     let mut f = OutFeed::new(1);
-    // before it was allowed, while it was, and after: all in one beat
-    f.took(&k, &frame(TCP, [203, 0, 113, 7], 443, 1), 2);
+    let hook = |n| frame(TCP, [203, 0, 113, 7], 443, n);
+    // before it was allowed, while it was, in the 30 s after, and later: all in one beat
+    f.took(&k, &hook(1), 2);
     f.declare(&k, HOOK, OWNER, 3);
     f.declare(&k, HOOK, OWNER, 4);
-    f.took(&k, &frame(TCP, [203, 0, 113, 7], 443, 2), 5);
-    f.withdraw(&k, HOOK, 6);
-    f.withdraw(&k, HOOK, 7);
-    f.took(&k, &frame(TCP, [203, 0, 113, 7], 443, 3), 8);
-    let s = json(&mut f, &mut k, 9, None).unwrap();
-    assert!(s.contains("\"expected\":false,\"count\":2,\"first\":2,\"last\":8") && s.contains("\"expected\":true,\"count\":1,\"first\":5"), "{s}");
+    f.took(&k, &hook(2), 5);
+    f.withdraw(HOOK, 6);
+    f.withdraw(HOOK, 20); // says nothing new: it ends at 36
+    f.took(&k, &hook(3), 5 + GRACE_S);
+    f.took(&k, &hook(4), 6 + GRACE_S);
+    let s = json(&mut f, &mut k, 50, None).unwrap();
+    assert!(s.contains("\"expected\":false,\"count\":2,\"first\":2,\"last\":36") && s.contains("\"expected\":true,\"count\":2,\"first\":5,\"last\":35"), "{s}");
     assert!(s.ends_with("\"complete\":true}"), "nothing was refused: {s}");
+}
+
+#[test]
+fn a_setting_that_changes_hands() {
+    let hook = |n| frame(TCP, [203, 0, 113, 7], 443, n);
+    let other = Some((7, Ip::V4([192, 0, 2, 77])));
+    // taken back within the 30 s: the same setting, and the server hears nothing
+    let mut k = kernel();
+    let mut f = machine(&k);
+    assert!(f.beat(&mut k, 3));
+    f.withdraw(HOOK, 4);
+    f.declare(&k, HOOK, OWNER, 10);
+    f.took(&k, &hook(1), 100);
+    assert!(f.beat(&mut k, 100));
+    assert_eq!((k.events, k.g.out.decls().count()), (2, 2));
+    assert!(!json(&mut f, &mut k, 101, None).unwrap().contains("\"expected\":false"));
+    // it ends at its time, also in the server, when nothing else happens; set again later, it is a second one
+    let ends = |k: &Kernel| k.g.out.decls().filter(|d| d.purpose == P_ALERT).map(|d| (d.since, d.until)).collect::<Vec<_>>();
+    f.withdraw(HOOK, 200);
+    f.declare(&k, Place { port: 444, ..HOOK }, OWNER, 201);
+    f.took(&k, &hook(2), 210); // another setting does not shorten the 30 s
+    assert!(f.beat(&mut k, 229) && ends(&k) == [(2, 0), (201, 0)]);
+    assert!(f.beat(&mut k, 260) && ends(&k) == [(2, 230), (201, 0)], "{:?}", ends(&k));
+    f.withdraw(Place { port: 444, ..HOOK }, 300);
+    f.declare(&k, Place { port: 444, ..HOOK }, OWNER, 400);
+    assert!(f.beat(&mut k, 401) && ends(&k) == [(2, 230), (201, 330), (400, 0)], "{:?}", ends(&k));
+    assert!(!json(&mut f, &mut k, 402, None).unwrap().contains("\"expected\":false"));
+    // another session, with and without a withdrawal before, and then the first one again: each time the setting as it stands
+    for (i, gone) in [false, true].into_iter().enumerate() {
+        let (mut k, t) = (kernel(), 10 * i as u32);
+        let mut f = machine(&k);
+        for (n, who) in [other, OWNER, other].into_iter().enumerate() {
+            if gone {
+                f.withdraw(HOOK, 10 + t);
+            }
+            f.declare(&k, HOOK, who, 10 + t);
+            f.took(&k, &hook(n as u32), 10 + t);
+        }
+        f.took(&k, &hook(9), 200);
+        let s = json(&mut f, &mut k, 300, None).unwrap();
+        assert!(!s.contains("\"expected\":false") && s.ends_with("\"complete\":true}"), "{s}");
+        assert!(s.contains("\"count\":3,") && s.contains("\"session\":\"00000007\",\"source\":\"192.0.2.77\"") && s.contains("\"session\":\"1a2b3c4d\""), "{s}");
+    }
+    // the server is reset within the 30 s, and after them
+    for (at, expected) in [(20, true), (40, false)] {
+        let mut k = kernel();
+        let mut f = machine(&k);
+        f.withdraw(HOOK, 5);
+        k.g = ServerGraph::zeroed();
+        f.was_reset(&k, at);
+        f.took(&k, &hook(1), at);
+        let s = json(&mut f, &mut k, 41, None).unwrap();
+        assert!(s.contains(&format!("\"expected\":{expected},\"count\":1")), "{s}");
+    }
 }
 
 #[test]
@@ -188,10 +244,19 @@ fn too_many_settings_are_said() {
         f.declare(&k, Place { ip: Ip::V4([198, 51, 100, i]), ..HOOK }, OWNER, 2);
     }
     assert!(json(&mut f, &mut k, 3, None).unwrap().ends_with("\"complete\":true}"));
+    // one that is about to end makes room
+    f.withdraw(Place { ip: Ip::V4([198, 51, 100, 3]), ..HOOK }, 3);
+    f.withdraw(Place { ip: Ip::V4([198, 51, 100, 2]), ..HOOK }, 4);
     f.declare(&k, TIME, None, 4);
     f.took(&k, &frame(UDP, [198, 51, 100, 1], 123, 0), 5);
+    f.took(&k, &frame(TCP, [198, 51, 100, 2], 443, 0), 5);
     let s = json(&mut f, &mut k, 6, None).unwrap();
-    assert!(s.contains("\"expected\":false") && s.ends_with("\"complete\":false}"));
+    assert!(!s.contains("\"expected\":false") && s.ends_with("\"complete\":true}"), "{s}");
+    f.declare(&k, HOOK, None, 40);
+    f.declare(&k, Place { port: 444, ..HOOK }, None, 40);
+    f.took(&k, &frame(TCP, [203, 0, 113, 7], 444, 0), 41);
+    let s = json(&mut f, &mut k, 42, None).unwrap();
+    assert!(s.contains("\"expected\":false") && s.ends_with("\"complete\":false}"), "{s}");
 }
 
 #[test]

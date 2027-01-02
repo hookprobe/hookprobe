@@ -38,6 +38,8 @@ const _: () = assert!(QUEUE > DECLS); // after a reset all that is in force wait
 pub const ADDRS: usize = 2 * (DECLS + outtab::EXPECTED) + outtab::ODD + QUEUE;
 const PAGE: usize = 20;
 const SWEEP_S: u32 = 3600;
+/// A setting that ends counts this much longer: a connection that was asked for before may still leave.
+pub const GRACE_S: u32 = 30;
 
 /// What is allowed: for what (`outtab::P_*`), and exactly where to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,6 +56,8 @@ struct Allowed {
     since: u32,
     /// The session that made the setting, and where it had signed in.
     who: Option<(u32, Ip)>,
+    /// It was withdrawn, and ends then.
+    ends: Option<u32>,
 }
 
 /// 15 KiB.
@@ -109,13 +113,41 @@ impl OutFeed {
         encode_out_event(W_DECLARE, a.place.purpose, a.place.proto, self.known(h, &a.place.ip), a.place.port, a.since, who)
     }
 
-    /// Something is allowed from now on. The same one again changes nothing. `who`: the session of the owner who set it, and its address.
-    pub fn declare(&mut self, h: &impl Host, place: Place, who: Option<(u32, Ip)>, now: u32) {
-        let who = who.filter(|w| w.0 != 0);
-        if self.allowed.iter().flatten().any(|x| (x.place, x.who) == (place, who)) {
-            return;
+    /// The place in `allowed[i]` is free, and the server hears that it ended at `at`.
+    fn end(&mut self, h: &impl Host, i: usize, at: u32, now: u32) {
+        if let Some(Allowed { place: p, .. }) = self.allowed[i].take() {
+            self.push(encode_out_event(W_WITHDRAW, p.purpose, p.proto, h.id(&p.ip), p.port, at, (0, 0)), now);
         }
-        let a = Allowed { place, since: now, who };
+    }
+
+    /// End what is due. Before anything else goes into the queue, so a start after the end comes after it there.
+    fn due(&mut self, h: &impl Host, now: u32) {
+        for i in 0..DECLS {
+            if let Some(at) = self.ends(i).filter(|&at| at <= now) {
+                self.end(h, i, at, now);
+            }
+        }
+    }
+
+    /// Something is allowed from now on. The same one again changes nothing. `who`: the session of the owner who set it, and its address.
+    /// One place has one setting: the same place from another session takes over at once, and no moment lies between the two.
+    pub fn declare(&mut self, h: &impl Host, place: Place, who: Option<(u32, Ip)>, now: u32) {
+        self.due(h, now);
+        let who = who.filter(|w| w.0 != 0);
+        if let Some(i) = self.allowed.iter().position(|x| x.is_some_and(|x| x.place == place)) {
+            if let Some(a) = self.allowed[i].as_mut().filter(|a| a.who == who) {
+                a.ends = None;
+                return;
+            }
+            self.end(h, i, now, now);
+        }
+        // no free place: the setting that is about to end goes first
+        if self.allowed.iter().all(|x| x.is_some()) {
+            if let Some(i) = (0..DECLS).filter(|&i| self.ends(i).is_some()).min_by_key(|&i| self.ends(i)) {
+                self.end(h, i, now, now);
+            }
+        }
+        let a = Allowed { place, since: now, who, ends: None };
         match self.allowed.iter_mut().find(|x| x.is_none()) {
             Some(x) => *x = Some(a),
             None => return self.lose(now),
@@ -124,21 +156,21 @@ impl OutFeed {
         self.push(ev, now);
     }
 
-    /// It is not allowed any more, whoever had set it.
-    pub fn withdraw(&mut self, h: &impl Host, place: Place, now: u32) {
-        let mut any = false;
-        for x in self.allowed.iter_mut().filter(|x| x.is_some_and(|x| x.place == place)) {
-            *x = None;
-            any = true;
-        }
-        if any {
-            self.push(encode_out_event(W_WITHDRAW, place.purpose, place.proto, h.id(&place.ip), place.port, now, (0, 0)), now);
+    fn ends(&self, i: usize) -> Option<u32> {
+        self.allowed[i].and_then(|a| a.ends)
+    }
+
+    /// It is not allowed any more, whoever had set it. It ends `GRACE_S` from now; `declare` takes that back.
+    pub fn withdraw(&mut self, place: Place, now: u32) {
+        for a in self.allowed.iter_mut().flatten().filter(|a| a.place == place) {
+            a.ends = a.ends.or(Some(now.saturating_add(GRACE_S)));
         }
     }
 
     /// The card has taken `frame`.
     pub fn took(&mut self, h: &impl Host, frame: &[u8], now: u32) {
         if let Some(s) = self.sent.sent(frame) {
+            self.due(h, now);
             let id = s.dst.map_or(0, |ip| self.known(h, &ip));
             self.push(encode_out_event(W_STARTED, 0, s.proto, id, s.port, now, (0, 0)), now);
         }
@@ -158,6 +190,7 @@ impl OutFeed {
 
     /// Tell the server what waits. `false`: it did not answer.
     pub fn beat(&mut self, h: &mut impl Host, now: u32) -> bool {
+        self.due(h, now);
         if self.n > 0 {
             match h.call(CMD_OUT_EVENTS, self.queue[..self.n].as_flattened(), &mut []) {
                 Some((ST_OK, _)) => {}
