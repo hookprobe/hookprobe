@@ -50,6 +50,11 @@ struct Run<'a> {
     window_s: u32,
     mapping: Mapping,
     senders: u8,
+    /// Sensors, each of which sees everything the scene has, and the writer each is charged to.
+    sensors: u32,
+    writer: fn(u32) -> u8,
+    /// This one reports a change in every band and window, whatever happens.
+    faulty: Option<u32>,
     t: u32,
     midnight: (u64, u64),
     /// The scene's own writes refused: a flood's are not in it.
@@ -78,28 +83,44 @@ impl Run<'_> {
             if t.is_multiple_of(DAY) {
                 self.midnight = (self.l.counters().nodes_created, self.l.counters().edges_created);
             }
-            let at = |band| Window { sensor: 0, band, window: (t / len) as u64 };
-            for band in 0..sc.bands {
-                self.put(SENSOR, Item::Aggregate(at(band)));
-            }
-            for _ in due(t, len, sc.changes) {
-                self.put(SENSOR, Item::Change(at(0)));
-            }
-            for k in due(t, len, sc.conditions) {
-                let condition = 1 + (k % 14) as u8;
-                self.put(SENSOR, Item::Operational { sensor: 0, condition, since_s: t, on: (condition == 12).then_some(at(0)) });
+            let at = |sensor, band| Window { sensor, band, window: (t / len) as u64 };
+            for sensor in 0..self.sensors {
+                let by = (self.writer)(sensor);
+                for band in 0..sc.bands {
+                    self.put(by, Item::Aggregate(at(sensor, band)));
+                    if self.faulty == Some(sensor) {
+                        self.put(by, Item::Change(at(sensor, band)));
+                    }
+                }
+                for _ in due(t, len, sc.changes) {
+                    self.put(by, Item::Change(at(sensor, 0)));
+                }
+                for k in due(t, len, sc.conditions) {
+                    let condition = 1 + (k % 14) as u8;
+                    self.put(by, Item::Operational { sensor, condition, since_s: t, on: (condition == 12).then_some(at(sensor, 0)) });
+                }
             }
             let gap = DAY / sc.flights;
             for k in t.saturating_sub(FLIGHT) / gap..=(t + len) / gap {
                 if k * gap >= t + len || k * gap + FLIGHT <= t {
                     continue;
                 }
-                let (id, key, w) = (k as u64, 0xA11C_0000 + (k % sc.fleet) as u64, at(k % sc.bands));
-                self.put(SENSOR, Item::Detection { id, on: &[w] });
-                self.put(self.senders, Item::RemoteId { sensor: 0, key });
+                let (id, key) = (k as u64, 0xA11C_0000 + (k % sc.fleet) as u64);
+                for sensor in 0..self.sensors {
+                    let detection = (sensor as u64) << 32 | id;
+                    self.put((self.writer)(sensor), Item::Detection { id: detection, on: &[at(sensor, k % sc.bands)] });
+                    self.put(self.senders, Item::RemoteId { sensor, key });
+                }
                 self.put(CORRELATOR, Item::Hypothesis { id, rests_on: &[Support::Detection(id), Support::RemoteId(key)] });
                 if self.mapping == Mapping::A9Observations {
-                    self.l.write(CORRELATOR, rests_on_observation(id, w), t);
+                    for sensor in 0..self.sensors {
+                        let w = rests_on_observation(id, at(sensor, k % sc.bands));
+                        // A guess must not bring a measurement into the graph that was refused there.
+                        if !self.l.has(w.to) {
+                            continue;
+                        }
+                        self.own_refused += u32::from(matches!(self.l.write(CORRELATOR, w, t), Outcome::Refused(_)));
+                    }
                 }
             }
             self.t += len;
@@ -123,7 +144,7 @@ fn with<R>(scene: Scene, window_s: u32, mapping: Mapping, quota: Quota, apart: b
     l.set_quota(SENSOR, quota);
     l.set_quota(CORRELATOR, if quota == NO_LIMIT { NO_LIMIT } else { SHARE });
     l.set_quota(SENDERS, SENDER_PART);
-    then(&mut Run { l, scene, window_s, mapping, senders: if apart { SENDERS } else { SENSOR }, t: 0, midnight: (0, 0), own_refused: 0 })
+    then(&mut Run { l, scene, window_s, mapping, senders: if apart { SENDERS } else { SENSOR }, sensors: 1, writer: |_| SENSOR, faulty: None, t: 0, midnight: (0, 0), own_refused: 0 })
 }
 
 /// Nodes and edges held after ten days of one-minute windows, and created on the last day.
@@ -204,6 +225,71 @@ fn made_up_senders_keep_measurements_out_unless_charged_apart() {
     }
     assert_eq!(got, PIN_FLOOD);
 }
+
+/// One device's share for everything radio, hypotheses among it: 2,560 nodes for the
+/// sensors, 1,024 for Remote ID senders and 512 for hypotheses are its 4,096.
+const ALL_SENSORS: Quota = Quota { nodes: 2_560, edges: 2_560 };
+const HYPOTHESES: u16 = 512;
+
+#[test]
+fn several_sensors_inside_one_share() {
+    let windows = [60, 120, 180, 240, 300, 360, 450, 600, 900, 1_200, 1_800, 3_600];
+    let mut got = vec![];
+    for (name, scene) in [("quiet", QUIET), ("busy", BUSY)] {
+        for sensors in 1..=4 {
+            let fits = windows.into_iter().find_map(|window_s| {
+                with(scene, window_s, Mapping::A9Observations, ALL_SENSORS, true, |r| {
+                    r.sensors = sensors;
+                    r.l.set_quota(CORRELATOR, Quota { nodes: HYPOTHESES, edges: A2_DEVICE_EDGES });
+                    r.until(10 * DAY);
+                    let h = |w| r.l.held(w);
+                    let edges = h(SENSOR).edges + h(SENDERS).edges + h(CORRELATOR).edges;
+                    println!("{name}, {sensors} sensors, {window_s} s: nodes {} edges {edges} (hypotheses {:?}); refused {} early {}", r.l.nodes_held(), h(CORRELATOR), r.refused(), r.lost_early());
+                    (r.refused() == 0 && r.lost_early() == 0).then(|| (window_s, r.l.nodes_held(), r.l.edges_held()))
+                })
+            });
+            println!("{name}, {sensors} sensors: {fits:?}");
+            got.push(fits);
+        }
+    }
+    assert_eq!(got, PIN_SEVERAL);
+}
+
+#[test]
+fn a_faulty_sensor_takes_the_place_of_the_others_unless_each_has_a_part() {
+    let mut got = vec![];
+    for parts in [false, true] {
+        got.push(with(QUIET, 60, Mapping::A9Observations, ALL_SENSORS, true, |r| {
+            (r.sensors, r.faulty) = (2, Some(1));
+            if parts {
+                r.writer = |sensor| SENSOR + sensor as u8;
+                for w in [SENSOR, SENSOR + 1] {
+                    r.l.set_quota(w, Quota { nodes: 1_280, edges: 1_280 });
+                }
+            }
+            r.until(10 * DAY);
+            // What is held of the healthy sensor, and the aggregates hypotheses rest on.
+            let healthy = r.l.edges().filter(|e| e.kind == EdgeKind::ObservedBy && e.from.kind == NodeKind::Observation && e.to == NodeRef::sensor(0)).count();
+            println!("a part for each {parts}: of the healthy sensor {healthy} aggregates held");
+            healthy
+        }));
+    }
+    assert_eq!(got, PIN_FAULTY);
+}
+
+/// The shortest window in seconds, and the nodes and edges held with it: one to four
+/// sensors in the quiet scene, then in the busy one.
+const PIN_SEVERAL: [Option<(u32, u32, u32)>; 8] = [
+    Some((60, 637, 1_196)),
+    Some((60, 1_240, 2_364)),
+    Some((60, 1_843, 3_532)),
+    Some((60, 2_446, 4_700)),
+    Some((180, 2_878, 5_244)),
+    Some((450, 2_694, 4_742)),
+    Some((600, 2_848, 4_916)),
+    Some((1_800, 2_325, 3_737)),
+];
+const PIN_FAULTY: [usize; 2] = [21, 595];
 
 #[derive(Debug, PartialEq, Eq)]
 struct Flood {
