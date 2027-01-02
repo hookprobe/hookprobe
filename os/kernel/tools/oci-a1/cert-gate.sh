@@ -35,7 +35,7 @@ MKDISK_BOOT_MB=64 "$HERE/mkdisk.sh" "$OUT/image" "$HEQK_EFI" "$OUT/OWNER.TXT" >/
 cp "$OUT/image.img" "$OUT/cert.img"
 rm -f "$OUT/data.img"; truncate -s 10243M "$OUT/data.img"   # the smallest that is laid out; empty space costs nothing
 exec python3 -I - "$HERE/run-oci-a1.sh" "$OUT" "${CERT_PORT:-18443}" <<'PY'
-import atexit, codecs, glob, hashlib, json, os, re, shutil, signal, socket, ssl, subprocess, sys, threading, time
+import atexit, codecs, concurrent.futures, glob, hashlib, json, os, re, shutil, signal, socket, ssl, subprocess, sys, threading, time
 run, out, port = sys.argv[1], sys.argv[2], int(sys.argv[3])
 os.chdir(out)
 WAIT = int(os.environ.get("WAIT", "600"))
@@ -231,7 +231,7 @@ class Owner:
     """Mission Control's own page, signed in."""
 
     def __init__(self, name):
-        self.name, self.key, self.more = name, open("owner.key").read(), ""
+        self.name, self.key, self.more, self.writes = name, open("owner.key").read(), "", []
         self.t = reach(name)
         said = self.post("/api/login", f"token={self.key}", raw=True)
         session = re.search(r"hq_session=\w+", said)
@@ -273,6 +273,13 @@ class Owner:
     def bring(self, file, generation, change=lambda b: b):
         """A website, as Mission Control will send it; how it ended."""
         b = change(file)
+        # two writes of the 20 that a session has in a minute
+        self.writes = self.writes[-16:] + [time.time()] * 2
+        if len(self.writes) == 18:
+            time.sleep(max(0, self.writes[0] + 61 - time.time()))
+            self.t.close()   # by now it may have been closed there, with nothing said for so long
+            self.t = reach(self.name)
+            self.writes[-2:] = [time.time()] * 2
         u = self.post("/api/site/begin", f"size={len(b)}&generation={generation}&owner_key={self.key}")
         if not u["ok"]:
             return u["refused"]
@@ -316,6 +323,7 @@ def update():
         assert said is None, said
         assert ask(t, "/", www)[0] == 200, "the visitor on the line lost the website"
     assert o.get("/api/site")["shown"]["generation"] == 2
+    assert o.get("/api/site")["servers"] == {"running": PLACES // 8, "places": PLACES}, o.get("/api/site")
     step("PASS the owner brings the next website over HTTPS; one with another key, another number or one changed letter is refused, and the old one stays")
 
 
@@ -357,8 +365,12 @@ def changes(m):
     o, line = Owner("a.example.org"), r"\[SITE\] memory: (\d+) pages in use, (\d+) address spaces, (\d+) numbers for them free, (\d+) pages lost"
     m.at, seen = len(m.text), []
     for n in range(4, 14):
-        said = o.bring(open(os.path.join(made, f"g{n}"), "rb").read(), n)
+        began = time.time()
+        while (said := o.bring(open(os.path.join(made, f"g{n}"), "rb").read(), n)) and "try again in a minute" in said and time.time() - began < 75:
+            time.sleep(5)   # a slow visitor of the last test still reads the website before this one
         assert said is None, (n, said)
+        if time.time() - began > 10:
+            print(f"[cert-gate] website {n} had to wait {time.time() - began:.0f} s: an older one was still read, or 20 writes a minute were reached", flush=True)
         seen.append(m.until(line).groups())
         with reach("site.example.org") as t:
             assert ask(t, "/", "site.example.org")[0] == 200, n
@@ -367,10 +379,16 @@ def changes(m):
     step(f"PASS ten websites one after the other: {seen[0][0]} pages and {seen[0][1]} address spaces after the first and after the last, none lost")
 
 
+PLACES = 64   # visitors at a time: `GUESTS` in doors.rs
+
+
 def crowd():
     """Visitors who ask nothing, and connections that say nothing."""
     www, control = "site.example.org", "a.example.org"
-    visitors = [reach(www) for _ in range(8)]
+    began = time.time()
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:   # an address may wait at 8 doors
+        visitors = list(pool.map(lambda _: reach(www), range(PLACES)))
+    print(f"[cert-gate] {PLACES} visitors came in {time.time() - began:.0f} s", flush=True)
     with reach(control) as t:
         assert ask(t, "/api/health", control)[0] == 200, "the visitors keep the owner out"
     silent = [socket.create_connection(("127.0.0.1", port), 20) for _ in range(40)]
@@ -382,11 +400,45 @@ def crowd():
         assert ask(t, "/", www)[0] == 200, "no visitor gets in any more"
     for s in visitors + silent:
         s.close()
-    step(f"PASS 8 visitors who ask nothing and 40 connections that say nothing: the owner was in after {owner:.1f} s, and the next visitor too")
+    step(f"PASS {PLACES} visitors who ask nothing and 40 connections that say nothing: the owner was in after {owner:.1f} s, and the next visitor too")
+
+
+def fault(m):
+    """24 visitors, so three TLS servers for visitors are full. One of them has a fault."""
+    www = "site.example.org"
+    time.sleep(3)   # those of the last test have left
+    visitors = []
+    for _ in range(3):
+        visitors += [reach(www) for _ in range(8)]
+        for t in visitors:
+            assert ask(t, "/", www)[0] == 200, "a visitor was sent away"
+
+    def lives(t):
+        try:
+            return ask(t, "/", www)[0] == 200
+        except (OSError, ValueError, IndexError, AssertionError):
+            return False
+    control = "a.example.org"
+    with reach(control) as owner:
+        assert ask(owner, "/api/health", control)[0] == 200
+        m.at = len(m.text)
+        visitors[20].sendall(f"GET /fault-in-this-server HTTP/1.1\r\nHost: {www}\r\n\r\n".encode())
+        m.until(r"a TLS server for visitors begins anew after a fault")
+        with reach(www) as t:
+            assert ask(t, "/", www)[0] == 200, "no place for a new visitor after the fault"
+        alive = [lives(t) for t in visitors]
+        assert alive == [True] * 16 + [False] * 8, f"after the fault: {alive}"
+        assert ask(owner, "/api/health", control)[0] == 200, "the owner's connection is gone too"
+    again = [reach(www) for _ in range(8)]
+    assert all(lives(t) for t in again), "the server with the fault takes nobody any more"
+    assert "its isolation is not checked" not in m.text, "a server without a row in the isolation check"
+    for t in visitors + again:
+        t.close()
+    step("PASS a fault in one TLS server for visitors: its 8 visitors are gone, the other 16 and the owner keep their connections, and it takes visitors again")
 
 
 def slow():
-    """Eight visitors who take 2 KiB a second of a page of 1 MiB, and somebody who waits for a place."""
+    """Visitors who take 2 KiB a second of a page of 1 MiB: eight, as many as one TLS server has places, and then as many as there are places at all."""
     www = "site.example.org"
     made = os.path.dirname(glob.glob("build/kernel/**/out/pages/large", recursive=True)[0])
     page = open(os.path.join(made, "www", "large.png"), "rb").read()
@@ -404,19 +456,22 @@ def slow():
                 except OSError:
                     pass
     threading.Thread(target=take, daemon=True).start()
-    for _ in range(8):
-        t = reach(www, slow=True)
-        t.settimeout(0.05)
-        t.sendall(f"GET /large.png HTTP/1.1\r\nHost: {www}\r\n\r\n".encode())
-        readers.append(t)
-    began = time.time()
-    with reach(www) as t:   # it gives up after three minutes; the eight would need eight
-        assert ask(t, "/", www)[0] == 200
-    took = time.time() - began
+    took = []
+    for many in (8, PLACES):
+        while len(readers) < many:
+            t = reach(www, slow=True)
+            t.settimeout(0.01)
+            t.sendall(f"GET /large.png HTTP/1.1\r\nHost: {www}\r\n\r\n".encode())
+            readers.append(t)
+        began = time.time()
+        with reach(www) as t:   # it gives up after three minutes; the slow ones would need eight
+            assert ask(t, "/", www)[0] == 200
+        took.append(time.time() - began)
+    assert took[0] < 10, f"eight slow visitors keep the next one waiting for {took[0]:.0f} s"
     over.set()
     for t in readers:
         t.close()
-    step(f"PASS 8 visitors who take a large page slowly: the ninth got a page after {took:.0f} s")
+    step(f"PASS visitors who take a large page slowly: the next one got a page after {took[0]:.1f} s behind 8 of them, after {took[1]:.1f} s behind {PLACES}")
 
 
 def step(what):
@@ -493,7 +548,10 @@ if SITE:
     m.until(r"\[SITE\] site\.example\.org: generation 1")
     own = own_certificate(m)
     website("with the first certificate")
+    assert "visitors at a time from now on" not in m.text, "a TLS server for visitors whom nobody needs"
     crowd()
+    assert f"{PLACES} visitors at a time from now on\n" in m.text, "not every TLS server for visitors has started"
+    fault(m)
     update()
     slow()
     changes(m)

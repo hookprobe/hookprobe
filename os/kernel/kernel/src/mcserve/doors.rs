@@ -5,7 +5,7 @@
 //! encrypted and before anything costs much. A name that the signed website has: the visitors' side. Any other name, or none: Mission
 //! Control, which takes the connection over as it is and sees nothing else of this.
 //!
-//! **The two sides share no limit.** Visitors have a TLS server of their own ([`crate::tlshost::guests`]), places of their own, and a
+//! **The two sides share no limit.** Visitors have TLS servers of their own ([`crate::tlshost::guests`]), places of their own, and a
 //! page server with no memory but the front of the signed package. Mission Control's places are never open to them. What both need is
 //! a door, for a moment. So nobody has more than [`WAITING`] doors that wait, all visitors together have [`GUESTS`], and the rest is there for
 //! somebody else. When all are taken, the one that has waited longest without saying a name is closed.
@@ -17,13 +17,11 @@ use crate::{clouddisk, tlshost};
 use hal::tlsabi::*;
 use heqk_site::{exchange::REQUEST_MAX, OUT as HEAD_OUT};
 
-pub(super) const DOORS: usize = 20;
-/// Visitors at the same time: as many as their TLS server has places.
-const GUESTS: usize = SLOTS;
+pub(super) const DOORS: usize = GUESTS + WAITING + 8;
+/// Visitors at the same time: as many as their TLS servers have places.
+const GUESTS: usize = SLOTS * tlshost::HOUSES;
 /// Doors that wait for one address: for its first message, or for a place.
 const WAITING: usize = 8;
-/// For the owner, when visitors have all their places and one address waits at as many doors as it may.
-const _: () = assert!(DOORS >= GUESTS + WAITING + 4);
 /// From the first packet until it is known who it is and there is a place.
 const PATIENCE_MS: i64 = 5_000;
 /// For the encryption to begin, and for the head of one request.
@@ -164,7 +162,7 @@ fn who(first: &[u8], site: Option<&Website>) -> Who {
 
 /// Encrypts `d` and puts it on its way. `false`: the connection is of no use any more.
 fn send(th: &mut tlshost::TlsHost, s: &mut tcp::Socket, g: usize, d: &[u8], secs: u64) -> bool {
-    let r = th.call(CMD_SEND, g, d, secs);
+    let r = th.call(CMD_SEND, g % SLOTS, d, secs);
     r.status == ST_OK && tls_side::flush_tls(th, s, r.tls_len)
 }
 
@@ -178,6 +176,11 @@ impl Doors {
         let ok = self.tokens > 0;
         self.tokens -= ok as u32;
         ok
+    }
+
+    /// A free place and its server, which starts with its first visitor. Where there is no memory for a server there are no places.
+    fn place(&self) -> Option<(usize, &'static mut tlshost::TlsHost)> {
+        (0..GUESTS).filter(|&g| self.guest[g].door.is_none()).find_map(|g| Some((g, tlshost::guests(g)?)))
     }
 
     /// The visitor's place is free again; what it read from is given back.
@@ -194,8 +197,8 @@ impl Doors {
 
     /// The end with a goodbye.
     fn bye(&mut self, d: usize, g: usize, s: &mut tcp::Socket, now: i64, secs: u64) {
-        if let Some(th) = tlshost::guests() {
-            let r = th.call(CMD_CLOSE, g, &[], secs);
+        if let Some(th) = tlshost::guests(g) {
+            let r = th.call(CMD_CLOSE, g % SLOTS, &[], secs);
             let _ = tls_side::flush_tls(th, s, r.tls_len);
         }
         s.close();
@@ -205,8 +208,8 @@ impl Doors {
 
     /// The end without one: a visitor who waits for the rest of a page must not take it for whole.
     fn lost(&mut self, d: usize, g: usize, s: &mut tcp::Socket) {
-        if let Some(th) = tlshost::guests() {
-            let _ = th.call(CMD_CLOSE, g, &[], 0);
+        if let Some(th) = tlshost::guests(g) {
+            let _ = th.call(CMD_CLOSE, g % SLOTS, &[], 0);
         }
         s.abort();
         self.leave(g);
@@ -215,7 +218,7 @@ impl Doors {
 
     /// One turn for one visitor.
     fn serve(&mut self, d: usize, g: usize, s: &mut tcp::Socket, now: i64, secs: u64) {
-        let Some(th) = tlshost::guests() else { return self.lost(d, g, s) };
+        let Some(th) = tlshost::guests(g) else { return self.lost(d, g, s) };
         let input = unsafe { &mut *core::ptr::addr_of_mut!(INPUT[g]) };
         let head = unsafe { &mut *core::ptr::addr_of_mut!(HEADS[g]) };
         let mut cipher = [0u8; 2048];
@@ -225,7 +228,7 @@ impl Doors {
             if n == 0 {
                 break;
             }
-            let r = th.call(CMD_RECV, g, &cipher[..n], secs);
+            let r = th.call(CMD_RECV, g % SLOTS, &cipher[..n], secs);
             let guest = &mut self.guest[g];
             if r.status != ST_OK || !tls_side::flush_tls(th, s, r.tls_len) || guest.got + r.plain_len > IN {
                 return self.lost(d, g, s);
@@ -246,6 +249,10 @@ impl Doors {
             }
         }
         let Some((store, disk)) = clouddisk::website() else { return self.lost(d, g, s) };
+        #[cfg(feature = "sitegate")]
+        if input.starts_with(b"GET /fault-in-this-server ") {
+            th.fault_once();
+        }
         let guest = &mut self.guest[g];
         if guest.out.is_none() && guest.news {
             let Some(site) = self.site.as_mut() else { return self.lost(d, g, s) };
@@ -508,12 +515,15 @@ impl McNode {
             t.open_site();
         }
         if t.site.is_some() {
-            let _ = tlshost::guests(); // it starts with the website, and says so if it has no certificate
-            if tlshost::guests_anew() {
-                // it began anew, with another certificate: it knows nobody
+            let _ = tlshost::guests(0); // it starts with the website, and says so if it has no certificate
+            let anew = tlshost::guests_anew();
+            if anew != 0 {
+                // they began anew, with another certificate: they know nobody
                 for d in 0..DOORS {
                     if let (Door::Guest(g), Some(h)) = (t.door[d], t.socket[d]) {
-                        t.lost(d, g, self.sockets.get_mut::<tcp::Socket>(h));
+                        if anew >> (g / SLOTS) & 1 == 1 {
+                            t.lost(d, g, self.sockets.get_mut::<tcp::Socket>(h));
+                        }
                     }
                 }
             }
@@ -559,11 +569,22 @@ impl McNode {
                         Who::NotYet => {}
                         Who::Owner => self.hand_over(t, d, now),
                         Who::Visitor => {
-                            let Some(g) = (0..GUESTS).find(|&g| t.guest[g].door.is_none()) else { return };
-                            let Some(th) = tlshost::guests() else { return s.abort() };
-                            if !t.admit(now) || th.call(CMD_OPEN, g, &[], secs).status != ST_OK {
+                            if tlshost::guests(0).is_none() {
                                 return s.abort();
                             }
+                            if t.place().is_none() {
+                                return;
+                            }
+                            if !t.admit(now) {
+                                return s.abort();
+                            }
+                            // one that has just begun anew after a fault opens nothing for a moment: the next one does
+                            let opens = |h: usize| {
+                                let g = (h * SLOTS..(h + 1) * SLOTS).find(|&g| t.guest[g].door.is_none())?;
+                                let r = tlshost::guests(g)?.call(CMD_OPEN, g % SLOTS, &[], secs);
+                                (r.status == ST_OK).then_some(g)
+                            };
+                            let Some(g) = (0..tlshost::HOUSES).find_map(opens) else { return s.abort() };
                             (t.guest[g].door, t.guest[g].since, t.guest[g].moved) = (Some(d), now, now);
                             t.door[d] = Door::Guest(g);
                         }
@@ -630,7 +651,7 @@ impl McNode {
     /// nothing, or of the one who is furthest behind with taking a page.
     fn give_way(&mut self, t: &mut Doors, now: i64, secs: u64) {
         let open = self.listens(t);
-        let wanted = t.guest.iter().all(|g| g.door.is_some()) && t.door.iter().any(|d| matches!(d, Door::Waiting(_)));
+        let wanted = t.site.is_some() && tlshost::guests(0).is_some() && t.door.iter().any(|d| matches!(d, Door::Waiting(_))) && t.place().is_none();
         if open && !wanted {
             return;
         }

@@ -242,5 +242,5 @@ pub fn render(w: &mut JsonBuf) {
             w.raw("}");
         }
     }
-    w.raw("}");
+    let _ = write!(w, ",\"servers\":{{\"running\":{},\"places\":{}}}}}", crate::tlshost::running(), crate::tlshost::HOUSES * hal::tlsabi::SLOTS);
 }

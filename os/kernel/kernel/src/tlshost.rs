@@ -578,7 +578,7 @@ impl TlsHost {
     /// Fail closed and recover: restore the image's data/bss pages, zero the heap and IO region; the re-INIT runs at the
     /// next permitted call (H2: after the supervisor's hold-off, and never nested inside the faulted call).
     fn reset(&mut self) {
-        self.restarts += 1;
+        self.restarts += 1; #[cfg(feature = "visitors")] if self.key != 0 { kprint!(" [SITE] a TLS server for visitors begins anew after a fault: its visitors are gone, nobody else is\n"); }
         let img = tlshost_elf();
         for i in 0..self.nrw {
             let (f, off, n) = self.rw[i];
@@ -914,21 +914,27 @@ const WEBSITE: u8 = b'w' - b'0';
 /// Whose server [`TlsHost::load`] starts: Mission Control's, but for the moment in which [`website`] calls it.
 #[cfg(feature = "visitors")]
 static mut LOADS: u8 = 0;
-/// The visitors' server has begun anew, and every session of it is gone.
+/// The visitors' servers, each with [`SLOTS`] places.
 #[cfg(feature = "visitors")]
-static mut ANEW: bool = false;
+pub const HOUSES: usize = 8;
+/// The visitors' servers that have begun anew, a bit for each: every session of such a one is gone.
+#[cfg(feature = "visitors")]
+static mut ANEW: u32 = 0;
 
-/// The visitors' TLS server (ADR 0097 A1, feature `visitors`): a second process from the same image, with a heap and places of its own, so that
+/// A TLS server of the visitors' (ADR 0097 A1, feature `visitors`): another process from the same image, with a heap and places of its own, so that
 /// nothing visitors do takes a place, a handshake or a restart from Mission Control. **It has a key and a certificate of its own:** whoever
-/// breaks into it has the website's name and not Mission Control's. Also without a certificate; then it only makes the request for one.
+/// breaks into it has the website's name and not Mission Control's. The first one is there also without a certificate; then it only makes the
+/// request for one. The others start when all places before them are taken, and are never given back: what one visitor does to a server,
+/// seven others notice and not everybody.
 #[cfg(feature = "visitors")]
-pub fn website() -> Option<&'static mut TlsHost> {
-    static mut GUESTS: crate::slot::Slot<TlsHost> = crate::slot::Slot::empty();
-    static mut FAILED: bool = false;
-    // SAFETY: core 0, as `host`
-    let (slot, failed) = unsafe { (&mut *core::ptr::addr_of_mut!(GUESTS), &mut *core::ptr::addr_of_mut!(FAILED)) };
+fn house(n: usize) -> Option<&'static mut TlsHost> {
+    static mut FAILED: u32 = 0;
+    let slot = place(n)?;
     if slot.as_ref().is_none() {
-        if *failed {
+        // without a certificate for the first one there are no places, and another server would have none to offer either
+        let first = n == 0 || place(0).and_then(|s| s.as_ref()).is_some_and(|h| h.ready);
+        // SAFETY: core 0
+        if !first || unsafe { FAILED } >> n & 1 == 1 {
             return None;
         }
         // `load` puts what it starts where the owner's server is, so the two change places for as long as it runs.
@@ -938,28 +944,64 @@ pub fn website() -> Option<&'static mut TlsHost> {
             core::ptr::swap(core::ptr::addr_of_mut!(HOST), slot);
         }
         // it makes its key itself (`init`). Not enough memory: trying again each time would take the rest of it
-        *failed = TlsHost::load(&[0; 32], &[]).is_none();
+        let failed = TlsHost::load(&[0; 32], &[]).is_none();
         // SAFETY: the same
         unsafe {
+            FAILED |= (failed as u32) << n;
             core::ptr::swap(core::ptr::addr_of_mut!(HOST), slot);
             LOADS = 0;
         }
-        vmcert::website_at_start(slot.as_mut()?);
+        let h = slot.as_mut()?;
+        if n == 0 {
+            vmcert::website_at_start(h);
+        } else {
+            vmcert::as_the_first(h, n);
+        }
     }
     slot.as_mut()
 }
 
-/// The same once it has its certificate. Without one the website is not shown, and never with Mission Control's.
+/// How many of them answer visitors now.
 #[cfg(feature = "visitors")]
-#[cfg_attr(not(feature = "mcserve"), allow(dead_code))]
-pub fn guests() -> Option<&'static mut TlsHost> {
-    website().filter(|g| g.ready)
+pub fn running() -> usize {
+    (0..HOUSES).filter(|&n| place(n).and_then(|s| s.as_ref()).is_some_and(|h| h.ready)).count()
 }
 
-/// True once after it has begun anew with another certificate.
+/// Where server `n` is, started or not.
+#[cfg(feature = "visitors")]
+fn place(n: usize) -> Option<&'static mut crate::slot::Slot<TlsHost>> {
+    static mut ALL: [crate::slot::Slot<TlsHost>; HOUSES] = [const { crate::slot::Slot::empty() }; HOUSES];
+    // SAFETY: core 0, as `host`; only this one is borrowed, so that the first can be read while another starts
+    (n < HOUSES).then(|| unsafe { &mut *core::ptr::addr_of_mut!(ALL).cast::<crate::slot::Slot<TlsHost>>().add(n) })
+}
+
+/// For `cert-gate.sh`: this server jumps to where nothing is.
+#[cfg(feature = "sitegate")]
+impl TlsHost {
+    pub fn fault_once(&mut self) {
+        let entry = core::mem::replace(&mut self.entry, 0x10);
+        let _ = self.call(CMD_RECV, 0, &[], 0);
+        self.entry = entry;
+    }
+}
+
+/// The first of them: who asks for a certificate and is given one.
+#[cfg(feature = "visitors")]
+pub fn website() -> Option<&'static mut TlsHost> {
+    house(0)
+}
+
+/// The one that has place `g`, once it has its certificate. Without one the website is not shown, and never with Mission Control's.
 #[cfg(feature = "visitors")]
 #[cfg_attr(not(feature = "mcserve"), allow(dead_code))]
-pub fn guests_anew() -> bool {
+pub fn guests(g: usize) -> Option<&'static mut TlsHost> {
+    house(g / SLOTS).filter(|h| h.ready)
+}
+
+/// Those that have begun anew since the last call, with another certificate: a bit for each.
+#[cfg(feature = "visitors")]
+#[cfg_attr(not(feature = "mcserve"), allow(dead_code))]
+pub fn guests_anew() -> u32 {
     // SAFETY: core 0
-    unsafe { core::ptr::replace(core::ptr::addr_of_mut!(ANEW), false) }
+    unsafe { core::ptr::replace(core::ptr::addr_of_mut!(ANEW), 0) }
 }
