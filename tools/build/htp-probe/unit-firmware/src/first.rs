@@ -54,20 +54,28 @@ pub fn choose(store: &mut impl Store, slots: [&[u8]; 2], verifier: &impl Verifie
     decision
 }
 
-/// An image with this counter is on offer: `write` puts it into the slot it is given and says whether it could. It is
-/// started on trial from the next start on.
-pub fn take(store: &mut impl Store, version_counter: u32, starts: u8, write: impl FnOnce(u8) -> bool) -> Result<UpdateStatus, Refused> {
+/// An image with this counter is on offer: the slot it may be written to, which holds nothing proven from now on. That is
+/// stored when this returns, so before the first byte is written.
+pub fn begin(store: &mut impl Store, version_counter: u32) -> Result<u8, Refused> {
     let (stored, _) = load(store).ok_or(Refused::Store)?;
     let (marked, slot) = sensor_update::receive(stored, version_counter).map_err(Refused::Offer)?;
-    // stored before the first byte is written
-    if marked != stored && !keep(store, &marked) {
-        return Err(Refused::Store);
-    }
+    (marked == stored || keep(store, &marked)).then_some(slot).ok_or(Refused::Store)
+}
+
+/// The image [`begin`] named a slot for is whole in it. It is started on trial, at most `starts` times, from the next start on.
+pub fn finish(store: &mut impl Store, version_counter: u32, starts: u8) -> Result<UpdateStatus, Refused> {
+    let (stored, _) = load(store).ok_or(Refused::Store)?;
+    let (staged, status) = sensor_update::stage(stored, version_counter, starts).ok_or(Refused::NotStaged)?;
+    keep(store, &staged).then_some(status).ok_or(Refused::Store)
+}
+
+/// Both, for an image that is at hand: `write` puts it into the slot it is given and says whether it could.
+pub fn take(store: &mut impl Store, version_counter: u32, starts: u8, write: impl FnOnce(u8) -> bool) -> Result<UpdateStatus, Refused> {
+    let slot = begin(store, version_counter)?;
     if !write(slot) {
         return Err(Refused::Write);
     }
-    let (staged, status) = sensor_update::stage(marked, version_counter, starts).ok_or(Refused::NoStarts)?;
-    keep(store, &staged).then_some(status).ok_or(Refused::Store)
+    finish(store, version_counter, starts)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,7 +84,8 @@ pub enum Refused {
     /// The state could not be read, or not be written.
     Store,
     Write,
-    NoStarts,
+    /// No starts, or an image that would not be taken any more.
+    NotStaged,
 }
 
 /// The running image has, or has not, completed a handshake and passed its self-test. Answers what to tell the node.

@@ -34,6 +34,7 @@ sensor-unit = { path = "../../../os/rf/sensor-unit" }
 # unit-node (src/bin/unit-node): a node for the unit's firmware
 sensor-command = { path = "../../../os/rf/sensor-command" }
 unit-firmware = { path = "unit-firmware" }
+image-fetch = { path = "../../../os/rf/image-fetch" }
 sensor-update = { path = "../../../os/rf/sensor-update" }
 unit-link = { path = "../../../os/rf/unit-link" }
 # `unit-node sign` writes what the emulated signature check reads

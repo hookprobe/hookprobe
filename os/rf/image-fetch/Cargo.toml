@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+[package]
+name = "image-fetch"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+publish = false
+description = "How the bytes of an update image its node offered reach a sensor unit: the unit asks for one block at a time, and the node answers"
+
+[lib]
+path = "src/lib.rs"
