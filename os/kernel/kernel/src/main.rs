@@ -20323,8 +20323,13 @@ fn print_mem_map(inv: &boot_abi::fdt::Inventory) {
 #[cfg(not(feature = "cm5"))]
 fn p_mem_discover() -> Option<boot_abi::fdt::Inventory> {
     use boot_abi::fdt;
-    const DTB: usize = 0x4000_0000;
-    const DTB_MAX: usize = 0x8_0000; // the image starts at RAM base + 0x80000
+    // research/m5-shaped-qemu: where x0 said, if that lies in the GiB this kernel maps; else RAM base as before
+    #[allow(non_snake_case)]
+    let DTB: usize = match arch_aarch64::smp::boot_fdt() {
+        a if a % 8 == 0 && (0x4000_0000..0x7ff0_0000).contains(&a) => a,
+        _ => 0x4000_0000,
+    };
+    const DTB_MAX: usize = 0x10_0000;
     let hdr = unsafe { core::slice::from_raw_parts(DTB as *const u8, 8) };
     let magic = u32::from_be_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]);
     let total = u32::from_be_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]) as usize;

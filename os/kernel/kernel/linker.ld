@@ -5,7 +5,7 @@ ENTRY(_start)
 
 SECTIONS
 {
-    . = 0x40080000;
+    . = 0x42000000;            /* research/m5-shaped-qemu: U-Boot's kernel_addr_r on the NanoPi M5 */
     __text_start = .;            /* page-aligned: W^X maps [__text_start,__text_end) RO+X */
 
     .text : {
@@ -37,6 +37,8 @@ SECTIONS
     __stack_bottom = .;          /* bootstack.rs: painted at boot, canary + high-water mark */
     . = . + 0x200000;             /* 2 MiB boot stack (QEMU: the self-test frames; [P-bootstack] gates the high-water mark) */
     __stack_top = .;
+    __m5_image_size = . - 0x42000000;
+    __m5_text_offset = 0x2000000;
 
     /DISCARD/ : { *(.comment) *(.note .note.*) *(.eh_frame*) }
 }

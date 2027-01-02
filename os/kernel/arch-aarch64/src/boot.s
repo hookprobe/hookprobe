@@ -17,9 +17,9 @@
 _image_header:
     b       _start              // code0: branch past the header to the entry
     .long   0                   // code1
-    .quad   0x80000             // text_offset (load at RAM base + 0x80000)
-    .quad   0x400000            // image_size (4 MiB: image + bss + stack)
-    .quad   0                   // flags: LE, 4 KiB, load at text_offset
+    .quad   __m5_text_offset    // research/m5-shaped-qemu: the distance from the RAM base, which QEMU goes by
+    .quad   __m5_image_size     // image, .bss and stack: U-Boot keeps the device tree out of it
+    .quad   0xa                 // flags: LE, 4 KiB, stay where the loader put it (U-Boot would move it to the RAM base)
     .quad   0                   // res2
     .quad   0                   // res3
     .quad   0                   // res4
@@ -28,6 +28,7 @@ _image_header:
 
 .global _start
 _start:
+    mov     x22, x0             // research/m5-shaped-qemu: where the loader says the device tree is
     // Park every non-primary core.
     mrs     x0, mpidr_el1
     and     x0, x0, #0xff
@@ -41,11 +42,25 @@ _start:
     // Which EL did firmware leave us in?
     mrs     x0, CurrentEL
     lsr     x0, x0, #2
+    mov     x21, x0             // research/m5-shaped-qemu: remembered for the firmware conduit
     cmp     x0, #2
     b.eq    drop_to_el1
     b       el1_start            // already at EL1
 
 drop_to_el1:
+    mrs     x0, mpidr_el1          // what EL1 will read as its own MPIDR and MIDR: unknown after a real reset
+    msr     vmpidr_el2, x0
+    mrs     x0, midr_el1
+    msr     vpidr_el2, x0
+    mov     x0, #3                 // the physical timer and counter without a trap
+    msr     cnthctl_el2, x0
+    msr     cntvoff_el2, xzr
+    mov     x0, #0x33ff            // no trap of FP/SIMD
+    msr     cptr_el2, x0
+    msr     hstr_el2, xzr
+    movz    x0, #0x0800            // SCTLR_EL1 as after a clean start: MMU and caches off
+    movk    x0, #0x30d0, lsl #16
+    msr     sctlr_el1, x0
     // EL1 executes AArch64 (HCR_EL2.RW = 1).
     mov     x0, #(1 << 31)
     msr     hcr_el2, x0
@@ -78,6 +93,12 @@ el1_start:
     str     xzr, [x0], #8
     b       1b
 2:
+    adrp    x0, ENTRY_EL
+    add     x0, x0, #:lo12:ENTRY_EL
+    str     x21, [x0]
+    adrp    x0, BOOT_FDT
+    add     x0, x0, #:lo12:BOOT_FDT
+    str     x22, [x0]
     // Into Rust. Should not return.
     bl      kmain
 

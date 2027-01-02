@@ -173,6 +173,31 @@ __smp_worker_fault:
 .global __smp_secondary_entry
 __smp_secondary_entry:
     msr     daifset, #0xf
+    mrs     x9, CurrentEL           // research/m5-shaped-qemu: the firmware starts a core at EL2
+    cmp     x9, #8
+    b.ne    9f
+    mrs     x9, mpidr_el1          // what EL1 will read as its own MPIDR and MIDR: unknown after a real reset
+    msr     vmpidr_el2, x9
+    mrs     x9, midr_el1
+    msr     vpidr_el2, x9
+    mov     x9, #3                 // the physical timer and counter without a trap
+    msr     cnthctl_el2, x9
+    msr     cntvoff_el2, xzr
+    mov     x9, #0x33ff            // no trap of FP/SIMD
+    msr     cptr_el2, x9
+    msr     hstr_el2, xzr
+    movz    x9, #0x0800            // SCTLR_EL1 as after a clean start: MMU and caches off
+    movk    x9, #0x30d0, lsl #16
+    msr     sctlr_el1, x9
+    mov     x9, #(1 << 31)
+    msr     hcr_el2, x9
+    mov     x9, #0x3c5
+    msr     spsr_el2, x9
+    adr     x9, 9f
+    msr     elr_el2, x9
+    isb
+    eret
+9:
     mov     x19, x1                 // S0b: HBoot's stage-2 readbacks; stored by Rust once the MMU is on
     mov     x20, x2
     msr     tpidr_el1, x0
@@ -377,17 +402,27 @@ fn hboot_cpu_on(mpidr: u64, entry: u64, ctx: u64) -> i64 {
 /// `entry` with `ctx` in its x0. Returns 0 SUCCESS, -2 INVALID_PARAMETERS (no such core),
 /// -4 ALREADY_ON, -5 ON_PENDING, -9 INVALID_ADDRESS. A PSCI function id, so safe on a conduit
 /// without SMCCC 1.1 (see `smccc.rs`). The conduit is HVC on QEMU `virt` and OCI A1.
+/// research/m5-shaped-qemu: the exception level the boot stub was entered at (boot.s). Started at EL2, nobody is left
+/// there to answer an HVC: the firmware is at EL3 and is called with SMC (TF-A on the RK3576, QEMU `virtualization=on`).
+#[no_mangle]
+pub static mut ENTRY_EL: u64 = 0;
+/// research/m5-shaped-qemu: x0 at the entry, the device tree by the `booti` rules (boot.s). 0 = none was given.
+#[no_mangle]
+pub static mut BOOT_FDT: u64 = 0;
+pub fn boot_fdt() -> usize {
+    unsafe { core::ptr::addr_of!(BOOT_FDT).read_volatile() as usize }
+}
+pub fn firmware_by_smc() -> bool {
+    unsafe { core::ptr::addr_of!(ENTRY_EL).read_volatile() == 2 }
+}
 fn psci_cpu_on(mpidr: u64, entry: u64, ctx: u64) -> i64 {
     let mut x0: u64 = 0xC400_0003;
     unsafe {
-        core::arch::asm!(
-            "hvc #0",
-            inout("x0") x0, inout("x1") mpidr => _, inout("x2") entry => _, inout("x3") ctx => _,
-            out("x4") _, out("x5") _, out("x6") _, out("x7") _, out("x8") _, out("x9") _,
-            out("x10") _, out("x11") _, out("x12") _, out("x13") _, out("x14") _,
-            out("x15") _, out("x16") _, out("x17") _,
-            options(nostack),
-        );
+        if firmware_by_smc() {
+            core::arch::asm!("smc #0", inout("x0") x0, inout("x1") mpidr => _, inout("x2") entry => _, inout("x3") ctx => _, clobber_abi("C"), options(nostack));
+        } else {
+            core::arch::asm!("hvc #0", inout("x0") x0, inout("x1") mpidr => _, inout("x2") entry => _, inout("x3") ctx => _, clobber_abi("C"), options(nostack));
+        }
     }
     x0 as i64
 }
@@ -522,7 +557,7 @@ const DEVICE: u64 = ATTR_DEVICE | AF | PXN | UXN;
 
 #[repr(C, align(4096))]
 struct Table([u64; 512]);
-const POOL: usize = 96;
+const POOL: usize = 256; // research/m5-shaped-qemu: 96 were used up by the sixth core
 static mut TABLES: [Table; POOL] = [const { Table([0; 512]) }; POOL];
 static TABLES_NEXT: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 
