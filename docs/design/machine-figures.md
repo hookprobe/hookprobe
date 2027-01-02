@@ -30,13 +30,14 @@ counts (its accounts, its devices, its tunnels) is not described in this reposit
 
 ## Served today
 
-The check finds the request and every key of these nine entries in the kernel's source, and that neither the image for the CM5 nor
+The check finds the request and every key of these ten entries in the kernel's source, and that neither the image for the CM5 nor
 the one for a cloud machine leaves the request out. **None of them was asked of a running cloud machine.**
 
 | Name | Request | What it is |
 |---|---|---|
 | `machine.memory.total_bytes` | `GET /api/capabilities` | The memory that the machine has |
-| `machine.cores.found`, `machine.cores.running` | `GET /api/capabilities` | Processor cores found, and cores that run |
+| `machine.memory.used_bytes` | `GET /api/health` | What is used of heqk's own two stores, and the pressure. Not all of the machine's memory |
+| `machine.cores.found`, `machine.cores.running` | `GET /api/capabilities` | Processor cores found, and cores that run. The cloud image works on one core |
 | `machine.cpu.part_us` | `GET /api/recoveries` | Processor time of each walled-off part in the last second, with its budget and how often it was held back |
 | `machine.storage.used_bytes` | `GET /api/system` | Used and total room of the data volume |
 | `machine.restarts` | `GET /api/health` | The last crash, and how many came in a row |
@@ -44,17 +45,19 @@ the one for a cloud machine leaves the request out. **None of them was asked of 
 | `signin.sessions_now` | `GET /api/session` | Sessions that are live now |
 | `signin.events` | `GET /api/access` | Sign-ins, refused keys, denied requests and changes since the start |
 
+**Perhaps absent on a cloud machine:** the three figures of `GET /api/capabilities` come from the device tree, and a cloud machine may describe
+itself in another way. To be looked at on the next one.
+
 ## Missing
 
-Eight figures that the need for this list asks for have no answer on a device today. Each of them is the kernel's to
+Seven figures that the need for this list asks for have no answer on a device today. Each of them is the kernel's to
 serve, and none is asked for here: this page only says that they are missing.
 
 | Name | Why it matters |
 |---|---|
-| `machine.memory.used_bytes` | Without it nobody can say how full a machine is |
 | `machine.cpu.busy_share` | Only the walled-off parts are measured, not the machine as a whole |
 | `machine.uptime_s` | Every counter begins at 0 with a start. A reader of two values has to know whether a start lay between them |
-| `visitors.now`, `visitors.turned_away` | The door of a public website has limits and counts nothing. "Turned away" is the figure that says a website needs more room |
+| `visitors.now`, `visitors.turned_away` | The door of a public website has limits and counts nothing. "Turned away" is the figure that says a website needs more room. No free place and too many new ones are two reasons, counted apart |
 | `tunnel.up` | The device knows whether its tunnel is up, and no answer shows it |
 | `signin.people_now` | It needs the sign-in of ADR 0092, which is in no image. Until then a device has one person |
 | `answer.read_at` | The time of the reading, in every answer that holds a figure. A count without its time looks like now. Only `GET /api/recoveries` carries a time today, and that one is the device's tick counter, not a date |

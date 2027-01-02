@@ -76,6 +76,7 @@ jobs:
         run: |
           mkdir -p out/cloud
           FEATURES=$(grep -v '^#' tools/ci/cloud-features.txt | tr -d '[:space:]')
+          [ -n "$FEATURES" ]   # an empty line would be judged, and built, as something else
           python3 -I tools/ci/shipping_guard.py --cloud "$FEATURES"   # nothing that is for tests: such an image trusts a key that its build made
           HEQK_BUILD_ID="${GITHUB_SHA:0:9}" HEQK_FEATURES="$FEATURES" MKDISK_QCOW2=1 BOOT=0 \
             os/kernel/tools/oci-a1/boot-heqk.sh "$PWD/target/cloud"

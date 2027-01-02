@@ -593,7 +593,7 @@
       "title": "Device health: how full and how busy the machine is",
       "source": {"file": "docs/adr/0100-knowing-load-before-adding-machines.md", "ref": "D9"},
       "owner": "homepods (kernel)",
-      "reason": "Needs the kernel: no answer says how much memory is in use or how busy the processor is as a whole (machine.memory.used_bytes, machine.cpu.busy_share in docs/factory/machine-figures.json)."
+      "reason": "Memory in use is served (GET /api/health). Needs the kernel for the other half: no answer says how busy the processor is as a whole (machine.cpu.busy_share in docs/factory/machine-figures.json)."
     },
     {
       "id": "machine-visitors-card",

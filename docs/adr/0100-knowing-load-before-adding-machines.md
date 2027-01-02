@@ -26,7 +26,8 @@ What heqk can say today, read in the source on 2 January 2027:
 | Question | Today |
 |---|---|
 | Memory and cores of a machine | Served, as facts (`GET /api/capabilities`) |
-| Memory in use, and how busy the processor is | **Not served.** Only the walled-off parts are measured (`GET /api/recoveries`) |
+| Memory in use | Served for heqk's own two stores, not for the whole machine (`GET /api/health`) |
+| How busy the processor is | **Not served.** Only the walled-off parts are measured (`GET /api/recoveries`) |
 | Sessions that are live | Served (`GET /api/session`). A device has one person, the owner |
 | People with a session | **No.** The sign-in of ADR 0092 is in no image |
 | Visitors of a public website, and how many were turned away | **Not counted.** The door has limits (`os/kernel/kernel/src/mcserve/doors.rs`) and no counter |
@@ -34,7 +35,7 @@ What heqk can say today, read in the source on 2 January 2027:
 | Sessions at the other end of the tunnels | Outside this repository |
 | History of any of these | **None.** A device answers for now |
 
-The whole list is [`docs/design/machine-figures.md`](../design/machine-figures.md): nine figures are served and eight
+The whole list is [`docs/design/machine-figures.md`](../design/machine-figures.md): ten figures are served and seven
 are missing.
 
 Three facts limit what can be decided:
@@ -162,12 +163,13 @@ figure: the planner already refuses an item whose figure the device does not ser
 The list of names is written, and gate g0 checks it: every figure that is called served has its request and its keys in the
 kernel's source, for the CM5 image and for the cloud image. The pages are in the factory's backlog, on hold. Nothing else is built, and none of them was asked of a running cloud machine.
 
-Views of the sessions on 2 January: the software factory session agrees with D3, with the order of D4 and with D9. The kernel session has not answered yet.
+Views of the sessions on 2 January: the software factory session agrees with D3, with the order of D4 and with D9. The kernel session agrees, above all with D5 and D7. It counts sessions and people by a number without a name, and keeps counts out of
+the graph: the graph holds evidence.
 The first long test of a heqk server is the first chance for real figures, so the list should be in place by then.
 
 ## Consequences
 
-- The kernel gets eight requests for figures that are missing. None is asked for by this record: each needs the kernel
+- The kernel gets seven requests for figures that are missing. None is asked for by this record: each needs the kernel
   session's view and the operator's yes.
 - A history needs a place to live, and that place is not chosen.
 - Until the figures exist, every statement about load is a measurement by hand on one day.
@@ -180,5 +182,5 @@ The first long test of a heqk server is the first chance for real figures, so th
 | 1 | Is the order of D4 right, with step 3 left to a person? | Yes |
 | 2 | Where is the history kept? | heqk's event store, once it may go into an image |
 | 3 | D2: may a count for each country be kept for devices? | Yes for devices, nothing for visitors |
-| 4 | The eight missing figures: which of them are wanted, and when? | `machine.memory.used_bytes`, `machine.cpu.busy_share`, `visitors.turned_away` and `answer.read_at` first |
+| 4 | The seven missing figures: which of them are wanted, and when? | `visitors.turned_away`, `machine.uptime_s` and `answer.read_at` first: they are small (the kernel session's view). `machine.cpu.busy_share` has to be measured properly before |
 | 5 | The name of this part | None. The screen is called "Capacity" (the brand session's proposal) |
