@@ -600,7 +600,7 @@ pub struct InferArgs {
 ///   the four regions overlap, and nothing else reads or writes `arena` or `result` during the call.
 /// - `progress`, `cancel` and `value` point to live words; `cancel` holds 0 or 1.
 /// - With `path::NEON` or `path::SDOT`, the calling core has FP/SIMD enabled; with `path::SDOT` also the dot-product
-///   extension.
+///   extension. With `path::AVX2` it has AVX2, and its 256-bit registers are enabled.
 pub unsafe extern "C" fn engine_infer(args: *const InferArgs) -> u32 {
     if args.is_null() {
         return refused(code::NULL);
