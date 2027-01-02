@@ -1172,6 +1172,9 @@ pub mod appabi;
 /// ADR 0095 A1: the one connection of an installed program to the outside (bench `appline`).
 #[cfg(any(test, feature = "appline"))]
 pub mod appline;
+/// What the owner enters for that connection: address, name, user, password, authority (bench `appline`).
+#[cfg(any(test, feature = "appline"))]
+pub mod lineset;
 /// What moves between the network, the program with that connection and whoever asks it something (bench `appline`).
 #[cfg(any(test, feature = "appline"))]
 pub mod appwire;
