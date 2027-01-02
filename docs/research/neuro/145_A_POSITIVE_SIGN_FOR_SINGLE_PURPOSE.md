@@ -24,28 +24,34 @@ Fifteen made-up devices were run through the kernel's own identification (main `
 | Mac named "MacBook-Pro" | laptop |
 | iPhone without host name, list not in the table | none |
 | Mac named "Mac-mini" or after a person, list not in the table | none |
-| Linux laptop or Chromebook (with or without a `dhcpcd` vendor class) | none, unless its list is one of two table entries |
+| Linux laptop or Chromebook (with or without a `dhcpcd` vendor class) | none, unless its list is one of a few table entries: "RHEL/CentOS/Fedora", "Ubuntu Desktop", "Raspberry Pi OS" (category `sbc`), "Chromebook (Legacy)" |
 | Windows or Android without the vendor class and without a telling host name | none |
 
 So the missing sign would take in Linux computers, Chromebooks and some Apple devices. The host name rules also look for a word anywhere in the name, so a computer named after "nest" or "echo" gets a smart-home category today.
 
-## 3. A safety net that already exists
+## 3. A net that already exists, and how wide its holes are
 
-`devbase.rs` learns a device's services, as (protocol, destination port), for 24 hours after it is first seen. A device that uses **more than 16 different services in that time is turned general**, whatever its category said. The three counters ask for the device's kind each time (`kind_of`), so they stop judging it in the same moment.
+`devbase.rs` learns a device's services, as (protocol, destination port), for 24 hours. The 17th different service in that time **turns the device general**, whatever its category said. The three counters ask for the device's kind each time (`kind_of`), so they stop judging it in the same moment.
 
-That changes the question. A computer wrongly taken as single-purpose does harm only if it stays at 16 services or fewer in its first day. Two numbers decide both ideas, and neither is known:
+What the source also shows:
 
-1. Of computers and phones: how many use more than 16 services in their first 24 hours?
+- **Only IPv4 counts.** The access point hands over TCP SYNs and UDP frames over IPv4 to destinations that are not internal. Services used over IPv6 are invisible to the net, and phones and computers on a line with IPv6 use it a lot.
+- **A service is a port, not a place.** A computer that only browses and reads mail may use few ports: web, name lookups, time, a push service. So staying at 16 or fewer is quite possible for an ordinary computer. That is an expectation, not a measurement.
+- **The net does not cover the first day for two of the counters.** Missing names and many places have no learning time; they can report from the first minute while the kind is still single-purpose. A computer can be reported before it passes 16. Only the new-place counter (three learning days) and rule 128 (24 hours) are silent on day one.
+- **After the first day the kind is never changed again.** A computer that was quiet or away on its first day stays single-purpose until it is pushed out of the table. Rule 128 then reports its new services, at most once an hour.
+- **The 24 hours start with the first counted frame** to an outside address, not when the device joins. The table is kept by IP address and holds 64 devices: a new address, or a device pushed out and back, starts again.
+
+So the net catches a busy computer within a day, and no more than that. Two numbers decide both ideas, and neither is known:
+
+1. Of computers and phones: how many use more than 16 services over IPv4 in their first 24 hours, counted as the kernel counts?
 2. Of smart-home devices: how many stay at 16 or fewer?
-
-The net has two limits that the source shows: it works only during the first 24 hours, and the table holds 64 devices, so a device that is pushed out and comes back starts again.
 
 ## 4. The positive sign: who sends `udhcp`
 
 Published sources, not recordings:
 
 - BusyBox's DHCP program sends a vendor class made of `udhcp` and the BusyBox version unless it is told otherwise.
-- OpenWrt's DHCP client is that program. A recent change in its network scripts suppresses the default only when the owner sets an own option 60; a forum report shows `udhcp 1.25.1` leaving a router whose owner had set nothing.
+- OpenWrt's DHCP client is that program. A recent change in its network scripts (commit `89d982d7`) suppresses the default only when the owner sets an own option 60, and its message states that the program otherwise sends its default string. A forum report shows `udhcp 1.25.1` leaving a router whose owner had set nothing.
 
 So home routers and repeaters built on OpenWrt, and anything else built on BusyBox, send the sign. For storage boxes nothing published was found either way.
 
@@ -53,14 +59,19 @@ So home routers and repeaters built on OpenWrt, and anything else built on BusyB
 
 ## 5. What happens when such a box is judged
 
-- **A router with people's computers behind it** appears to heqk as one address. If those computers bring it over 16 services in its first day, section 3 turns it general and nothing is judged. If it stays below (an idle repeater, a travel router with one quiet device), rule 128 and the counters would judge the traffic of whatever is behind it. No recording of ours holds such a box, so this cannot be measured here; it can only be left out by a second condition.
+- **A router with people's computers behind it** appears to heqk as one address. If those computers bring it over 16 services in its first day, section 3 turns it general; until that moment missing names and many places can already report it. If it stays below (an idle repeater, a travel router with one quiet device), rule 128 and the counters would judge the traffic of whatever is behind it. No recording of ours holds such a box, so this cannot be measured here; it can only be left out by a second condition.
 - **A storage box** uses few services. A backup to a place it never used, over 1 MB, would be reported by the new-place counter. That is arguably the report an owner wants, but it was never counted.
 
-Possible second conditions, each readable by the kernel today and none tested: the device announces services of its own (mDNS or SSDP); the device hands out addresses or answers DNS for others. They are listed so that a later plan can choose one beforehand.
+Possible second conditions, none tested, listed so that a later plan can choose one beforehand:
+
+- **The packets' TTL.** Traffic that passed a router arrives with its TTL lowered by one: 63 or 127 where a device of its own sends 64 or 128. It is in every IPv4 packet and the kernel can read it. Some routers hide it, and it does nothing for a storage box.
+- **The device announces services of its own** (mDNS or SSDP). This also leaves out many real targets: printers, cameras and hubs announce themselves too.
+
+Not usable: "the device hands out addresses or answers DNS for others". A router with its own network behind it does that on its own side; heqk sees one address and none of those packets.
 
 ## 6. What a plan would have to measure, in this order
 
-1. The two numbers of section 3, each on devices that were not used to choose the limit of 16.
+1. The two numbers of section 3, over IPv4 as the kernel counts, each on devices that were not used to choose the limit of 16.
 2. Only if the positive sign still stands: its reach on smart-home devices other than the 27, one look at a set the data register names.
 
 Each needs its own plan, the register's entry and the operator's yes before anything is opened.
