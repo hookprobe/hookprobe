@@ -20,6 +20,7 @@ import { enforcement, refreshProtect } from '../store/protectLive';
 import { alertHook, hookForm, validIpv4, refreshAlertHook, saveAlertHook, SEVERITY, type AlertHookSettings } from '../store/alertHook';
 import AppShell from './AppShell';
 import Drawer from './Drawer';
+import Answer from './Answer';
 
 interface Stage { name: string; state: 'active' | 'idle' | 'done' | 'waiting'; auto: boolean; count: string; why: string }
 
@@ -109,7 +110,7 @@ const AutomateApp: Component = () => {
             <span class="gate-reason" role="note">This device runs its built-in response only; custom playbooks need the automation engine.</span>
           </span>
         </div>
-        <Show when={msg()}><p class="pro-sub" role="status">{msg()}</p></Show>
+        <Answer text={msg()} />
 
         <div class="auto-grid">
           <nav class="pcard obs-sources" aria-label="Playbooks">

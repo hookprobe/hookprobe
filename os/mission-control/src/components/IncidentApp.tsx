@@ -43,6 +43,7 @@ import { confidencePct, parseIncident } from '../store/explain';
 import OwnerLabel from './OwnerLabel';
 import NetworkHistory from './NetworkHistory';
 import { SignInsLink } from './SignIns';
+import Answer from './Answer';
 
 type Tab = 'story' | 'evidence' | 'graph' | 'summary';
 const TABS: [Tab, string][] = [['story', 'Story'], ['evidence', 'Evidence'], ['graph', 'Graph'], ['summary', 'Executive summary']];
@@ -171,7 +172,7 @@ const IncidentApp: Component = () => {
             </div>
           </div>
           <Show when={!sample() && d()?.id.startsWith('inc:heqk:') && standIn(d()!.device_ip)}><p class="pcard-note" role="note">{NO_HOLD_IPV6}</p></Show>
-          <Show when={msg()}><p class="pro-sub" role="status">{msg()}</p></Show>
+          <Answer text={msg()} />
 
           <Show when={sample() || detailStatus() !== 'error'} fallback={
             <div class="l0-card"><p>This incident could not be loaded.</p><p class="pcard-note">{detailError()}</p><a class="hp-btn" href="/investigate/queue">Back to the queue</a></div>

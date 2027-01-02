@@ -8,6 +8,7 @@ import { type Component, For, Show, createSignal, onMount } from 'solid-js';
 import { calView, startCalibration, refreshCalibration, windowLabel, recordText } from '../store/wifiCalibration';
 import { post } from '../store/actions';
 import { approve } from '../store/approve';
+import Answer from './Answer';
 
 const WifiCalibration: Component = () => {
   onMount(startCalibration);
@@ -49,10 +50,10 @@ const WifiCalibration: Component = () => {
                 )}
               </For>
             </Show>
-            <span style={{ display: 'inline-flex', 'flex-direction': 'column', gap: 'var(--hp-space-8)' }}>
+            <div style={{ display: 'inline-flex', 'flex-direction': 'column', gap: 'var(--hp-space-8)' }}>
               <button class="hp-btn" disabled={busy() || v().busy} onClick={() => void run()}>{v().busy ? 'Checking…' : 'Check now'}</button>
-              <Show when={msg()}><span class="pro-sub" role="status">{msg()}</span></Show>
-            </span>
+              <Answer text={msg()} style={{ margin: 0 }} />
+            </div>
           </Show>
         </div>
       )}
