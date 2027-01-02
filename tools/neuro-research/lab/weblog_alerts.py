@@ -8,23 +8,21 @@ bodies and all headers except User-Agent and Referer, so H6 (password guessing i
 Usage: weblog_alerts.py run ACCESS_LOG [ACCESS_LOG ...] OUT.json      logs in "combined" or "common" format, plain or .gz
        weblog_alerts.py --selftest
 Prints totals only. OUT.json holds addresses: it stays on the machine with the log and nobody reads it before the labels are fixed."""
-import calendar, collections, gzip, hashlib, json, os, re, sys, time
+import collections, datetime, gzip, hashlib, json, os, re, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import http_rules_v5 as V5, http_rules_v6 as V6  # noqa: E401,E402
 
-LINE = re.compile(r'^(\S+) \S+ \S+ \[([^\]]+)\] "([^"\\]*(?:\\.[^"\\]*)*)" (\d{3}) (\S+)(?: "([^"\\]*(?:\\.[^"\\]*)*)" "([^"\\]*(?:\\.[^"\\]*)*)")?')
-MON = {m: i + 1 for i, m in enumerate("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split())}
+# the same line shape and the same reading of the time as tools/intel-data/blindread.py, so that both count the same lines and sources
+LINE = re.compile(rb'(\S+) \S+ .*?\[([^\]]+)\] "((?:[^"\\]|\\.)*)" (\d{3}) \S+(?: "((?:[^"\\]|\\.)*)" "((?:[^"\\]|\\.)*)")?')
 MAX_BAD = 0.01                                         # more lines than this share that do not parse: stop, write nothing
 SRC, DST = bytes([198, 51, 100, 1]), bytes([203, 0, 113, 1])     # one made-up public pair; the rules never see a real address
 
 
-def when(s):
-    """'02/Jan/2027:10:00:00 +0200' -> seconds UTC, or None."""
-    m = re.match(r"(\d\d)/(\w{3})/(\d{4}):(\d\d):(\d\d):(\d\d) ([+-])(\d\d)(\d\d)$", s)
-    if not m or m.group(2) not in MON: return None
-    d, mo, y, H, M, S, sg, zh, zm = m.groups(); off = (int(zh) * 3600 + int(zm) * 60) * (1 if sg == "+" else -1)
-    return calendar.timegm((int(y), MON[mo], int(d), int(H), int(M), int(S))) - off
+def when(b):
+    """b'02/Jan/2027:10:00:00 +0200' -> seconds UTC, or None."""
+    try: return datetime.datetime.strptime(b.decode(), "%d/%b/%Y:%H:%M:%S %z").timestamp()
+    except (ValueError, UnicodeDecodeError): return None
 
 
 def read(paths):
@@ -34,12 +32,11 @@ def read(paths):
         with open(p, "rb") as f:
             for blk in iter(lambda: f.read(1 << 20), b""): h.update(blk)
         with (gzip.open if p.endswith(".gz") else open)(p, "rb") as f:
-            for raw in f:
+            for raw in f.read().split(b"\n"):
                 if not raw.strip(): continue
-                n += 1; m = LINE.match(raw.decode("latin-1")); t = when(m.group(2)) if m else None
+                n += 1; m = LINE.match(raw); t = when(m.group(2)) if m else None
                 if t is None: bad += 1; continue
-                e = lambda x: (x or "").encode("latin-1")
-                by[m.group(1)].append((t, e(m.group(3)), int(m.group(4)), e(m.group(7)), e(m.group(6))))
+                by[m.group(1).decode("latin-1")].append((t, m.group(3), int(m.group(4)), m.group(6) or b"", m.group(5) or b""))
     return by, n, bad, h.hexdigest()
 
 
@@ -83,7 +80,7 @@ def run(paths, out):
 def selftest():
     import tempfile
     L = lambda a, sec, path, code, agent="Mozilla/5.0", q='"-" ': '%s - - [02/Jan/2027:10:%02d:%02d +0200] "GET %s HTTP/1.1" %d 512 %s"%s"\n' % (a, sec // 60, sec % 60, path, code, q, agent)
-    assert when("02/Jan/2027:10:00:00 +0200") == calendar.timegm((2027, 1, 2, 8, 0, 0)) and when("x") is None
+    assert when(b"02/Jan/2027:10:00:00 +0200") == 1798876800 and when(b"x") is None and when(b"\xff") is None
     with tempfile.TemporaryDirectory() as d:
         t = []
         t += [L("192.0.2.10", i, "/p%d" % i, 200) for i in range(100)]                                   # a visitor: nothing
@@ -96,12 +93,14 @@ def selftest():
         t += ['192.0.2.16 - - [02/Jan/2027:10:00:00 +0200] "GET /a\\"b HTTP/1.1" 200 5 "-" "a \\"quoted\\" agent"\n']                    # escaped quotes
         p = os.path.join(d, "access.log"); open(p, "w").write("".join(t))
         g = os.path.join(d, "access.log.1.gz"); gzip.open(g, "wt").write("".join(L("192.0.2.12", 200 + i, "/z%d" % i, 200) for i in range(3)))
-        by, n, bad, _ = read([p, g]); assert bad == 0 and len(by) == 8 and n == len(t) + 3, (n, bad, len(by))
+        t2 = ['192.0.2.17 - some user [02/Jan/2027:10:00:00 +0200] "GET /y HTTP/1.1" 200 5 "-" "x"\n', '192.0.2.18 - - [02/Jan/2027:10:00:00 +0200] "\\x16\\x03\\x01" 400 0 "-" "-"\n']
+        open(p, "a").write("".join(t2))                                                                   # a user name with a blank; a request that is no HTTP
+        by, n, bad, _ = read([p, g]); assert bad == 0 and len(by) == 10 and n == len(t) + 5, (n, bad, len(by))
         a = alerts(by)
         assert a["v6"] == {"192.0.2.11": ["H5"], "192.0.2.12": ["H4"], "2001:db8::7": ["H7"], "192.0.2.13": ["H1"], "192.0.2.14": ["H3"]}, a["v6"]
         assert a["v5"] == {"192.0.2.14": ["H3"]}, a["v5"]
         o = os.path.join(d, "out.json"); run([p, g], o); j = json.load(open(o))
-        assert set(j) == {"log_sha256", "v5_sha256", "v6_sha256", "runner_sha256", "lines", "unparsed", "sources", "v5", "v6"} and j["sources"] == 8
+        assert set(j) == {"log_sha256", "v5_sha256", "v6_sha256", "runner_sha256", "lines", "unparsed", "sources", "v5", "v6"} and j["sources"] == 10
         assert j["v6_sha256"] == sha(os.path.join(HERE, "http_rules_v6.py")) and oct(os.stat(o).st_mode & 0o777) == "0o600"
         b = os.path.join(d, "bad.log"); open(b, "w").write("not a log line\n" * 5 + t[0])
         try: run([b], o + "2"); raise AssertionError("a log that does not parse must stop")
