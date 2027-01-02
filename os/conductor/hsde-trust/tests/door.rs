@@ -54,7 +54,7 @@ fn the_policy_row_by_row() {
             }
         }
     }
-    let seen = |role| Kind::ALL.into_iter().filter(|k| Policy::proposed().may(role, *k)).collect::<Vec<_>>();
+    let seen = |role| Kind::ALL.into_iter().filter(|k| Policy::standard().may(role, *k)).collect::<Vec<_>>();
     let look = vec![Kind::Detection, Kind::Action, Kind::Flow];
     assert_eq!(seen(Role::Viewer), look);
     assert_eq!(seen(Role::Analyst), [look, vec![Kind::Name]].concat());
@@ -66,14 +66,14 @@ fn the_policy_row_by_row() {
 fn every_question_leaves_one_record() {
     let mut want = Vec::new();
     let (mut i, mut now) = (room(), 0);
-    let mut door = Door::new(Policy::proposed(), DOOR, 3);
+    let mut door = Door::new(Policy::standard(), DOOR, 3);
     for role in ROLES {
         for set in 1u8..1 << Kind::ALL.len() {
             now += MINUTE / u64::from(EACH);
             let kinds: Vec<Kind> = Kind::ALL.into_iter().filter(|k| set & 1 << (*k as u8 - 1) != 0).collect();
             let form = [Form::Count, Form::List, Form::Pairs][usize::from(set) % 3];
             let who = Caller { tenant: 4, person: u64::MAX - 1, role };
-            let may = kinds.iter().all(|k| Policy::proposed().may(role, *k));
+            let may = kinds.iter().all(|k| Policy::standard().may(role, *k));
             let got = door.ask(&mut i, &who, &Asked { form, kinds: &kinds, from: 1_999, to: 2_001 }, &[], &[], at(now));
             assert_eq!(got.err(), (!may).then_some(No::Role));
             let outcome = if may { Outcome::Allowed } else { Outcome::Role };
@@ -108,7 +108,7 @@ fn e_of(i: &In) -> Event {
 #[test]
 fn no_record_no_right() {
     let (mut i, mut now) = (Box::new(Intake::<8>::new()), 0);
-    let mut door = Door::new(Policy::proposed(), DOOR, 1);
+    let mut door = Door::new(Policy::standard(), DOOR, 1);
     let mut ask = |i: &mut Intake<8>, now| door.ask(i, &ANNA, &FLOWS, &[], &[], at(now)).err();
     // a quarter of the lane is there for one tenant
     assert_eq!([ask(&mut i, 1), ask(&mut i, 2), ask(&mut i, 3)], [None, None, Some(No::Unrecorded)]);
@@ -118,14 +118,14 @@ fn no_record_no_right() {
     assert!(i.saved(cut, now));
     assert_eq!(ask(&mut i, now), None);
     // a source that is none
-    let mut nowhere = Door::new(Policy::proposed(), SOURCES as u8, 1);
+    let mut nowhere = Door::new(Policy::standard(), SOURCES as u8, 1);
     assert_eq!(nowhere.ask(&mut i, &ANNA, &FLOWS, &[], &[], at(now)).err(), Some(No::Unrecorded));
 }
 
 #[test]
 fn nobody_holds_the_others_up() {
     let mut i = room();
-    let mut door = Door::new(Policy::proposed(), DOOR, 1);
+    let mut door = Door::new(Policy::standard(), DOOR, 1);
     let person = |person| Caller { person, role: Role::Viewer, ..ANNA };
     let mut ask = |i: &mut In, who: &Caller, kinds: &[Kind], now| door.ask(i, who, &Asked { kinds, ..FLOWS }, &[], &[], at(now)).err();
     let t = 50;
@@ -163,7 +163,7 @@ fn nobody_holds_the_others_up() {
 fn each_tenant_gets_its_own() {
     let (mut disk, mut i) = (Mem::default(), room());
     let mut log = Log::open(&mut disk, 1000).unwrap();
-    let mut door = Door::new(Policy::proposed(), DOOR, 1);
+    let mut door = Door::new(Policy::standard(), DOOR, 1);
     for seq in 1..=40u64 {
         let tenant = 1 + (seq % 2) as u16;
         let e = Event { kind: if seq % 4 < 2 { Kind::Flow } else { Kind::Name }, schema: 1, clock: Clock::Network, start: 1, seq, occurred: 1_000 + seq * 100, device: 1 + (seq % 3) as u32, body: [tenant.into(); BODY] };
