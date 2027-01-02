@@ -20,7 +20,7 @@ D2 reserves for the kernel. Both are corrected. The full schema is in
 
 | Stage | ADR 0089 class | Writer | May it alert? |
 |---|---|---|---|
-| Observation | `Observed` | The kernel, from an onboard radio tap or an enrolled sensor's authenticated record (needs the amendment draft `rf-vocabulary`) | Operational alert only, for a listed sensor-health or reception condition |
+| Observation | `Observed` | The kernel, from an onboard radio tap or an enrolled sensor's authenticated record (ADR 0089 Amendment A9) | Operational alert only, for a listed sensor-health or reception condition |
 | Detection | A signed rule firing, as existing detections (ADR 0023 D1) | The kernel's rule path | Provisional threat alert, through an authorised alert rule recording evidence, confidence, provenance and uncertainty |
 | Hypothesis | `Inferred`, an `explanation` node | A correlator or model at EL0 | Never (ADR 0089 D2 rule 3) |
 | Assessment | `Observed` from an authorised assessment rule, or `Declared` by the owner | The kernel's rule path, or the owner | Threat alert |

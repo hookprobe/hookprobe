@@ -1096,6 +1096,71 @@ beat; 100,000 starts take no address from a record that is still shown; 640 dama
 - `complete`: false, for 7 days, as soon as a record was pushed out or refused, a declaration found no place, a start could not be told to the graph, or the graph began again.
   **The page says "only places that are allowed" for a complete answer alone.** A record that it cannot read makes the answer incomplete, too.
 
+## Amendment A9 — RF records in the evidence graph, and how they may alert (✅ Accepted by the operator 2027-01-02)
+
+In force when the operator merges the change that carries this line. It was the draft `rf-vocabulary`, which
+[ADR 0099](0099-receive-only-rf-sensing.md) D5 names, and it carries out the operator's decision DEC-02 of 2026-12-24
+([record](../architecture/adr-proposals/RATIFICATION_2026-12-24.md)). Detail:
+[the schema](../architecture/RF_EVIDENCE_AND_ALERT_SCHEMA.md). **It adds names and rules. No RF kind is in the graph's tables
+or in any image, and A9.3 has to be settled before one is.**
+
+### A9.1 · Rules
+
+1. **No second graph.** RF sensing writes to the one graph of D1.
+2. **D2, class `Observed`, is widened by one case.** The kernel may write `Observed` for a record received over an enrolled
+   sensor's authenticated channel, after an EL0 ingest service has validated its fields. The edge names the sensor. The sensor
+   itself holds no class-writing capability. A record relayed by another node stays `Declared` by that peer.
+3. **Alerting.**
+   - An `Observed` RF record never opens a threat alert.
+   - An `Observed` record may open an **operational** alert only for a condition in the closed list of the schema, section 4.
+     Adding a condition is an amendment.
+   - A detection produced by an authorised deterministic rule may open a **provisional** threat alert, and only through an
+     authorised alert rule that records evidence, confidence, provenance and uncertainty.
+   - D2 rule 3 is unchanged: an `Inferred` record never opens an alert of any kind.
+4. **No attribution kind.** The vocabulary has no node or edge that binds an RF record to a person, an organisation or an
+   intent. A fingerprint is a field on an observation; it is never a key that creates, selects or merges a `device` node.
+5. **Aggregation and budget.** Only per-band, per-window aggregates enter the graph. RF kinds take a quota inside the D5
+   budget, set from measurement before the kinds ship.
+6. **Privacy field.** RF nodes carry a privacy class; `remote_id` stores keyed hashes by default.
+
+Decided with it (operator, 2027-01-02): **the path from observation to alert applies to RF only**, and network detections stay
+as they are; **a provisional RF alert does not change Qsecbit.**
+
+### A9.2 · Kinds added to D1's closed set
+
+Names are provisional, to be reconciled with the graph tables.
+
+| Node kinds | |
+|---|---|
+| Added | sensor, band, `rf_observation`, `remote_id`, assessment, operational alert, peer |
+| Used as they are | detection (an RF detection), explanation (a hypothesis), incident (a threat alert, with a `provisional` state) |
+
+| Edge kind | What it says | Class |
+|---|---|---|
+| observed by | which sensor a record came from | Observed |
+| fired on | the observations a detection fired on | Observed |
+| supported by / contradicted by | what speaks for and against | the writer's (D2 rule 1) |
+| assessed by | the assessment of a detection or hypothesis | the writer's (D2 rule 1) |
+| correlated with | two records that may belong together | Inferred, always |
+
+### A9.3 · Open before any of these kinds is built
+
+Found by the host model of backlog G-2 ([`rf-graph-cost`](../../os/rf/rf-graph-cost/README.md)) and by reading A2 and A4. Each is
+a proposal and **none is decided by accepting A9**:
+
+1. **An operational alert has no edge, and a node lives only while an edge holds it** (A2.3). Proposed: one more kind, *about*,
+   from the alert to its sensor, and for OP-12 to the observation.
+2. **A4 keeps detections in the kernel and out of the graph server.** *Fired on* starts at a detection. Proposed: RF detections
+   follow A4, and the kernel joins them to the observations the graph holds.
+3. **No edge says which band an observation is of.** Proposed: the band is part of the observation's id.
+4. **A 16-byte entry has no room for a privacy class.** Proposed: fixed per kind and added where the record is served, as
+   confidence is since 2026-12-22 (D2).
+5. **One node for each window does not fit.** Four bands at one minute are 40,320 nodes a week, and the table has 16,384. Proposed:
+   an aggregate becomes a node only when something refers to it.
+6. **The quota.** In the model one device's share (4,096 edges and 4,096 nodes) for each sensor holds a quiet scene at one-minute
+   windows and a busy one at five. Proposed: that share, with Remote ID senders charged apart, so that made-up senders
+   cannot push out measurements. The scenes are stated, not observed, and nothing was measured on a device.
+
 ## State of the work against D10's gates (2026-12-20)
 
 **The graph is in the shipping image since 2026-12-30; what is open today is in A6.3c.** Below is the record as it grew.

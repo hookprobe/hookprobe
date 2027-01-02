@@ -7,13 +7,14 @@ A host model of what RF records would cost the evidence graph. See the workspace
 Backlog item G-2 of
 [`SPECTRUM_AWARE_BACKLOG.md`](../../../docs/roadmap/SPECTRUM_AWARE_BACKLOG.md) ("measure
 graph cost of RF aggregates": nodes and edges for a stated scenario, refusals counted), at
-its first validation level. The draft RF vocabulary
-([`draft-rf-vocabulary.md`](../../../docs/architecture/adr-proposals/draft-rf-vocabulary.md),
-item 7) says RF kinds take a quota inside the graph's budget, "set from measurement before
+its first validation level. The RF vocabulary
+([ADR 0089 Amendment A9](../../../docs/adr/0089-evidence-graph-and-service-contracts.md),
+rule 5) says RF kinds take a quota inside the graph's budget, "set from measurement before
 the kinds ship". This is that measurement, on the host.
 
-**It adds no kind to the graph.** ADR 0089's vocabulary is closed and the draft is not
-accepted. The kinds here are a reading of the draft, used to count with. The graph table
+**It adds no kind to the graph.** The amendment was accepted on 2027-01-02, and no kind of it is
+built. The kinds here are a reading of it, used to count with; where this page says "the
+draft", it means the text that became the amendment. The graph table
 (`os/neuro/neuro-core/src/graphtab.rs`) is not touched and not depended on.
 
 ## What it does
@@ -119,7 +120,8 @@ busy scene past its share and the flood together removed none of their entries.
 
 ## What this says for the vocabulary amendment (backlog G-1)
 
-These are the model's findings. The decisions are the operator's.
+These are the model's findings. The decisions are the operator's; they are the open points
+of Amendment A9.3.
 
 1. **Store aggregates on use.** One node a window cannot be held for a week.
 2. **One device's share per sensor** holds the quiet scene at one-minute windows and the
