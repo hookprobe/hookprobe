@@ -444,6 +444,7 @@ json.dump({
   "layout": {"p1_fat32": [$P1_START, $P1_SECT], "p2_datavolume_0xda": [$P2_START, $P2_SECT],
              "reserved_zero": [2016, 2048]},
   "slot_sha256": "$(sha256sum "$STAGE/heqk8-a.img" | cut -d' ' -f1)",
+  "boot_loader_sha256": "$(head -c $((2 << 20)) "$STAGE/heqk8-a.img" | sha256sum | cut -d' ' -f1)",
   "slot_a": {"offset": int("${SLOT_A_OFF:-0}"), "length": $(stat -c %s "$STAGE/heqk8-a.img")},
   "wan_file": {"offset": int("${WAN_OFF:-0}"), "length": 512},
   "policy_file": {"offset": int("${POL_OFF:-0}"), "length": 4096},
