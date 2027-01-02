@@ -56,7 +56,7 @@ policy and alert.
 | T3 | Someone on the network impersonates a sensor, or replays records | Mutual authentication with enrolled static keys; boot counter and sequence number; replay refused (condition OP-02) | Loss of availability |
 | T4 | Someone on the network impersonates the heqk node to the unit | The unit pins its enrolled node's key; commands only inside the channel | Re-enrolment needs physical presence (to be designed) |
 | T5 | Malicious or downgraded firmware | Signature verified on the unit before the image runs; version counter that only increases; two slots with fallback | Depends on the signing key's custody (section 4) |
-| T6 | A modified bitstream adds an emission or a hidden channel | Bitstream inside the signed image; the board has no transmit path to drive (hardware rule, draft `rf-sensing` D1) | Depends on the hardware rule being true on the built board |
+| T6 | A modified bitstream adds an emission or a hidden channel | Bitstream inside the signed image; the board has no transmit path to drive (hardware rule, ADR 0099 D1) | Depends on the hardware rule being true on the built board |
 | T7 | Physical access: debug port, flash readout, key extraction | Debug locked in production; keys in one-time-programmable storage or a secure element; tamper input reported (OP-10) | A capable attacker with the unit in hand. Enrolment can be revoked on heqk |
 | T8 | Flooding heqk with records | Rate and size limits per sensor on heqk; fixed quota in the graph; refusal counters (ADR 0089 D5) | Dropped records, reported as OP-08 |
 | T9 | The unit as a foothold into the LAN | The unit has no general IP stack services: no shell, no web server, no outbound connections except to its node | A firmware bug in the network code |
