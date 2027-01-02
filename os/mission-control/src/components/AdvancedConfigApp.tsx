@@ -31,7 +31,7 @@ import SigningKeyPanel from './SigningKeyPanel';
 import RestartButton from './RestartButton';
 import { approve, askOwnerKey } from '../store/approve';
 import { buildBundle, fromLegacy } from '../store/hqcfg';
-import { bundleInForce, takesBundles, bundleGen, deviceIdHex, deviceIdBytes, unreported } from '../store/bundle';
+import { bundleInForce, takesBundles, bundleGen, deviceIdHex, deviceIdBytes, unreported, wifiNow, wifiChosen, securityOf } from '../store/bundle';
 import { configView, refreshConfig, restNote } from '../store/configState';
 import { anchorState, anchorView, refreshAnchor } from '../store/anchor';
 import Icon from './Icon';
@@ -123,7 +123,7 @@ const AdvancedConfigApp: Component<{ path?: string }> = (props) => {
     if (!n?.available) return;
     untrack(() => {
       if (!wanFilled && (n.wan || n.management)) { wanFilled = true; loadWan(wanFormNow(n, wanStart)); }
-      if (!wifiFilled && n.wifi) { wifiFilled = true; loadWifi({ ...wifiStart, ssid: n.wifi.ssid, security: /wpa3/i.test(n.wifi.security) ? 'wpa3-transition' : 'wpa2' }); }
+      if (!wifiFilled && n.wifi) { wifiFilled = true; loadWifi(wifiNow()); }
     });
   });
   const [gen, setGen] = createSignal('');
@@ -164,8 +164,7 @@ const AdvancedConfigApp: Component<{ path?: string }> = (props) => {
     const n = networkView();
     if (!n?.available) return '';
     if (sec() === 'internet') return nowWan()?.text ?? '';
-    // the channel only when the signed settings name one: `n.wifi.channel` is where the radio is now (see `wifiNow`, store/bundle.ts)
-    if (sec() === 'wifi' && n.wifi) { const ch = configView()?.wifi_keys?.channel; return `ssid=${n.wifi.ssid}\npsk=(current)\n${ch ? `channel=${ch}\n` : ''}`; }
+    if (sec() === 'wifi' && n.wifi) { try { return buildWifi({ ...wifiNow(), psk: '(current)' }); } catch { return ''; } }
     return '';
   });
   const activeGen = () => {
@@ -243,7 +242,7 @@ const AdvancedConfigApp: Component<{ path?: string }> = (props) => {
     const hidden = unreported().filter((x) => !(x === 'firewall' ? polDirty() : x === 'internet' ? wanTouched() : wifiTouched()));
     if (hidden.length) e.push(`This device did not send its ${hidden.join(' and ')} settings in force, and a bundle from here would remove or replace them. Reload the page, or fill that part in yourself.`);
     // a key the device reports that this editor cannot carry would be DROPPED by a bundle (it is the whole configuration)
-    const lost = [...(carry('wan') ? unknownKeys(configView()?.wan_keys, WAN_KEYS).map((k) => `internet "${k}"`) : []), ...(carry('wifi') ? unknownKeys(configView()?.wifi_keys, WIFI_KEYS).map((k) => `Wi-Fi "${k}"`) : [])];
+    const lost = [...(carry('wan') ? unknownKeys(configView()?.wan_keys, WAN_KEYS).map((k) => `internet "${k}"`) : []), ...(carry('wifi') ? unknownKeys(wifiChosen(), WIFI_KEYS).map((k) => `Wi-Fi "${k}"`) : [])];
     if (lost.length) e.push(`This device has settings this editor cannot keep (${lost.join(', ')}); a bundle from here would remove them. Change them with a signed file made offline instead.`);
     if (carry('wan') && wan().mode === 'pppoe' && (!wan().pppoePass || wan().pppoePass === '(current)')) e.push('Internet: type the PPPoE password again (the device never shows it).');
     if (carry('wifi') && !wifi().psk) e.push('Wi-Fi: type the Wi-Fi password again (the device never shows it).');
@@ -392,10 +391,10 @@ const AdvancedConfigApp: Component<{ path?: string }> = (props) => {
                 <p class="l0-label">Security</p>
                 <div class="l0-chips" role="group" aria-label="Security">
                   <For each={[['wpa2', 'WPA2'], ['wpa3', 'WPA3 only'], ['wpa3-transition', 'WPA3 + WPA2']] as [WifiForm['security'], string][]}>{([s, label]) => (
-                    <button class={`l0-chip${wifi().security === s ? ' is-on' : ''}`} aria-pressed={wifi().security === s} onClick={() => editWifi({ ...wifi(), security: s })}>{label}</button>
+                    <button class={`l0-chip${securityOf(wifi()) === s ? ' is-on' : ''}`} aria-pressed={securityOf(wifi()) === s} onClick={() => editWifi({ ...wifi(), security: s })}>{label}</button>
                   )}</For>
                 </div>
-                <p class="l0-card-sub">{{ wpa2: 'Works with every device. Choose this if older devices can’t connect.', wpa3: 'Strongest. Older devices without WPA3 won’t connect.', 'wpa3-transition': 'WPA3 for devices that support it, WPA2 for the rest.' }[wifi().security]}</p>
+                <p class="l0-card-sub">{{ wpa2: 'Works with every device. Choose this if older devices can’t connect.', wpa3: 'Strongest. Older devices without WPA3 won’t connect.', 'wpa3-transition': 'WPA3 for devices that support it, WPA2 for the rest.' }[securityOf(wifi())]}</p>
               </div>
               <div class="pcard">
                 <p class="l0-label">Channel</p>

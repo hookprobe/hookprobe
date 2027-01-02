@@ -8,7 +8,9 @@ import { fetchJson } from './api';
 
 export interface NetworkView {
   available: boolean;
-  wifi?: { ssid: string; source: string; channel: number; width_mhz: number; security: string };
+  wifi?: { ssid: string; source: string; channel: number; width_mhz: number; security: string;
+    /** What the radio runs now, in the word of WIFI.TXT. */ security_mode?: 'wpa2' | 'wpa3' | 'wpa3-transition';
+    /** Only what the owner chose, each as the file writes it. What is missing, the device decides by itself. */ chosen?: Record<string, string | boolean> | null };
   wan?: { up: boolean; mode: string; ip: string; gateway: string; vlan: number; clients: number };
   ipv6?: { up: boolean; lan_prefix: string };
   management?: { vlan: number; ip: string };

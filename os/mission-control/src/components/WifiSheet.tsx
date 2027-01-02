@@ -12,7 +12,7 @@ import { refreshUploads } from '../store/packUpload';
 import { loadOwnerKey } from '../store/signing';
 import { checkWifi } from '../store/configBuild';
 import QrSheet from './QrSheet';
-import { wifiBlock, wifiNow, needsPppoePass, wifiSections, sendBundle } from '../store/bundle';
+import { wifiBlock, wifiNow, securityOf, needsPppoePass, wifiSections, sendBundle } from '../store/bundle';
 
 const WifiSheet: Component<{ onClose: () => void; preview?: boolean }> = (props) => {
   const [ssid, setSsid] = createSignal('');
@@ -65,7 +65,7 @@ const WifiSheet: Component<{ onClose: () => void; preview?: boolean }> = (props)
       // a Wi-Fi change waits for the owner's Keep: trust the activation reply, and the device's own state as well
       await refreshConfig();
       setDone({ text: r.text, confirm: !!r.needsConfirm || configView()?.needs_confirm === true });
-      setShared({ ssid: form().ssid, psk: form().psk, security: form().security });
+      setShared({ ssid: form().ssid, psk: form().psk, security: securityOf(form()) });
       setPsk(''); setPppoe(''); setKey('');
       void refreshConfig();
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }

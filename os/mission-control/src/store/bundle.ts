@@ -36,7 +36,7 @@ export function wifiBlock(): string {
   if (!takesBundles()) return 'This device does not take signed settings over the network yet.';
   if (bundleInForce() && !configView()?.sections) return 'This device does not report its settings in force, so the change has to be made in the advanced editor.';
   if (unreported().length) return `This device did not send its ${unreported().join(' and ')} settings, so a change from here would remove them. Change the Wi-Fi with a signed file made offline instead.`;
-  if (unknownKeys(configView()?.wan_keys, WAN_KEYS).length || unknownKeys(configView()?.wifi_keys, WIFI_KEYS).length)
+  if (unknownKeys(configView()?.wan_keys, WAN_KEYS).length || unknownKeys(wifiChosen(), WIFI_KEYS).length)
     return 'This device has settings this screen cannot keep, so a change from here would remove them. Change the Wi-Fi with a signed file made offline instead.';
   if (!a?.owner_enrolled) return 'Wi-Fi changes are signed with your signing key, and this device does not trust one yet.';
   if (!k) return 'Wi-Fi changes are signed with your signing key, and it is not in this browser.';
@@ -44,17 +44,19 @@ export function wifiBlock(): string {
   return '';
 }
 
+/** What the owner chose for the Wi-Fi: in the bundle in force, or else in the WIFI.TXT of the boot card. */
+export const wifiChosen = () => { const c = configView(); return c?.sections?.wifi?.present ? c.wifi_keys : networkView()?.wifi?.chosen; };
 /**
- * The Wi-Fi in force, password blank (the device never serves it). The channel is the one in the signed settings, or Auto:
- * `/api/network` reports the channel the radio is on, and a signed `channel` holds the access point there for good
- * (`fixed` in the kernel's ari.rs), so the number of the moment must not become the owner's choice.
+ * The Wi-Fi in force, password blank (the device never serves it). It has only what the owner chose: `/api/network` also
+ * reports the channel the radio is on and the security it runs, and a signed `channel` holds the access point there for good
+ * (`fixed` in the kernel's ari.rs), so the state of the moment must not become the owner's choice.
  */
 export function wifiNow(): WifiForm {
-  const c = configView();
-  if (c?.sections?.wifi?.present && c.wifi_keys) return wifiFormFrom(c.wifi_keys);
-  const w = networkView()?.wifi;
-  return { ssid: w?.ssid ?? '', psk: '', security: w && /wpa3/i.test(w.security) ? 'wpa3-transition' : 'wpa2', channel: 'auto', maxClients: '' };
+  const f = wifiFormFrom(wifiChosen());
+  return { ...f, ssid: f.ssid || (networkView()?.wifi?.ssid ?? '') };
 }
+/** The security to show where the owner chose none: what the radio runs now, or what an image of today runs by itself. */
+export const securityOf = (f: WifiForm) => f.security || networkView()?.wifi?.security_mode || 'wpa3-transition';
 
 /** The internet section in force carries a PPPoE password, which must be typed again to re-send it. */
 export const needsPppoePass = () => { const c = configView(); return !!(c?.sections?.wan?.present && c.wan_keys?.mode === 'pppoe'); };
