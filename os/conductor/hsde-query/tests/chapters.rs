@@ -2,6 +2,7 @@
 //! A log that let its old pages go, with chapters made of them, must answer every question exactly as a log that still has them
 //! all: rows, losses, restarts, what was above a share, what cannot be read.
 use hsde_query::*;
+use hsde_store::ahead::*;
 use hsde_store::catalogue::*;
 use hsde_store::chapter::*;
 use hsde_store::intake::*;
@@ -94,11 +95,25 @@ struct Disk {
     /// Which pages they were.
     read: BTreeSet<(u64, u64)>,
     fails: bool,
+    /// Pages that a question reads at once, and how often it asked the disk.
+    ahead: usize,
+    asked: u64,
+}
+impl Several for Disk {
+    fn several(&mut self, thing: u64, first: u64, out: &mut [Page]) -> Result<usize, ()> {
+        self.asked += 1;
+        if self.fails {
+            return Err(());
+        }
+        let whole = |(at, to): (u64, &mut Page)| self.things.get(&(thing, at)).map(|p| *to = *p);
+        Ok((first..).zip(out).map_while(whole).count())
+    }
 }
 impl Shelf for Disk {
     type Error = ();
     fn get(&mut self, thing: u64, page: u64, _: Option<u16>, out: &mut Page) -> Result<Got, ()> {
         self.reads += 1;
+        self.asked += 1;
         self.read.insert((thing, page));
         if self.fails {
             return Err(());
@@ -212,7 +227,7 @@ fn longest(k: &Kept) -> Vec<u8> {
 }
 
 /// Everything that an answer has.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 enum Rows {
     Groups(Vec<Group>),
     Events(Vec<Option<Numbered>>),
@@ -220,10 +235,21 @@ enum Rows {
 }
 type Said = Result<(Answer, Rows), Stop<()>>;
 
-fn go(run: Result<Run, Stop<()>>, log: &Log, m: &mut Mem, mut kept: Option<&mut Kept>, steps: &mut u64) -> Result<Answer, Stop<()>> {
+fn go(run: Result<Run, Stop<()>>, log: &Log, m: &mut Mem, kept: Option<&mut Kept>, steps: &mut u64) -> Result<Answer, Stop<()>> {
+    let Some((c, d)) = kept else { return on(run, log, m, None::<(&Shelved, &mut Disk)>, steps) };
+    if d.ahead == 0 {
+        return on(run, log, m, Some((&**c, d)), steps);
+    }
+    let mut room = vec![[0xee; PAGE]; d.ahead];
+    let mut ahead = Ahead::new(std::mem::take(d), &mut room);
+    let a = on(run, log, m, Some((&**c, &mut ahead)), steps);
+    *d = ahead.under;
+    a
+}
+fn on<S: Shelf<Error = ()>>(run: Result<Run, Stop<()>>, log: &Log, m: &mut Mem, mut kept: Option<(&Shelved, &mut S)>, steps: &mut u64) -> Result<Answer, Stop<()>> {
     let (mut run, mut b) = (run?, [0; PAGE]);
-    if let Some((c, d)) = kept.as_deref_mut() {
-        while !run.older(c, d)? {
+    if let Some((c, d)) = &mut kept {
+        while !run.older(c, *d)? {
             *steps += 1;
         }
     }
@@ -233,8 +259,8 @@ fn go(run: Result<Run, Stop<()>>, log: &Log, m: &mut Mem, mut kept: Option<&mut 
             return Ok(a);
         }
         // the next pass begins with the chapters
-        if let Some((c, d)) = kept.as_deref_mut() {
-            while !run.older(c, d)? {}
+        if let Some((c, d)) = &mut kept {
+            while !run.older(c, *d)? {}
         }
     }
 }
@@ -370,7 +396,7 @@ fn an_erased_device_is_in_no_answer() {
 fn chapters_answer_like_the_log_they_came_from() {
     let mut r = Rng(21);
     let (mut asked, mut some, mut told, mut steps) = (0, 0, [0u64; 7], [0, 0]);
-    let (mut companions, mut above) = (0, 0);
+    let (mut companions, mut above, mut requests) = (0, 0, [0, 0]);
     for round in 0..250 {
         let [(whole, mut all), (log, mut m)] = both(&mut r, RING);
         assert_eq!((whole.next(), whole.pages().end), (log.next(), log.pages().end), "the same pages");
@@ -400,6 +426,14 @@ fn chapters_answer_like_the_log_they_came_from() {
             let (want, a) = ask(&q, &whole, &mut all, None);
             let (got, b) = ask(&q, &log, &mut m, Some(&mut kept));
             assert_eq!(got, want, "round {round} {:?} {:?}", q.which, q.how);
+            // several pages at once: the same answer, and the disk is not asked more often
+            let one = std::mem::take(&mut kept.1.asked);
+            kept.1.ahead = [2, 5, 64][r.below(3) as usize];
+            assert_eq!(ask(&q, &log, &mut m, Some(&mut kept)), (want.clone(), b), "ahead, round {round} {:?} {:?}", q.which, q.how);
+            kept.1.ahead = 0;
+            let many = std::mem::take(&mut kept.1.asked);
+            assert!(many <= one, "{many} requests in place of {one}");
+            (requests[0], requests[1]) = (requests[0] + one, requests[1] + many);
             for groups in [false, true] {
                 if groups || q.how.distinct.is_some() {
                     assert_eq!(passes(&q, &log, &mut m, &mut kept, 2 + r.below(3) as u32, groups), want[0], "round {round}, groups {groups} {:?} {:?}", q.which, q.how);
@@ -427,8 +461,8 @@ fn chapters_answer_like_the_log_they_came_from() {
             above += b.above - a.above;
         }
     }
-    println!("{asked} questions, {some} with events; lost, lost_undated, above, restarts, damaged, undated, own_clock: {told:?}; steps {steps:?}; {companions} companions, {above} events in them");
-    assert!(companions > 60 && above > 1_000);
+    println!("{asked} questions, {some} with events; lost, lost_undated, above, restarts, damaged, undated, own_clock: {told:?}; steps {steps:?}, requests {requests:?}; {companions} companions, {above} events in them");
+    assert!(companions > 60 && above > 1_000 && requests[1] * 2 < requests[0]);
     assert!(some > asked / 15 && told.iter().all(|t| *t > 50));
 }
 

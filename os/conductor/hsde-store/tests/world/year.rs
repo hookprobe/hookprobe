@@ -3,6 +3,7 @@
 //! recorded one (30 devices, 33,900 events a day, about 330 new places a day); its events are made up. **The seal here only marks a page, it does not encrypt:** pages are counted, and
 //! the cipher's time on a CM5 comes from the kernel's figures.
 #![allow(dead_code)]
+use hsde_store::ahead::Several;
 use hsde_store::catalogue::*;
 use hsde_store::intake::*;
 use hsde_store::keeper::*;
@@ -37,6 +38,8 @@ pub struct Count {
     pub got: u64,
     pub put: u64,
     pub commits: u64,
+    /// Requests that read, whatever came with each.
+    pub asked: u64,
 }
 #[derive(Default)]
 pub struct Disk {
@@ -46,11 +49,21 @@ pub struct Disk {
 impl Disk {
     fn read(&mut self, k: (bool, u64, u64), out: &mut Page) -> Got {
         self.n.got += 1;
+        self.n.asked += 1;
         self.pages.get(&k).map(|p| *out = **p).is_some().into()
     }
     fn write(&mut self, k: (bool, u64, u64), from: &Page) {
         self.n.put += 1;
         self.pages.insert(k, Box::new(*from));
+    }
+}
+impl Several for Disk {
+    fn several(&mut self, thing: u64, first: u64, out: &mut [Page]) -> Result<usize, ()> {
+        let of = self.pages.range((true, thing, first)..=(true, thing, u64::MAX)).zip(first..).take_while(|(p, at)| p.0.2 == *at);
+        let n = out.iter_mut().zip(of).map(|(to, (p, _))| *to = **p.1).count();
+        self.n.got += n as u64;
+        self.n.asked += 1;
+        Ok(n)
     }
 }
 impl Shelf for Disk {
@@ -243,8 +256,8 @@ pub struct Cost {
 impl Cost {
     pub fn add(&mut self, n: Count, t: Duration) {
         self.steps += 1;
-        self.sum = Count { got: self.sum.got + n.got, put: self.sum.put + n.put, commits: self.sum.commits + n.commits };
-        self.most = Count { got: self.most.got.max(n.got), put: self.most.put.max(n.put), commits: self.most.commits.max(n.commits) };
+        self.sum = Count { got: self.sum.got + n.got, put: self.sum.put + n.put, commits: self.sum.commits + n.commits, asked: self.sum.asked + n.asked };
+        self.most = Count { got: self.most.got.max(n.got), put: self.most.put.max(n.put), commits: self.most.commits.max(n.commits), asked: self.most.asked.max(n.asked) };
         self.time += t;
         self.longest = self.longest.max(t);
     }
