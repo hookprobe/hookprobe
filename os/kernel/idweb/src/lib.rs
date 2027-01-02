@@ -9,7 +9,8 @@
 //! caller gives the same request again a little later, for as long as the page waits, and only then says "503". The page does not take
 //! that for a "no" and asks again itself, so each request here can come any number of times.
 //!
-//! **A stranger hears only "refused",** never whether there is such a customer.
+//! **A stranger hears only "refused",** and not why. Whoever has the number of a customer, 128 random bits, can find out that there is one:
+//! a list that is not loaded yet is "not now" first.
 //!
 //! **A new account is nobody's until its first passkey is good.** Before that it is a draft in memory, a few at a time, and nothing of it
 //! is written. Then [`Service::keep`] makes it last.
@@ -22,7 +23,7 @@
 pub mod crowd;
 pub mod text;
 
-use crowd::{who_goes, Newcomers};
+use crowd::{who_goes, who_makes_room, Newcomers};
 use hal::iamabi::*;
 pub use hal::iamabi::Ask;
 use text::{Fields, Text};
@@ -148,7 +149,7 @@ pub const VISITS: usize = 128;
 pub const SESSIONS: usize = 256;
 /// Accounts that are being opened. Each takes a place of the sign-in server.
 pub const DRAFTS: usize = 4;
-/// One that is younger is not put out for another one.
+/// One that is younger is put out for another one only when its network has several.
 const DRAFT_SECS: u64 = 120;
 
 const VIEWER: u8 = 1;
@@ -162,6 +163,9 @@ const CHANGE: usize = 512;
 /// The most people of a customer, and how long the list of them is.
 const PEOPLE: usize = 16;
 const PERSON: usize = 17;
+/// How long a page of names is, and whose name stands at which place of it.
+type Names = (usize, [Option<u64>; PEOPLE * 2]);
+const NO_NAMES: Names = (0, [None; PEOPLE * 2]);
 /// The longest list of one person's passkeys.
 const KEYS: usize = 5 * (8 + 1 + 2 + 255);
 
@@ -499,7 +503,6 @@ impl Desk {
                 t.s("customer=").hex(&home);
                 return Ok(Cookie::Stays);
             }
-            // whether there is such a customer is not said
             "/ask-spare" => {
                 let r = self.question(s, a, For::Spare(now.array("customer")?))?;
                 t.s("challenge=").hex(&r);
@@ -536,15 +539,20 @@ impl Desk {
                 if !s.random(&mut token) {
                     return Err(Out::Busy);
                 }
-                self.used(a)?;
                 let challenge = s.digest(&[SIGN_IN, &r]);
-                let touch = now.touch()?;
-                let mut iam = Iam { s, home, a };
-                if iam.ask32(CMD_ASK_SIGN_IN, |w| { w.raw(&challenge); })? != challenge {
-                    return Err(Out::Refused);
-                }
                 let mut who = [0; WHO_LEN];
-                iam.ask(CMD_SIGN_IN, |w| touch(w.raw(&token)), &mut who)?;
+                let mut iam = Iam { s, home, a };
+                let said = now.touch().and_then(|touch| {
+                    if iam.ask32(CMD_ASK_SIGN_IN, |w| { w.raw(&challenge); })? != challenge {
+                        return Err(Out::Refused);
+                    }
+                    iam.ask(CMD_SIGN_IN, |w| touch(w.raw(&token)), &mut who)
+                });
+                // one try for each question; "not now" was none
+                if said != Err(Out::Busy) {
+                    self.used(a)?;
+                }
+                said?;
                 return self.let_in(s, now, home, token, &who, t);
             }
             // whoever has just enrolled is in with the touch that has confirmed it
@@ -623,7 +631,7 @@ impl Desk {
             "/keys" => {
                 let (token, (_, role)) = me()?;
                 let people = iam.people(&token, now.alone);
-                let names = if people.len == 0 { 0 } else { self.names(&mut iam, &token, &people)? };
+                let names = if people.len == 0 { NO_NAMES } else { self.names(&mut iam, &token, &people)? };
                 t.s("changes=").hex(&iam.list().ok_or(Out::Busy)?.0.to_be_bytes()).s("\nkeys=");
                 let mut b = [0; KEYS];
                 let flag = if now.alone { BY_ITSELF } else { 0 };
@@ -643,7 +651,7 @@ impl Desk {
                         copies = copies.saturating_add((flags & KEY_COPIES != 0) as u8);
                     }
                     t.s(if i == 0 { "" } else { "," }).num(user).s(".").num(role.into()).s(".").hex(&[all]).s(".").hex(&[copies]).s(".");
-                    self.name_of(&mut iam, &token, user, names, t);
+                    self.name_of(&mut iam, &token, user, &names, t);
                 }
                 confirmed(t, a, people.confirmed);
                 self.news(&mut iam, &token, role, &people, now.alone, t);
@@ -933,8 +941,8 @@ impl Desk {
         }
     }
 
-    /// The names of everybody, for whoever may see the list of people: they are in `self.page` then, so many bytes. 0: the store has none for us.
-    fn names<S: Service>(&mut self, iam: &mut Iam<S>, token: &Token, people: &People) -> Res<usize> {
+    /// The names of everybody, for whoever may see the list of people: they are in `self.page` then, and here is whose stands where.
+    fn names<S: Service>(&mut self, iam: &mut Iam<S>, token: &Token, people: &People) -> Res<Names> {
         let digest = iam.s.digest(&[b"names", &iam.home, token]);
         let tag = digest.first_chunk().map_or(1, |b| u64::from_le_bytes(*b)).max(1);
         let mut b = [0; 64];
@@ -945,19 +953,23 @@ impl Desk {
                 return Err(Out::Busy);
             }
             Stored::Waits => return Err(Out::Busy),
-            Stored::Failed => return Ok(0),
+            Stored::Failed => return Ok(NO_NAMES),
             Stored::Here(n) => n,
         };
         // Whoever was removed takes their name with them. Here, so that it also goes when the store did not answer at the time, or got the name late.
-        for at in 0..PEOPLE.saturating_mul(2) as u16 {
-            let Some((Some(user), _)) = self.name(iam, token, at, n, &mut [0; 1 + 8 + 512]) else { break };
+        // One pass: each question is a call of the sign-in server with the whole page.
+        let mut whose = [None; PEOPLE * 2];
+        for (at, place) in (0u16..).zip(&mut whose) {
+            let Some((user, _)) = self.name(iam, token, at, n, &mut [0; 1 + 8 + 512]) else { break };
+            *place = user;
+            let Some(user) = user else { continue };
             if !people.each().any(|p| p.0 == user) {
                 if let Ok(n) = iam.ask(CMD_DROP_NAME, |w| { w.raw(token).u64(user); }, &mut b) {
                     iam.s.send(&iam.home, 0, b.get(..n).unwrap_or_default());
                 }
             }
         }
-        Ok(n)
+        Ok((n, whose))
     }
 
     /// The `at`th name of the page. `None`: there are no more. `Some(None, _)`: that one is not good.
@@ -972,15 +984,11 @@ impl Desk {
         }
     }
 
-    fn name_of<S: Service>(&self, iam: &mut Iam<S>, token: &Token, user: u64, n: usize, t: &mut Text) {
-        for at in 0..PEOPLE.saturating_mul(2) as u16 {
-            match self.name(iam, token, at, n, &mut [0; 1 + 8 + 512]) {
-                Some((Some(of), name)) if of == user => {
-                    t.hex(name);
-                    return;
-                },
-                Some(_) => {}
-                None => return,
+    fn name_of<S: Service>(&self, iam: &mut Iam<S>, token: &Token, user: u64, (n, whose): &Names, t: &mut Text) {
+        let Some(at) = whose.iter().position(|w| *w == Some(user)).and_then(|at| u16::try_from(at).ok()) else { return };
+        if let Some((Some(of), name)) = self.name(iam, token, at, *n, &mut [0; 1 + 8 + 512]) {
+            if of == user {
+                t.hex(name);
             }
         }
     }
@@ -1049,7 +1057,7 @@ impl Desk {
         all().filter(|(_, l)| l.home == most).min_by_key(|(_, l)| l.age).map(|(i, _)| i)
     }
 
-    /// A place for one more new account: a free one, or that of somebody from where most of them come, if it has had its time.
+    /// A place for one more new account: a free one, or that of somebody else ([`who_makes_room`]).
     fn place_for_a_draft(&mut self, s: &mut impl Service, a: &Ask) -> Res<usize> {
         // one browser opens one at a time
         let mine = self.visit(a)?.begun.map(|b| b.0);
@@ -1062,8 +1070,8 @@ impl Desk {
         if let Some(i) = self.drafts.iter().position(Option::is_none) {
             return Ok(i);
         }
-        let old = self.drafts.iter().enumerate().filter_map(|(i, d)| d.as_ref().map(|d| (i, d.address, d.born))).filter(|d| a.up >= d.2.saturating_add(DRAFT_SECS));
-        let i = who_goes(old).ok_or(Out::Busy)?;
+        let all = self.drafts.iter().enumerate().filter_map(|(i, d)| d.as_ref().map(|d| (i, d.address, d.born)));
+        let i = who_makes_room(all, &a.address, |born| a.up >= born.saturating_add(DRAFT_SECS)).ok_or(Out::Busy)?;
         if let Some(d) = self.drafts.get_mut(i).and_then(Option::take) {
             s.forget(&d.home);
         }

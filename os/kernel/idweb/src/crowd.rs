@@ -35,6 +35,19 @@ pub fn who_goes(all: impl Iterator<Item = (usize, Address, u64)> + Clone) -> Opt
     all.filter(|(_, a, _)| of(a, step) == of(&net, step)).min_by_key(|(.., age)| *age).map(|(i, ..)| i)
 }
 
+/// Who makes room for somebody from `here`, when there are only a few places. First a network with more than one: its oldest, however new
+/// that is, as long as it is not the network of `here`. Somebody whose own network has a place already gets one only from there, and only
+/// one that is `old`. Else any that is old. So whoever fills all places from one network keeps nobody else out.
+pub fn who_makes_room(all: impl Iterator<Item = (usize, Address, u64)> + Clone, here: &Address, old: impl Fn(u64) -> bool) -> Option<usize> {
+    const NEAR: (u32, u32) = (24, 48);
+    let near = |a: &Address, b: &Address| is_v4(a) == is_v4(b) && of(a, NEAR) == of(b, NEAR);
+    let count = |a: &Address| all.clone().filter(|(_, b, _)| near(a, b)).count();
+    let crowd = all.clone().filter(|(_, a, _)| !near(a, here) && count(a) > 1).max_by_key(|(_, a, born)| (count(a), core::cmp::Reverse(*born)));
+    let own = count(here) > 0;
+    let rest = || all.clone().filter(|(_, a, born)| old(*born) && (!own || near(a, here))).min_by_key(|(.., born)| *born);
+    crowd.or_else(rest).map(|(i, ..)| i)
+}
+
 /// New accounts in a day, from everywhere together.
 pub const NEW: usize = 256;
 pub const DAY: u64 = 24 * 3600;

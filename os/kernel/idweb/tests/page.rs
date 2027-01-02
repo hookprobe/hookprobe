@@ -41,6 +41,10 @@ struct World {
     /// How often the server said that this is for admins, and how often the kernel's line had to end a session.
     for_admins: u32,
     misfits: u32,
+    /// The next one of these commands finds the server away.
+    away: Option<u32>,
+    /// How often a name was asked for.
+    names: u32,
 }
 
 fn run(c: &mut Customer, a: &Ask, cmd: u32, f: &mut dyn FnMut(&mut W)) -> Result<Vec<u8>, Fail> {
@@ -155,6 +159,10 @@ impl Service for World {
         self.all.contains_key(home).then_some(()).ok_or(Fail::Unknown)
     }
     fn ask(&mut self, home: &Home, cmd: u32, a: &Ask, input: &mut dyn FnMut(&mut W), out: &mut [u8]) -> Result<usize, Fail> {
+        self.names += (cmd == CMD_NAME) as u32;
+        if self.away.take_if(|c| *c == cmd).is_some() {
+            return Err(Fail::Broken);
+        }
         let o = run(self.all.get_mut(home).ok_or(Fail::Unknown)?, a, cmd, input);
         self.for_admins += matches!(&o, Err(Fail::No(no)) if no.why == 5) as u32;
         let o = o?;
@@ -480,6 +488,71 @@ fn nothing_of_a_draft_lasts_and_there_are_few() {
     assert!(t.w.all.is_empty());
 }
 
+/// Four visitors from one address take all places. Everybody else gets one all the same, and keeps it.
+#[test]
+fn a_crowd_does_not_keep_others_from_opening_an_account() {
+    let many = |n: u8| Browser { id: [n; 16], ..browser(7) };
+    for v6 in [false, true] {
+        let at = |mut b: Browser, net: u8| {
+            if v6 {
+                b.address = [0x20, 1, 0xd, 0xb8, 0, net, b.id[0], 1, 0, 0, 0, 0, 0, 0, 0, b.id[0]];
+            }
+            b
+        };
+        let mut t = Test::new();
+        for n in 1..=DRAFTS as u8 {
+            t.w.up += 1;
+            t.begin(&mut at(many(n), 7), n).unwrap();
+        }
+        // one more from there waits, and somebody from elsewhere does not
+        assert_eq!(t.begin(&mut at(many(90), 7), 90), Err(503));
+        let home = t.begin(&mut at(browser(60), 60), 60).unwrap();
+        assert_eq!(t.w.all.len(), DRAFTS);
+        // they come again and again, and take places only from each other
+        for n in 100..140 {
+            t.w.up += 30;
+            let _ = t.begin(&mut at(many(n), 7), n);
+            assert!(t.w.all.contains_key(&home), "{n}");
+            assert_eq!(t.w.all.len(), DRAFTS);
+        }
+        // and others get in as well, as long as the crowd has more than one
+        for n in [61, 62] {
+            t.begin(&mut at(browser(n), n), n).unwrap();
+        }
+        assert!(t.w.all.contains_key(&home));
+    }
+}
+
+/// The list of people costs one look at each name, and one more for each person.
+#[test]
+fn names_are_looked_through_once() {
+    let mut t = Test::new();
+    let (home, mut ana) = t.open(1, 1, &pk(11), "Ana");
+    for n in 2..=6 {
+        t.join(&mut ana, &pk(11), home, 1, n, "Somebody");
+    }
+    t.w.names = 0;
+    assert_eq!(t.people(&mut ana).iter().filter(|p| !p.2.is_empty()).count(), 6);
+    assert_eq!(t.w.names, 6 + 1 + 6);
+}
+
+/// "Not now" is no try: the same request once more gets in.
+#[test]
+fn a_server_that_is_away_costs_no_question() {
+    let mut t = Test::new();
+    let (home, _) = t.open(1, 1, &pk(11), "Ana");
+    for cmd in [CMD_ASK_SIGN_IN, CMD_SIGN_IN] {
+        let mut b = browser(3);
+        let r = unhex(&t.ok(&mut b, "/ask-sign-in", vec![])["random"]);
+        let mut f = touch(&pk(11).get(&sha(&[SIGN_IN, &r].concat())));
+        f.push(("who", home.to_vec()));
+        t.w.away = Some(cmd);
+        assert_eq!(t.once(&mut b, "/sign-in", &f), Err(503));
+        assert!(t.once(&mut b, "/sign-in", &f).is_ok());
+        assert_eq!(t.once(&mut browser(3), "/sign-in", &f), Err(403), "once");
+    }
+}
+
 #[test]
 fn a_few_accounts_a_day_from_one_network() {
     let mut t = Test::new();
@@ -507,7 +580,7 @@ fn one_customer_is_nothing_to_the_other() {
         assert_eq!(t.sign_in(&mut b, home, &k), Err(403));
         assert_eq!(b.session, None);
     }
-    // whether there is such a customer is not said
+    // the same words for a customer that there is and one that there is not
     for home in [one, [9; 16]] {
         t.ok(&mut b, "/ask-spare", vec![("customer", home.to_vec())]);
         assert_eq!(t.post(&mut b, "/spare", vec![("owner", vec![1; 64])]), Err(403));

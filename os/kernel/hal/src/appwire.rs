@@ -166,6 +166,8 @@ impl<const Q: usize, const B: usize, const OUT: usize> Wire<Q, B, OUT> {
                 return;
             }
             self.took = true;
+            // it may have been a password
+            self.out[..self.to].fill(0);
         }
         let mut came = 0;
         let (cmd, n) = if self.new {
@@ -225,8 +227,10 @@ impl<const Q: usize, const B: usize, const OUT: usize> Wire<Q, B, OUT> {
         if let Some(time) = said.time {
             self.time = Some((time, ms));
         }
-        // the bytes for the other side are the last part of what it said
-        (self.from, self.to, self.stuck) = (len - said.send.len(), len, ms);
+        // the bytes for the other side are the last part of what it said; what stands before them may be somebody's record
+        let from = len - said.send.len();
+        self.out[..from].fill(0);
+        (self.from, self.to, self.stuck) = (from, len, ms);
     }
 }
 

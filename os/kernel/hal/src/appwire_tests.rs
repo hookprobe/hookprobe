@@ -227,6 +227,7 @@ fn questions_go_out_and_each_gets_its_own_answer() {
         b.beats(400, &mut net, &mut p);
         assert_eq!(b.told, want, "{seed}");
         assert_eq!((net.opened, net.closed, b.w.why()), (1, 0, ""));
+        assert_eq!(b.w.out, [0; OUT], "nothing of an answer or the password stays");
         assert_eq!(b.w.time(b.ms + 5000), b.w.time(b.ms).map(|t| t + 5));
         assert!(b.w.time(b.ms).unwrap() >= CLOCK + 3);
         assert!(b.room.iter().all(|x| *x == 0), "nothing stays behind in the buffer");
