@@ -15,8 +15,8 @@
 #   packet in two halves; many visitors who ask nothing, and many connections that say nothing, do not keep the owner out
 #   a visitor sends a form: nobody can before the owner has made a key for it; then the owner reads it, and no other session; it is there after
 #   a restart; with a new system disk that has another owner key the former one opens it once more, and from then on the new one does (A2)
-# Without SITE the features are those of the real image (and `vmgate`, because QEMU has no random numbers): it knows no key for pages, all come
-# in at the doors, and the owner signs in.
+# Without SITE the features are those of the real image (and `vmgate`, because QEMU has no random numbers): all come in at the
+# doors, the owner signs in, and a website that is not signed with the operator's key is refused.
 # Usage: cert-gate.sh <out-dir>   env: HEQK_EFI (an efiboot.efi that carries a kernel with cloud,mcserve,wpa3,visitors,vmgate; without
 # it one is built, which needs HEQK_UI_DIST or os/mission-control/dist), CERT_PORT (18443)
 set -euo pipefail
@@ -738,13 +738,16 @@ assert m.until(r"\[CERT\] taken and kept.*?SHA-256 ([0-9A-F:]{95})").group(1) ==
 assert served("a.example.org", "authority.crt") == one, "another certificate is served"
 step("PASS a certificate for another key is refused; the right one is taken, and HTTPS runs without a restart")
 if not SITE:
-    assert "this image has no key for pages: no website" in m.text, "a key for pages in an image that should have none"
+    assert "[SITE] no website on the data disk yet" in m.text, "no key for pages in this image, or a website from nowhere"
     o = Owner("a.example.org")
-    said = o.post("/api/site/begin", f"size=100000&generation=1&owner_key={o.key}")
-    assert "knows no key for websites" in str(said.get("refused")), said
+    signed = open(glob.glob("build/kernel/**/out/pages/two", recursive=True)[0], "rb").read()
+    said = o.bring(signed, 2)   # good in every way, but for who signed it
+    assert said and "not signed with the key" in said, said
+    said = o.get("/api/site")
+    assert said["available"] and said["shown"] is None, said
     said = o.get("/api/messages")
     assert said["key"] == "none" and said["taken"] == 0, said
-    step("PASS the real image's features: the owner signs in through the doors, and no website gets in without a key for pages")
+    step("PASS the real image's features: the owner signs in through the doors, and a website that somebody else signed is refused")
 if SITE:
     m.until(r"\[SITE\] site\.example\.org: generation 1")
     own = own_certificate(m)
