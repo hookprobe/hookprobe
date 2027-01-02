@@ -92,14 +92,16 @@ for (`min_duration_us`), and never fewer than three frames.
 
 `broadcasts::Listener` takes the same bytes and reads the positions ships and aircraft send
 for anyone to hear: aircraft through `adsb-decoder`'s `pulses`, each ship channel through
-`iq-spectrum`'s `channel` and `ais-decoder`'s `signal`. It is the one part of this crate that
-reads what a transmission carries. Which of the three it looks for follows from the stated
+`iq-spectrum`'s `channel` and `ais-decoder`'s `signal`, and each channel of light aircraft
+through the same `channel` and `adsl-decoder`'s `signal`. It is the one part of this crate that
+reads what a transmission carries. Which of the five it looks for follows from the stated
 frequency and rate:
 
 | Service | The band must hold | The sample rate must be |
 |---|---|---|
 | Aircraft | 1090 MHz and 1 MHz to either side | an even number of million a second, up to 20 |
 | Ships, each channel | 161.975 or 162.025 MHz and 12.5 kHz to either side | a multiple of some k × 9600 with k from 4 to 20, up to 20 million a second: 1.92 and 2.4 million will do, 2.048 million will not |
+| Light aircraft, each channel | 868.2 or 868.4 MHz and 100 kHz to either side | a multiple of some k × 200 000 with k from 2 to 10, up to 20 million a second: 2, 2.4 and 3.2 million will do, 2.048 million will not |
 
 ```bash
 cargo run --release -p capture-replay --example broadcasts -- /tmp/recording.cu8 --format u8 --rate 2400000 --centre 162000000
@@ -116,8 +118,11 @@ library hands the messages to its caller with the time each was sent, and keeps 
 
 In the tests two ships send at once on both channels beside a carrier twenty times as
 strong on the next channel, three aircraft send within a millisecond, and a ship one count
-high in eight-bit samples is read; in every format, on recordings made by the tests. Of 21
-faults put into the module those tests stop all 21. For DroneID the tests put three frames in
+high in eight-bit samples is read, and two light aircraft send at once on both channels beside
+a carrier eight times as strong as the weaker one; in every format, on recordings made by the
+tests. **No recording of a light aircraft has been read.** Of the 64 faults
+`cargo-mutants` put into the module that compiled, the tests stopped 61, and with one more
+test all 64. For DroneID the tests put three frames in
 a recording, one with a changed bit and one that ends with it.
 
 ### Published recordings
