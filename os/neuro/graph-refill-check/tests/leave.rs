@@ -135,6 +135,12 @@ struct Home {
     waits: Vec<(u64, Used)>,
     /// Whom the owner erased, and was told that it will be done.
     asked: Vec<u32>,
+    /// A write that fails means that the volume is full, not that the power went.
+    full: bool,
+    /// How often it was: a step that began anew, and one that had to open the list again.
+    undone: [usize; 2],
+    /// How often the keeper had to wait for its next save after that.
+    waited: usize,
 }
 impl Home {
     fn on(mut d: On, power: Power, disk: [Option<[u8; leave::SIZE]>; 2], mark: u32, seed: u64) -> Home {
@@ -144,7 +150,7 @@ impl Home {
         let folk = Folk { places: table(seed, mark), texts: BTreeMap::new(), disk, note: Leave::new(), mark, seed, power, torn: false, forgets: 0 };
         let mut room = Room::new();
         room.events.truncate(4_000);
-        Home { d, log, c, i: Box::new(Intake::new()), folk, keeper, desk: Desk(room, vec![0; 4_000], vec![0; 12_000]), r: Rng(seed), now: EPOCH, started: EPOCH, seq: 0, kept: BTreeMap::new(), waits: vec![], asked: vec![] }
+        Home { d, log, c, i: Box::new(Intake::new()), folk, keeper, desk: Desk(room, vec![0; 4_000], vec![0; 12_000]), r: Rng(seed), now: EPOCH, started: EPOCH, seq: 0, kept: BTreeMap::new(), waits: vec![], asked: vec![], full: false, undone: [0; 2], waited: 0 }
     }
     fn new() -> Home {
         let power = Power::default();
@@ -300,11 +306,41 @@ impl Home {
         let first = one(&mut self.r);
         self.event(device, [first, second]);
     }
+    /// What HPSF does when it is full in the middle of a step (`Fs::run`): what the step put there is as if it had never been, unless the step had made it last.
+    /// **The note and the keys do not lie on that volume, so what was done to them stays.** Then the same step again, by the same keeper.
+    fn undo(&mut self, was: (BTreeMap<world::Slot, Page>, BTreeMap<world::Slot, Page>), open: bool) {
+        self.folk.power.cut.set(None);
+        if self.d.under.lasts == was.1 {
+            self.d.under.now = was.0;
+        } else {
+            self.d.under.now = self.d.under.lasts.clone();
+        }
+        self.undone[usize::from(open)] += 1;
+        if open {
+            *self.c = Cat::open(&mut self.d, 90_000, None).unwrap();
+            let up = self.up();
+            self.keeper = Keeper::new(&[T], &[(1, T)], &mut self.log, &self.c, up).unwrap().after(&self.keeper);
+        }
+    }
     fn work(&mut self) -> Result<(), Trouble<(), (), ()>> {
         for _ in 0..100_000 {
+            let was = (self.full && self.folk.power.cut.get().is_some_and(|c| c.0 < 64)).then(|| (self.d.under.now.clone(), self.d.under.lasts.clone()));
             let mut p = Parts { intake: &mut *self.i, log: &mut self.log, chapters: &mut *self.c, place: &mut self.d, people: &mut self.folk };
             let mut w = Work { round: self.desk.0.memory(), came: &mut self.desk.1, numbers: &mut self.desk.2 };
-            match self.keeper.step(self.now - self.started, Some(self.now), &mut p, &mut w)? {
+            let did = match self.keeper.step(self.now - self.started, Some(self.now), &mut p, &mut w) {
+                // A save that the round asked for had failed, and the keeper clears the log before it saves again. It goes on when the next save is due.
+                Err(Trouble::Log(LogError::Unfinished)) if self.full && was.is_none() => {
+                    self.waited += 1;
+                    return Ok(());
+                }
+                Err(e) if self.full => {
+                    let Some(was) = was else { panic!("once more, without a cause: {e:?}") };
+                    self.undo(was, e.open());
+                    continue;
+                }
+                did => did?,
+            };
+            match did {
                 Did::Saved(_) => self.kept.extend(self.waits.drain(..)),
                 Did::Nothing | Did::Waits => return Ok(()),
                 _ => {}
@@ -418,4 +454,45 @@ fn two_devices_leave_and_the_power_goes_at_any_write() {
         }
     });
     println!("{whole} writes, each cut in two ways, {cut:?} cuts in all");
+}
+
+/// The store on a volume that is full at any write while two devices leave.
+#[test]
+fn two_devices_leave_and_the_volume_is_full_at_any_write() {
+    let first = before();
+    let whole = {
+        let mut h = first.copy();
+        let from = h.folk.power.done.get();
+        after(&mut h, |_| panic!("nothing fails"));
+        h.folk.power.done.get() - from
+    };
+    let (next, again, opened, waited) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0));
+    std::thread::scope(|s| {
+        for _ in 0..std::thread::available_parallelism().map_or(4, usize::from).min(8) {
+            s.spawn(|| {
+                let first = before();
+                loop {
+                    let i = next.fetch_add(1, Relaxed);
+                    if i >= whole {
+                        return;
+                    }
+                    let mut h = first.copy();
+                    h.full = true;
+                    h.folk.power.cut.set(Some((i, false)));
+                    // the page that the owner waits for is not on this volume: it is asked again
+                    after(&mut h, |h| h.folk.power.cut.set(None));
+                    again.fetch_add(h.undone[0], Relaxed);
+                    opened.fetch_add(h.undone[1], Relaxed);
+                    waited.fetch_add(h.waited, Relaxed);
+                    assert!(h.waited <= 1, "it waits once at most");
+                    at_the_end(&mut h);
+                    // and the power goes once more at the end: what is on the disk says the same
+                    h.start(1_000);
+                    at_the_end(&mut h);
+                }
+            });
+        }
+    });
+    println!("{whole} writes, {again:?} steps done again, {opened:?} with the list opened again, {waited:?} waited for the next save");
+    assert!(again.into_inner() > 0 && opened.into_inner() > 0);
 }
