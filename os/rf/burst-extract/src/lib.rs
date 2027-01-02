@@ -30,6 +30,10 @@
 //!   begins, ends or is measured in it. Where the bins usually stand is followed slowly, so
 //!   a rise that stays is taken for usual before long.
 //! - **Detection.** A bin is active when it is more than the threshold above its floor.
+//! - **What is beside a bin**, if asked for ([`Config::narrow_hz`]). While something wide is on
+//!   air every bin under it is active, and a narrow transmission on top of it is part of one
+//!   wide segment. Held against the mean level on both sides as well, a bin is active only if
+//!   it stands out there: the narrow one is seen and the wide one is not.
 //! - **Grouping.** Active bins next to each other in one frame form a segment. A segment
 //!   continues an open burst when it lies within that burst's frequency span (widened by
 //!   a margin, so a signal that sweeps or wraps inside its channel stays one burst);
@@ -61,6 +65,9 @@
 //!   period has to be well under that.
 //! - **The thresholds are starting points, not measured operating points.** No
 //!   false-alarm rate or detection rate is claimed.
+//! - **With [`Config::narrow_hz`] a wide transmission is not a burst**, or is one or two at its
+//!   edges. Something narrow is not seen within its own width of a wide one's edge unless it
+//!   stands over the wide one, and never when it is weaker than what it lies under.
 //! - **A transmission as wide as the spectra is a rise of the whole band.** It is passed
 //!   over until it has lasted long enough to be usual, and so is whatever else is on air
 //!   while it is. A rise that reaches fewer than three quarters of the bins is not seen as
@@ -132,6 +139,12 @@ pub struct Config {
     /// three quarters of them usually do, tenths of a dB, is passed over: nothing begins,
     /// ends or is measured in it. 0, as [`Config::new`] sets it: no frame is. Applied from [`BAND_RISE_BINS`] bins on.
     pub band_rise_db10: i16,
+    /// The widest signal looked for when each bin is also held against the bins on either
+    /// side of it, Hz. A bin is then active only if it is over the threshold above its
+    /// floor and above the mean level on both sides, so a narrow transmission is seen on
+    /// top of a wide one and the wide one is not seen at all. 0, as [`Config::new`] sets
+    /// it: a bin is held against its floor alone.
+    pub narrow_hz: u32,
 }
 
 impl Config {
@@ -150,6 +163,7 @@ impl Config {
             max_duration_us: 60_000,
             floor_rise_frames: 32,
             band_rise_db10: 0,
+            narrow_hz: 0,
         }
     }
 }
@@ -218,6 +232,46 @@ struct Open {
     /// Sum of the excess over the floor, and of excess times bin index.
     weight: u64,
     weighted_bin: u64,
+}
+
+/// The mean level on either side of a bin, kept while going through a frame bin by bin.
+///
+/// On each side `reach` bins are left out next to the bin, and the `reach` after those are
+/// averaged, or as many of them as the frame has. A side with fewer than half of them says
+/// nothing. `reach` is at least 1.
+struct Sides {
+    reach: usize,
+    below: (i32, usize),
+    above: (i32, usize),
+}
+
+impl Sides {
+    /// For the first bin of `bins`.
+    fn new(reach: usize, bins: &[i16]) -> Self {
+        let first = bins.iter().skip(reach + 1).take(reach);
+        Sides { reach, below: (0, 0), above: first.fold((0, 0), |(sum, n), &b| (sum + b as i32, n + 1)) }
+    }
+
+    /// The higher of the two means, tenths of a dB; `None` if neither side says anything.
+    fn level(&self) -> Option<i32> {
+        let mean = |(sum, n): (i32, usize)| (2 * n >= self.reach).then(|| sum.div_euclid(n as i32));
+        mean(self.below).max(mean(self.above))
+    }
+
+    /// Go on from bin `i` to the next.
+    fn step(&mut self, i: usize, bins: &[i16]) {
+        let r = self.reach;
+        let mut put = |side: bool, at: Option<usize>, sign: i32| {
+            let Some(&level) = at.and_then(|at| bins.get(at)) else { return };
+            let (sum, n) = if side { &mut self.above } else { &mut self.below };
+            *sum += sign * level as i32;
+            *n = n.wrapping_add_signed(sign as isize);
+        };
+        put(false, i.checked_sub(r), 1);
+        put(false, i.checked_sub(2 * r), -1);
+        put(true, Some(i + r + 1), -1);
+        put(true, Some(i + 2 * r + 1), 1);
+    }
 }
 
 /// Tells the frames in which the whole band rose at once.
@@ -334,31 +388,37 @@ impl<const N: usize> Extractor<N> {
             o.seen = false;
         }
 
-        let mut i = 0;
-        while i < N {
+        // at least one bin, and no more than there are, so no sum below can run over
+        let reach = ((self.cfg.narrow_hz / self.cfg.bin_hz) as usize).clamp(1, N);
+        let mut sides = (self.cfg.narrow_hz > 0).then(|| Sides::new(reach, bins));
+        // the run of active bins gone into: its first bin, peak, weight, weight times bin
+        let mut run: Option<(usize, i32, u64, u64)> = None;
+        for i in 0..N {
             let excess = bins[i] as i32 - (self.floor_q[i] >> FLOOR_SHIFT);
+            // what it stands above everything it is held against
+            let mut clear = excess;
+            if let Some(s) = sides.as_mut() {
+                clear = s.level().map_or(excess, |beside| excess.min(bins[i] as i32 - beside));
+                s.step(i, bins);
+            }
             if warming || excess < threshold {
                 self.floor_q[i] += excess; // the running average
-                i += 1;
+            } else if rise {
+                self.floor_q[i] += 1 << FLOOR_SHIFT;
+            }
+            if warming || clear < threshold {
+                if let Some((first, peak, weight, weighted_bin)) = run.take() {
+                    self.segment(t_us, first, i - 1, peak, weight, weighted_bin, merge_bins);
+                }
                 continue;
             }
-            // a run of active bins
-            let first = i;
-            let (mut peak, mut weight, mut weighted_bin) = (0i32, 0u64, 0u64);
-            while i < N {
-                let excess = bins[i] as i32 - (self.floor_q[i] >> FLOOR_SHIFT);
-                if excess < threshold {
-                    break; // the outer loop averages this bin
-                }
-                if rise {
-                    self.floor_q[i] += 1 << FLOOR_SHIFT;
-                }
-                peak = core::cmp::max(peak, excess);
-                weight += excess as u64;
-                weighted_bin += excess as u64 * i as u64;
-                i += 1;
-            }
-            self.segment(t_us, first, i - 1, peak, weight, weighted_bin, merge_bins);
+            let (_, peak, weight, weighted_bin) = run.get_or_insert((i, 0, 0, 0));
+            *peak = core::cmp::max(*peak, excess);
+            *weight += clear as u64;
+            *weighted_bin += clear as u64 * i as u64;
+        }
+        if let Some((first, peak, weight, weighted_bin)) = run {
+            self.segment(t_us, first, N - 1, peak, weight, weighted_bin, merge_bins);
         }
 
         for slot in self.open.iter_mut() {
@@ -1046,5 +1106,75 @@ mod tests {
                 band.rose(BAND_RISE_DB10, frame(0));
             }
         }
+    }
+
+    #[test]
+    fn the_level_beside_a_bin_is_the_higher_of_the_two_means() {
+        // against the plain reading of what it says, at every bin and many reaches
+        let mut x = 9u32;
+        let bins: [i16; 40] = core::array::from_fn(|_| {
+            x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (x >> 16) as i16 / 40
+        });
+        for reach in [1usize, 2, 3, 7, 13, 20, 39, 40] {
+            let mut sides = Sides::new(reach, &bins);
+            for i in 0..bins.len() {
+                let mean = |far: &dyn Fn(usize) -> bool| {
+                    let side: Vec<i32> = (0..bins.len()).filter(|j| far(*j)).map(|j| bins[j] as i32).collect();
+                    (2 * side.len() >= reach).then(|| (side.iter().sum::<i32>() as f64 / side.len() as f64).floor() as i32)
+                };
+                let below = mean(&|j| j + reach < i && j + 2 * reach >= i);
+                let above = mean(&|j| j > i + reach && j <= i + 2 * reach);
+                assert_eq!(sides.level(), below.max(above), "bin {i}, reach {reach}");
+                sides.step(i, &bins);
+            }
+        }
+    }
+
+    /// Looks for signals up to 1 MHz wide, ten bins.
+    fn narrow() -> Config {
+        Config { narrow_hz: 1_000_000, ..cfg() }
+    }
+
+    #[test]
+    fn a_narrow_burst_is_seen_on_top_of_a_wide_one() {
+        // 8 MHz 30 dB over the floor for 50 ms, and 400 kHz 20 dB over that for 1.5 ms of it
+        let wide = |f: u64, i: usize| (100..1_100).contains(&f) && (80..160).contains(&i);
+        let small = |f: u64, i: usize| (300..330).contains(&f) && (120..124).contains(&i);
+        let level = |f: u64, i: usize| FLOOR + 300 * wide(f, i) as i16 + 200 * small(f, i) as i16;
+        let (got, ex) = run_wide(narrow(), 1_200, level);
+        assert_eq!(got, [Extracted { t_us: 15_000, freq_hz: 2_412_150_000, duration_us: 1_500, bandwidth_hz: 400_000, peak_db10: 494, frames: 30 }]);
+        // (50 dB, less the 0.1 dB in 32 frames the floor has risen under the wide one)
+        // against the floor alone it is part of the wide one
+        let (got, before) = run_wide(cfg(), 1_200, level);
+        assert_eq!(got.iter().map(|e| (e.t_us, e.bandwidth_hz)).collect::<Vec<_>>(), [(5_000, 8_000_000)]);
+        // and what is learned of the floors is the same
+        assert_eq!((0..WIDE).map(|i| ex.floor_db10(i)).collect::<Vec<_>>(), (0..WIDE).map(|i| before.floor_db10(i)).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_burst_has_to_stand_the_threshold_over_what_is_beside_it() {
+        let seen = |over: i16| {
+            let level = |f: u64, i: usize| FLOOR + 300 * (100..200).contains(&f) as i16 + over * ((120..130).contains(&f) && (120..124).contains(&i)) as i16;
+            run_wide(narrow(), 300, level).0.len()
+        };
+        assert_eq!((seen(narrow().threshold_db10), seen(narrow().threshold_db10 - 1)), (1, 0));
+    }
+
+    #[test]
+    fn a_narrow_burst_at_either_end_of_the_spectra_is_held_against_one_side() {
+        for first in [0, WIDE - 4] {
+            let level = |f: u64, i: usize| if (100..130).contains(&f) && (first..first + 4).contains(&i) { FLOOR + 200 } else { FLOOR };
+            let (got, _) = run_wide(narrow(), 200, level);
+            assert_eq!(got.iter().map(|e| (e.t_us, e.freq_hz, e.bandwidth_hz)).collect::<Vec<_>>(), [(5_000, 2_400_150_000 + first as u64 * 100_000, 400_000)]);
+        }
+    }
+
+    #[test]
+    fn less_than_a_bin_is_one_bin_and_more_than_the_spectra_is_no_comparison() {
+        let burst = |bins: usize| move |f: u64, i: usize| if (100..130).contains(&f) && (100..100 + bins).contains(&i) { FLOOR + 200 } else { FLOOR };
+        let seen = |narrow_hz: u32, bins: usize| run_wide(Config { narrow_hz, ..cfg() }, 200, burst(bins)).0.iter().map(|e| e.bandwidth_hz).collect::<Vec<_>>();
+        assert_eq!((seen(1, 1), seen(1, 30)), (vec![100_000], vec![]));
+        assert_eq!(seen(u32::MAX, 30), [3_000_000]);
     }
 }

@@ -6,6 +6,7 @@
 //!     --format u8|i8|i16le|f32le --rate <samples per second> --centre <Hz> \
 //!     [--bins 256|512|1024|2048] [--start-us <time of the first sample>] \
 //!     [--threshold <tenths of a dB above the floor>] [--merge <Hz>] [--band-rise <tenths of a dB>] \
+//!     [--narrow <widest signal, Hz>] \
 //!     [--windows] [--correct] \
 //!     [--expect <rule>:<from ms>:<until ms>[:<low Hz>:<high Hz>]]...
 //! ```
@@ -25,6 +26,9 @@
 //! `--band-rise` passes over the frames in which the whole band rises by so much
 //! (`burst_extract::Config::band_rise_db10`); none is without it.
 //!
+//! `--narrow` holds each bin against the level on both sides of it as well, leaving room for a
+//! signal of that width (`burst_extract::Config::narrow_hz`); without it, against its floor alone.
+//!
 //! A host tool for the bench. It writes nothing and sends nothing.
 
 use capture_replay::score::{Expected, Score};
@@ -40,6 +44,7 @@ struct Args {
     threshold_db10: Option<i16>,
     merge_hz: Option<u32>,
     band_rise_db10: Option<i16>,
+    narrow_hz: Option<u32>,
     windows: bool,
     correct: bool,
     expected: Vec<Expected>,
@@ -48,7 +53,7 @@ struct Args {
 fn usage(why: &str) -> ! {
     eprintln!("{why}");
     eprintln!("usage: replay <file> --format u8|i8|i16le|f32le --rate <Hz> --centre <Hz> [--bins 256|512|1024|2048]");
-    eprintln!("              [--start-us <µs>] [--threshold <tenths of a dB>] [--merge <Hz>] [--band-rise <tenths of a dB>] [--windows] [--correct]");
+    eprintln!("              [--start-us <µs>] [--threshold <tenths of a dB>] [--merge <Hz>] [--band-rise <tenths of a dB>] [--narrow <Hz>] [--windows] [--correct]");
     eprintln!("              [--expect elrs|hopper|steady|periodic:<from ms>:<until ms>[:<low Hz>:<high Hz>]]...");
     std::process::exit(2);
 }
@@ -74,7 +79,7 @@ fn expected(text: &str, start_us: u64) -> Option<Expected> {
 fn args() -> Args {
     let mut it = std::env::args().skip(1);
     let (mut path, mut format, mut rate, mut centre, mut bins, mut start_us) = (None, None, None, None, 256usize, 0u64);
-    let mut band_rise_db10 = None;
+    let (mut band_rise_db10, mut narrow_hz) = (None, None);
     let (mut threshold_db10, mut merge_hz, mut windows, mut correct, mut expect) = (None, None, false, false, Vec::new());
     while let Some(arg) = it.next() {
         let mut value = |name: &str| it.next().unwrap_or_else(|| usage(&format!("{name} needs a value")));
@@ -87,6 +92,7 @@ fn args() -> Args {
             "--threshold" => threshold_db10 = Some(value("--threshold").parse().unwrap_or_else(|_| usage("the threshold is in tenths of a decibel"))),
             "--merge" => merge_hz = Some(value("--merge").parse().unwrap_or_else(|_| usage("the merging distance is a whole number of hertz"))),
             "--band-rise" => band_rise_db10 = Some(value("--band-rise").parse().unwrap_or_else(|_| usage("the rise is in tenths of a decibel"))),
+            "--narrow" => narrow_hz = Some(value("--narrow").parse().unwrap_or_else(|_| usage("the widest signal is a whole number of hertz"))),
             "--windows" => windows = true,
             "--correct" => correct = true,
             "--expect" => expect.push(value("--expect")),
@@ -97,7 +103,7 @@ fn args() -> Args {
     }
     let (Some(path), Some(format), Some(sample_rate_hz), Some(centre_hz)) = (path, format, rate, centre) else { usage("a file, --format, --rate and --centre are needed") };
     let expected = expect.iter().map(|text| expected(text, start_us).unwrap_or_else(|| usage(&format!("--expect {text} is not <rule>:<from ms>:<until ms>[:<low Hz>:<high Hz>]")))).collect();
-    Args { path, capture: Capture { format, centre_hz, sample_rate_hz, start_us }, bins, threshold_db10, merge_hz, band_rise_db10, windows, correct, expected }
+    Args { path, capture: Capture { format, centre_hz, sample_rate_hz, start_us }, bins, threshold_db10, merge_hz, band_rise_db10, narrow_hz, windows, correct, expected }
 }
 
 fn name(source: Source) -> &'static str {
@@ -136,6 +142,9 @@ fn run<const N: usize>(args: &Args) {
     }
     if let Some(merge) = args.merge_hz {
         settings.pipeline.spectrum.merge_hz = merge;
+    }
+    if let Some(narrow) = args.narrow_hz {
+        settings.pipeline.spectrum.narrow_hz = narrow;
     }
     if let Some(rise) = args.band_rise_db10 {
         settings.pipeline.spectrum.band_rise_db10 = rise;

@@ -26,13 +26,20 @@ and never looks at what a transmission carries.
   (`min_duration_us`, none by default): the frames a burst was seen in, times the frame
   period. Both apply. Three frames are 48 µs at one frame period and 384 µs at another, so
   a caller whose frame period follows from a sample rate should set the time.
+- A bin can also be held against what is beside it (`narrow_hz`, off by default): it is then
+  active only if it stands over the threshold above its floor and above the mean level on both
+  sides. A narrow burst is seen on top of a wide one, and nothing wider than about the
+  width stated is seen whole. In recorded indoor Wi-Fi a made-up hopping link 8 to
+  18 dB stronger than the Wi-Fi was never found without it and always with it; the twelve drone
+  recordings lose nothing by it ([`capture-replay`](../capture-replay/) has the figures).
 - A frame in which the whole band rises can be passed over (`band_rise_db10`, off by
   default): with three quarters of the bins that far above where they usually stand, no burst
   begins, ends or is measured in it. On a published recording of a band in use, noise of that
   kind made the hop rule fire 131 times at 1024 bins and 20 with the setting at 1.5 dB. A
   transmitter beside the antenna lifts the band too and is then partly missed
   ([`capture-replay`](../capture-replay/) has the figures). `BandRise` is the test by itself;
-  it needs 256 bins.
+  it needs 256 bins. Where both would serve, `narrow_hz` did better on that recording, and in a
+  band with Wi-Fi this one does harm.
 - `Window<M>` keeps the most recent bursts in time order, as the detectors need them, and
   beside each the bandwidth it was measured with (`push_wide`, `widths`; 0 where it is
   not known). The detectors take a burst as a time and a frequency; the width is for the
