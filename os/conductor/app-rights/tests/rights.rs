@@ -22,7 +22,7 @@ fn it_lies_in_the_reserved_part_of_the_manifest() {
 fn the_page_server_has_exactly_its_two_rights() {
     let r = read(&area(&[(1, 2), (2, 64)])).unwrap();
     assert_eq!(r, Rights { io_pages: 2, front_kib: 64, ..Rights::NONE });
-    assert_eq!([r.web_kib, r.store_kib, r.timer_s, r.memory_kib], [0; 4]);
+    assert_eq!([r.web_kib, r.store_kib, r.timer_s, r.memory_kib, r.line], [0; 5]);
 }
 
 #[test]
@@ -34,6 +34,17 @@ fn the_publishing_program_has_memory_of_its_own() {
 }
 
 #[test]
+fn a_connector_has_one_connection_and_never_two() {
+    let r = read(&area(&[(1, 9), (7, 1)])).unwrap();
+    assert_eq!(r, Rights { io_pages: 9, line: 1, ..Rights::NONE });
+    assert_eq!(Kind::Line.limits(), (1, 1));
+    assert_eq!(read(&area(&[(1, 9), (7, 2)])), Err(Refusal::Amount));
+    assert_eq!(read(&area(&[(7, 1)])), Err(Refusal::NoIo));
+    assert!(r.more_than(&Rights { line: 0, ..r }), "an update that wants it newly asks the owner");
+    assert!(!Rights { line: 0, ..r }.more_than(&r));
+}
+
+#[test]
 fn nothing_written_means_no_rights() {
     assert_eq!(read(&[0; LEN]), Ok(Rights::NONE));
     assert_eq!(write(&Rights::NONE), Ok([0; LEN]));
@@ -42,7 +53,7 @@ fn nothing_written_means_no_rights() {
 
 #[test]
 fn every_set_of_rights_has_one_form() {
-    for set in 0..64u32 {
+    for set in 0..128u32 {
         let mut by_hand = vec![];
         for (i, k) in Kind::ALL.into_iter().enumerate() {
             if set >> i & 1 == 1 {
@@ -81,7 +92,7 @@ fn an_amount_outside_the_limits_is_refused_on_both_sides() {
 
 #[test]
 fn unknown_twice_or_out_of_order_refuses_the_package() {
-    for k in [0, 7, 8, 255] {
+    for k in [0, 8, 9, 255] {
         assert_eq!(read(&area(&[(1, 1), (k, 10)])), Err(Refusal::Kind));
     }
     assert_eq!(read(&area(&[(1, 1), (1, 1)])), Err(Refusal::Order));

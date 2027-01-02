@@ -115,7 +115,8 @@ impl Table {
                 o[at..at + 4].copy_from_slice(&e.agreed.get(k).to_le_bytes());
             }
             o[40..48].copy_from_slice(&e.floor.to_le_bytes());
-            o[48..51].copy_from_slice(&[e.runs, e.waits, e.off as u8 + e.by_owner as u8]);
+            // the connection is a yes or a no, and the six places for amounts are taken
+            o[48..52].copy_from_slice(&[e.runs, e.waits, e.off as u8 + e.by_owner as u8, (e.agreed.line != 0) as u8]);
             o[52..84].copy_from_slice(&e.holds[0]);
             o[84..116].copy_from_slice(&e.holds[1]);
         }
@@ -134,7 +135,7 @@ impl Table {
             let n = |i: usize| o[16 + 4 * i..].first_chunk().map(|b| u32::from_le_bytes(*b));
             *e = Entry {
                 name: *o.first_chunk()?,
-                agreed: Rights { io_pages: n(0)?, front_kib: n(1)?, web_kib: n(2)?, store_kib: n(3)?, timer_s: n(4)?, memory_kib: n(5)? },
+                agreed: Rights { io_pages: n(0)?, front_kib: n(1)?, web_kib: n(2)?, store_kib: n(3)?, timer_s: n(4)?, memory_kib: n(5)?, line: o[51].into() },
                 floor: u64::from_le_bytes(*o[40..].first_chunk()?),
                 runs: o[48],
                 waits: o[49],
@@ -142,7 +143,7 @@ impl Table {
                 by_owner: o[50] == 2,
                 holds: [*o[52..].first_chunk()?, *o[84..].first_chunk()?],
             };
-            if !e.valid() || o[50] > 2 || o[51] != 0 {
+            if !e.valid() || o[50] > 2 || o[51] > 1 {
                 return None;
             }
         }
@@ -242,6 +243,7 @@ fn either(a: &Rights, b: &Rights) -> Rights {
         store_kib: a.store_kib.max(b.store_kib),
         timer_s,
         memory_kib: a.memory_kib.max(b.memory_kib),
+        line: a.line.max(b.line),
     }
 }
 

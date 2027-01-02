@@ -191,7 +191,7 @@ fn package(w: &mut JsonBuf, p: Option<&Shown>, hash: bool) {
         w.raw("\"");
     }
     let r = &p.rights;
-    let all = [("io_pages", r.io_pages), ("front_kib", r.front_kib), ("web_kib", r.web_kib), ("store_kib", r.store_kib), ("timer_s", r.timer_s), ("memory_kib", r.memory_kib)];
+    let all = [("io_pages", r.io_pages), ("front_kib", r.front_kib), ("web_kib", r.web_kib), ("store_kib", r.store_kib), ("timer_s", r.timer_s), ("memory_kib", r.memory_kib), ("line", r.line)];
     w.raw(",\"rights\":{");
     for (i, (name, amount)) in all.into_iter().filter(|a| a.1 != 0).enumerate() {
         let _ = write!(w, "{}\"{}\":{}", if i == 0 { "" } else { "," }, name, amount);

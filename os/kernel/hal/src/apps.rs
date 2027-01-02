@@ -88,7 +88,7 @@ mod tests {
     use std::vec::Vec;
 
     /// Everything, at the format's own limits.
-    const ALL: Rights = Rights { io_pages: 16, front_kib: 1024, web_kib: 1024, store_kib: 16 * 1024, timer_s: 10, memory_kib: 2048 };
+    const ALL: Rights = Rights { io_pages: 16, front_kib: 1024, web_kib: 1024, store_kib: 16 * 1024, timer_s: 10, memory_kib: 2048, line: 1 };
     /// The page server's two rights, and what the first step of the kernel gives.
     const PAGES: Rights = Rights { io_pages: 2, front_kib: 1024, ..Rights::NONE };
 
@@ -137,6 +137,7 @@ mod tests {
                 Kind::Store => &mut most.store_kib,
                 Kind::Timer => &mut most.timer_s,
                 Kind::Memory => &mut most.memory_kib,
+                Kind::Line => &mut most.line,
             } = 0;
             assert_eq!(read(&app(&ALL), &most).unwrap_err(), Refusal::NotYet(k));
         }

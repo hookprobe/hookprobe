@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::vec::Vec;
 
 const AT: u64 = 7;
-const MOST: Rights = Rights { io_pages: 16, front_kib: 1024, web_kib: 1024, store_kib: 16 * 1024, timer_s: 10, memory_kib: 2048 };
+const MOST: Rights = Rights { io_pages: 16, front_kib: 1024, web_kib: 1024, store_kib: 16 * 1024, timer_s: 10, memory_kib: 2048, line: 1 };
 const SMALL: Rights = Rights { io_pages: 2, front_kib: 100, ..Rights::NONE };
 const LARGE: Rights = Rights { io_pages: 2, front_kib: 200, ..Rights::NONE };
 
@@ -213,11 +213,11 @@ fn what_a_version_does_not_use_is_no_longer_agreed_to() {
     worked(&mut d, AT, &name("pages")).unwrap();
     assert_eq!(bring(&mut d, "pages", 5, &LARGE), Ok(Put::Waits), "asks again");
     // a yes to other rights keeps the ones of the old version for its way back
-    let other = Rights { io_pages: 2, web_kib: 50, timer_s: 60, memory_kib: 300, ..Rights::NONE };
+    let other = Rights { io_pages: 2, web_kib: 50, timer_s: 60, memory_kib: 300, line: 1, ..Rights::NONE };
     let mut d = with("pages", 3, &LARGE);
     bring(&mut d, "pages", 4, &other).unwrap();
     agree(&mut d, "pages");
-    assert_eq!(table(&d, AT).unwrap().programs[0].agreed, Rights { io_pages: 2, front_kib: 200, web_kib: 50, store_kib: 0, timer_s: 60, memory_kib: 300 });
+    assert_eq!(table(&d, AT).unwrap().programs[0].agreed, Rights { io_pages: 2, front_kib: 200, web_kib: 50, store_kib: 0, timer_s: 60, memory_kib: 300, line: 1 });
     assert_eq!((failed(&mut d, AT, &name("pages")), runs(&d, "pages")), (Ok(true), Some(3)));
     assert_eq!(either(&Rights { timer_s: 60, ..SMALL }, &Rights { timer_s: 30, ..SMALL }).timer_s, 30, "the shorter time is more");
 }
@@ -265,7 +265,7 @@ fn damage_is_found_and_a_disk_that_does_not_answer_is_not_empty() {
 #[test]
 fn a_table_reads_back_and_no_changed_bit_does() {
     let mut d = with("pages", 3, &LARGE);
-    bring(&mut d, "clock", 9, &Rights { io_pages: 1, timer_s: 600, ..Rights::NONE }).unwrap();
+    bring(&mut d, "clock", 9, &Rights { io_pages: 1, timer_s: 600, line: 1, ..Rights::NONE }).unwrap();
     let s = table(&d, AT).unwrap().write();
     assert_eq!(Table::read(&s), Some(table(&d, AT).unwrap()));
     for i in 0..512 * 8 {
@@ -274,7 +274,7 @@ fn a_table_reads_back_and_no_changed_bit_does() {
         assert_eq!(Table::read(&x), None, "bit {i}");
     }
     // a right hash over a table that cannot be
-    for (at, v) in [(16 + 48, 3), (16 + 48, 2), (16 + 49, 1), (16 + 50, 3), (16 + 51, 1)] {
+    for (at, v) in [(16 + 48, 3), (16 + 48, 2), (16 + 49, 1), (16 + 50, 3), (16 + 51, 2)] {
         let mut x = s;
         x[at] = v;
         let h = sha256::digest(&x[..480]);
