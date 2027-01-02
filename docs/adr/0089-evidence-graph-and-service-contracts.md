@@ -1188,9 +1188,25 @@ in the draft. They are settled like this:
 stands: it is measured before the kinds ship. The model also counted detections as nodes, which point 2 takes out of the graph
 server, so its figures have to be taken again without them.
 
-**The figure of point 6 does not fit a second sensor** (K-NIR, 2027-01-02, by sum and not by a run). Normal traffic needs about 5,400 of the 16,384 nodes, and the
-table is meant to hold one misbehaving device with its 4,096 (A2.4). With one sensor at its share that is 13,592; with two it is 17,688, and the home loses part of its
-week. Proposed: one share for all radio sensors together. To be settled, with the measurement, before a second sensor writes to the graph.
+**Point 6 with more than one sensor** (K-NIR, 2027-01-02, in the host model:
+[`several_sensors.rs`](../../os/rf/rf-graph-cost/tests/several_sensors.rs)). The table holds the home's normal week (about 5,400 nodes), one misbehaving device with
+its 4,096 (A2.4), and busy sensors. It begins to refuse nodes at about 13,000, not at 16,384. Writes lost in ten days, with a hypothesis as below:
+
+| Sensors, windows | A share for each: home / sensors | One share for all: home / sensors |
+|---|---|---|
+| 1, three minutes | 0 / 0 | 0 / 0 |
+| 2, three minutes | **44** / 519 | 1 / 1,967 |
+| 3, three minutes | **501** / 2,375 | 1 / 4,569 |
+| 2, five minutes | 0 / 11 | 0 / 11 |
+| 2, ten minutes | 0 / 0 | 0 / 0 |
+
+**Proposed: one share for all radio sensors together,** and longer windows with more sensors. Then the sensors pay for their number and not the home. To be settled, with the measurement on a
+device, before a second sensor writes.
+
+**What holds a hypothesis that rests on detections alone** (the question of `os/rf`, 2027-01-02; the operator decides). Its proposal fits the graph: the hypothesis rests on the observations that the detections fired on, `Inferred` as
+before. **One condition: only on an observation that the graph already holds. This write never makes one.** Without it, when the sensor's share is full, the hypothesis brings in the observation that was just refused. In the model (one
+sensor, one-minute windows) 2,213 observations then stood in the graph that no sensor had observed, past the sensor's share, and the home lost 137 writes. With the condition: none, and 0. A hypothesis with
+nothing to rest on is then not in the graph, which is right. Two detections on the same observation stay one source: they are not two independent supports.
 
 ## State of the work against D10's gates (2026-12-20)
 
