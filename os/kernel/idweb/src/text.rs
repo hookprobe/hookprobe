@@ -21,7 +21,7 @@ fn digit(c: u8) -> Option<u8> {
 
 /// In place: the bytes stand where the first half of the digits stood.
 fn unhex(text: &mut [u8]) -> Option<&[u8]> {
-    if text.len() % 2 != 0 {
+    if !text.len().is_multiple_of(2) {
         return None;
     }
     for i in 0..text.len() / 2 {

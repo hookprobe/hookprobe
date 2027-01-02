@@ -5,7 +5,7 @@ use hal::iamabi::*;
 use heqk_idlog::{decode, Op};
 use heqk_idstore::{PageBuilder, Reply, Request, MAX_REPLY};
 use heqk_idsrv::Srv;
-use heqk_idweb::{crowd, text::*, Cookie, Desk, Fail, Home, Out, Service, Stored, ANSWER, BEGUN, CUSTOMER, DRAFTS, SIGN_IN, SPARE};
+use heqk_idweb::{crowd, text::*, Cookie, Desk, Fail, Home, Out, Service, Stored, ANSWER, BEGUN, CUSTOMER, DRAFTS, SESSIONS, SIGN_IN, SPARE};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
 
@@ -33,11 +33,14 @@ struct World {
     answers: HashMap<u64, Vec<u8>>,
     n: u64,
     up: u64,
-    /// Every so-manyth question to the service is answered with "not now". 0: none.
+    /// About every so-manyth question to the service is answered with "not now". 0: none.
     lazy: u64,
     asked: u64,
     /// The store takes nothing.
     down: bool,
+    /// How often the server said that this is for admins, and how often the kernel's line had to end a session.
+    for_admins: u32,
+    misfits: u32,
 }
 
 fn run(c: &mut Customer, a: &Ask, cmd: u32, f: &mut dyn FnMut(&mut W)) -> Result<Vec<u8>, Fail> {
@@ -128,7 +131,8 @@ impl World {
     /// "Not now", every now and then.
     fn not_now(&mut self) -> bool {
         self.asked += 1;
-        self.lazy != 0 && self.asked % self.lazy == 0
+        // mixed, or it would hit the same place of a request for ever
+        self.lazy != 0 && u64::from(sha(&self.asked.to_be_bytes())[0]) % self.lazy == 0
     }
 }
 
@@ -151,7 +155,9 @@ impl Service for World {
         self.all.contains_key(home).then_some(()).ok_or(Fail::Unknown)
     }
     fn ask(&mut self, home: &Home, cmd: u32, a: &Ask, input: &mut dyn FnMut(&mut W), out: &mut [u8]) -> Result<usize, Fail> {
-        let o = run(self.all.get_mut(home).ok_or(Fail::Unknown)?, a, cmd, input)?;
+        let o = run(self.all.get_mut(home).ok_or(Fail::Unknown)?, a, cmd, input);
+        self.for_admins += matches!(&o, Err(Fail::No(no)) if no.why == 5) as u32;
+        let o = o?;
         out.get_mut(..o.len()).expect("room for the answer").copy_from_slice(&o);
         Ok(o.len())
     }
@@ -183,7 +189,12 @@ impl Service for World {
         let line = c.lines.iter().find(|l| l.0 == sha(token)).map(|l| (l.1, l.2)).ok_or(Fail::Unknown)?;
         let o = run(c, a, if by_itself { CMD_WHO | BY_ITSELF } else { CMD_WHO }, &mut |w| { w.raw(token); })?;
         let p = (u64::from_le_bytes(o[..8].try_into().unwrap()), o[8]);
-        assert!(p.0 == line.0 && p.1 <= line.1);
+        assert_eq!(p.0, line.0);
+        // the kernel has let in somebody with less than that
+        if p.1 > line.1 {
+            self.misfits += 1;
+            return Err(Fail::Unknown);
+        }
         Ok(p)
     }
     fn sign_out(&mut self, home: &Home, a: &Ask, token: &[u8; 32]) {
@@ -193,7 +204,7 @@ impl Service for World {
         }
     }
     fn send(&mut self, home: &Home, tag: u64, request: &[u8]) -> bool {
-        if self.not_now() {
+        if tag != 0 && self.not_now() {
             return false;
         }
         let r = store(self.all.get_mut(home).unwrap(), request);
@@ -455,6 +466,7 @@ fn nothing_of_a_draft_lasts_and_there_are_few() {
     t.by_owner(&mut b, 2, vec![op("invite"), key(66)]).unwrap();
     assert!(t.w.all[&second].draft);
     for n in 2..=DRAFTS as u8 {
+        t.w.up += 1;
         t.begin(&mut browser(n), n + 10).unwrap();
     }
     // no room: nobody who has just begun is put out
@@ -559,11 +571,12 @@ fn many_askers_with_the_owner_key() {
     let (home, mut ana) = t.open(1, 1, &pk(11), "Ana");
     spare(&mut t, &mut ana, home, 1).unwrap();
     let raw = unhex(&t.ok(&mut ana, "/ask-owner", vec![op("new-owner"), key(7)])["raw"]);
-    for n in 50..60 {
+    for n in 50..90 {
         let mut b = browser(n);
         spare(&mut t, &mut b, home, 1).unwrap();
         t.ok(&mut b, "/ask-owner", vec![op("new-owner"), key(n)]);
     }
+    assert!(t.sign_in(&mut browser(3), home, &pk(11)).is_ok(), "there is still room for a sign-in");
     let mut proof = touch(&pk(11).get(&sha(&raw)));
     proof.extend([("owner", ed(1).sk.sign(&raw, None).to_vec()), ("new", ed(7).sk.sign(&raw, None).to_vec())]);
     t.ok(&mut ana, "/approve", proof);
@@ -584,7 +597,10 @@ fn another_owner_key_with_a_second_admin() {
     let mut eve = t.enter(eve, "Eve");
     t.w.up += 5;
     // one admin alone cannot make a third one: no page shows that to a second admin, so it does not stay
-    assert!(t.change(&mut ana, &pk(11), vec![op("recover"), user(3), key(43)]).is_err());
+    assert_eq!(t.change(&mut ana, &pk(11), vec![op("recover"), user(3), key(43)]), Err(409));
+    assert!(t.post(&mut ana, "/take-back", vec![]).is_err(), "nothing of it waits");
+    t.w.up += 5;
+    t.change(&mut eve, &pk(12), vec![op("review")]).unwrap();
     assert!(!t.ok(&mut eve, "/me", vec![]).contains_key("waits"));
     t.w.up += 5;
     let said = t.change(&mut ana, &pk(11), vec![op("ask-owner-key"), key(9)]).unwrap();
@@ -611,6 +627,98 @@ fn another_owner_key_with_a_second_admin() {
     assert!(t.post(&mut ana, "/take-back", vec![]).is_err());
     t.ok(&mut eve, "/take-back", vec![]);
     assert!(!t.ok(&mut ana, "/me", vec![]).contains_key("waits"));
+}
+
+/// Whom the owner key lets in is removed only by the admin who has just replaced that key.
+#[test]
+fn whom_the_owner_key_lets_in() {
+    let mut t = Test::new();
+    let (home, mut ana) = t.open(1, 1, &pk(11), "Ana");
+    spare(&mut t, &mut ana, home, 1).unwrap();
+    t.by_owner(&mut ana, 1, vec![op("invite"), key(42)]).unwrap();
+    let mut late = browser(7);
+    let mut eve = browser(2);
+    t.enrol(&mut eve, 3, Some(home), 42, &pk(12)).unwrap();
+    let mut eve = t.enter(eve, "Eve");
+    t.w.up += 5;
+    for ask in [vec![op("role"), user(1), ("role", vec![1])], vec![op("remove-user"), user(1)]] {
+        assert_eq!(t.post(&mut eve, "/ask-change", ask), Err(403));
+    }
+    assert_eq!(t.post(&mut eve, "/ask-owner", vec![op("role"), user(1)]), Err(403), "she has not shown the key");
+    spare(&mut t, &mut eve, home, 1).unwrap();
+    assert_eq!(t.post(&mut eve, "/ask-owner", vec![op("role"), user(1)]), Err(403));
+    let raw = unhex(&t.ok(&mut eve, "/ask-owner", vec![op("new-owner"), key(7)])["raw"]);
+    let mut proof = touch(&pk(12).get(&sha(&raw)));
+    proof.extend([("owner", ed(1).sk.sign(&raw, None).to_vec()), ("new", ed(7).sk.sign(&raw, None).to_vec())]);
+    t.ok(&mut eve, "/approve", proof);
+    t.w.up += 5;
+    assert_eq!(t.ok(&mut eve, "/me", vec![])["renewed"], "1");
+    assert!(!t.ok(&mut ana, "/me", vec![]).contains_key("renewed"), "only for her");
+    t.ok(&mut eve, "/ask-change", vec![op("remove-user"), user(1)]);
+    t.ok(&mut eve, "/withdraw", vec![]);
+    // a link for an admin is good for a day
+    spare(&mut t, &mut eve, home, 7).unwrap();
+    t.by_owner(&mut eve, 7, vec![op("invite"), key(43)]).unwrap();
+    let person = t.w.all[&home].events.iter().rev().find(|e| e.what == WHAT_INVITED && e.kind == EV_CHANGED).unwrap().whom;
+    t.w.up += 25 * 3600;
+    assert_eq!(t.enrol(&mut late, person, Some(home), 43, &pk(13)), Err(403));
+}
+
+/// An admin who was late with the list is a viewer until they have confirmed it, and comes in anew as an admin.
+#[test]
+fn late_with_the_list() {
+    let mut t = Test::new();
+    let (home, mut ana) = t.open(1, 1, &pk(11), "Ana");
+    t.w.up += 91 * crowd::DAY;
+    assert_eq!(t.post(&mut ana, "/me", vec![]), Err(403));
+    let said = t.sign_in(&mut ana, home, &pk(11)).unwrap();
+    assert_eq!((&said["role"][..], unhex(&said["confirmed"])), ("1", (91 * crowd::DAY).to_be_bytes().to_vec()));
+    t.change(&mut ana, &pk(11), vec![op("review")]).unwrap();
+    assert_eq!(t.post(&mut ana, "/me", vec![]), Err(403), "this session was that of a viewer");
+    assert_eq!(t.sign_in(&mut ana, home, &pk(11)).unwrap()["role"], "4");
+    assert_eq!(t.w.misfits, 0, "the page ended it, before the kernel saw two answers that do not fit");
+    // in time: the session goes on
+    t.w.up += 5;
+    t.change(&mut ana, &pk(11), vec![op("review")]).unwrap();
+    assert_eq!(t.ok(&mut ana, "/me", vec![])["role"], "4");
+}
+
+/// A new session ends the one that this browser had, and a viewer's page is no attempt to see what is for admins.
+#[test]
+fn one_session_for_a_browser() {
+    let mut t = Test::new();
+    let (home, mut ana) = t.open(1, 1, &pk(11), "Ana");
+    let (mut bob, bob_k) = t.join(&mut ana, &pk(11), home, 1, 21, "Bob");
+    for path in ["/me", "/keys"] {
+        t.ok(&mut bob, path, vec![]);
+    }
+    assert_eq!(t.w.for_admins, 0);
+    let (a, token) = (Ask { browser: bob.id, address: bob.address, ..t.w.now() }, bob.session.unwrap());
+    assert!(t.w.ask(&home, CMD_PEOPLE, &a, &mut |w| { w.raw(&token); }, &mut [0; OUT_MAX]).is_err());
+    assert_eq!(t.w.for_admins, 1, "this one was an attempt");
+    let mut old = bob.clone();
+    t.sign_in(&mut bob, home, &bob_k).unwrap();
+    assert_ne!(old.session, bob.session);
+    assert_eq!(t.post(&mut old, "/me", vec![]), Err(403));
+    t.ok(&mut bob, "/me", vec![]);
+}
+
+/// No room for one more session: the customer with the most of them gives one up, and not the other one.
+#[test]
+fn a_customer_with_many_sessions() {
+    let mut t = Test::new();
+    let (_, mut ana) = t.open(1, 1, &pk(11), "Ana");
+    let (two, mut eve) = t.open(2, 2, &pk(12), "Eve");
+    for n in 0..SESSIONS as u32 + 20 {
+        let mut b = browser(7);
+        b.id[..4].copy_from_slice(&n.to_be_bytes());
+        b.address[12..].copy_from_slice(&[10, (n >> 4) as u8, 1, n as u8]);
+        t.w.up += 2;
+        t.sign_in(&mut b, two, &pk(12)).unwrap();
+        eve = b;
+    }
+    t.ok(&mut ana, "/me", vec![]);
+    t.ok(&mut eve, "/me", vec![]);
 }
 
 /// The store is away: what was approved is never called done and never called refused, and it is done when the store is back.
@@ -663,6 +771,13 @@ fn questions_have_an_end_and_count_once() {
     // the answer to a question for something else
     t.ok(&mut b, "/ask-open", vec![]);
     assert_eq!(t.post(&mut b, "/sign-in", f.clone()), Err(403));
+    // one try for each question, also when it was the wrong passkey
+    let r = unhex(&t.ok(&mut b, "/ask-sign-in", vec![])["random"]);
+    for n in [12, 11] {
+        let mut f = touch(&pk(n).get(&sha(&[SIGN_IN, &r].concat())));
+        f.push(("who", home.to_vec()));
+        assert_eq!(t.post(&mut b, "/sign-in", f), Err(403), "{n}");
+    }
     // used once
     let r = unhex(&t.ok(&mut b, "/ask-sign-in", vec![])["random"]);
     let mut f = touch(&pk(11).get(&sha(&[SIGN_IN, &r].concat())));
@@ -671,7 +786,9 @@ fn questions_have_an_end_and_count_once() {
     assert_eq!(t.post(&mut browser(3), "/sign-in", f), Err(403));
     // what was begun with the owner key ends too
     spare(&mut t, &mut b, home, 1).unwrap();
-    t.w.up += BEGUN;
+    t.w.up += BEGUN / 2;
+    t.ok(&mut b, "/ask-sign-in", vec![]); // it is still busy with something
+    t.w.up += BEGUN / 2;
     assert_eq!(t.post(&mut b, "/ask-owner", vec![op("recover"), user(1), key(5)]), Err(403));
     // without the time nobody is let in, and nobody hears "no"
     let mut body = vec![];

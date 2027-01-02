@@ -81,7 +81,7 @@ pub trait Service {
     fn who(&mut self, home: &Home, a: &Ask, token: &Token, by_itself: bool) -> Result<(u64, u8), Fail>;
     fn sign_out(&mut self, home: &Home, a: &Ask, token: &Token);
 
-    /// A request to the store. Tag 0: nobody waits for the answer. `false`: no room now.
+    /// A request to the store. `false`: no room now. Tag 0: nobody waits for the answer and nobody asks again, so it should find room.
     fn send(&mut self, home: &Home, tag: u64, request: &[u8]) -> bool;
     fn stored(&mut self, tag: u64, out: &mut [u8]) -> Stored;
 }
@@ -293,9 +293,7 @@ impl Now<'_, '_> {
     /// The passkey's answer, as the last part of an input.
     fn touch(&self) -> Res<impl Fn(&mut W) + '_> {
         let parts = [self.get("id")?, self.get("client")?, self.get("auth")?, self.get("sig")?];
-        Ok(move |w: &mut W| parts.iter().for_each(|p| {
-w.var(p);
-}))
+        Ok(move |w: &mut W| parts.iter().for_each(|p| { w.var(p); }))
     }
     /// What was sent, for the answer to the same once more.
     fn sent(&self, s: &impl Service) -> [u8; 32] {
@@ -344,9 +342,7 @@ impl<S: Service> Iam<'_, '_, S> {
     }
     /// Only what may be missing from an answer without harm.
     fn look(&mut self, cmd: u32, token: &Token, alone: bool, out: &mut [u8]) -> usize {
-        self.ask(if alone { cmd | BY_ITSELF } else { cmd }, |w| {
-w.raw(token);
-}, out).unwrap_or(0)
+        self.ask(if alone { cmd | BY_ITSELF } else { cmd }, |w| { w.raw(token); }, out).unwrap_or(0)
     }
     fn way_back(&mut self) -> Option<u64> {
         let mut b = [0; 8];
@@ -363,12 +359,15 @@ w.raw(token);
     fn owner(&mut self) -> Option<[u8; 32]> {
         self.ask32(CMD_OWNER, |_| ()).ok()
     }
+    /// Nobody, for who is no admin: the sign-in server would take note of an attempt to see them, and this is only a page.
     fn people(&mut self, token: &Token, alone: bool) -> People {
         let mut p = People { list: [0; PEOPLE * PERSON], len: 0, confirmed: None };
-        p.len = self.look(CMD_PEOPLE, token, alone, &mut p.list);
         let mut b = [0; 8];
         let n = self.look(CMD_CONFIRMED, token, alone, &mut b);
         p.confirmed = b.get(..n).and_then(one);
+        if p.confirmed.is_some() {
+            p.len = self.look(CMD_PEOPLE, token, alone, &mut p.list);
+        }
         p
     }
     /// The bytes of the change that the browser is asked to approve.
@@ -386,9 +385,7 @@ w.raw(token);
     /// 0 not known, 1 not in the note yet, 2 it will be, 3 yes.
     fn written(&mut self, change: &[u8; 32]) -> Res<u8> {
         let mut b = [0];
-        self.ask(CMD_WRITTEN, |w| {
-w.raw(change);
-}, &mut b)?;
+        self.ask(CMD_WRITTEN, |w| { w.raw(change); }, &mut b)?;
         Ok(b[0])
     }
 }
@@ -545,9 +542,7 @@ impl Desk {
                 let challenge = s.digest(&[SIGN_IN, &r]);
                 let touch = now.touch()?;
                 let mut iam = Iam { s, home, a };
-                if iam.ask32(CMD_ASK_SIGN_IN, |w| {
-w.raw(&challenge);
-})? != challenge {
+                if iam.ask32(CMD_ASK_SIGN_IN, |w| { w.raw(&challenge); })? != challenge {
                     return Err(Out::Refused);
                 }
                 let mut who = [0; WHO_LEN];
@@ -570,9 +565,7 @@ w.raw(&challenge);
                     return Err(Out::Busy);
                 }
                 let (sig, mut who) = (now.get("sig")?, [0; WHO_LEN]);
-                iam.ask(CMD_ENTER, |w| {
-w.raw(&token).var(sig);
-}, &mut who)?;
+                iam.ask(CMD_ENTER, |w| { w.raw(&token).var(sig); }, &mut who)?;
                 return self.let_in(s, now, home, token, &who, t);
             }
             "/sign-out" => {
@@ -636,9 +629,7 @@ w.raw(&token).var(sig);
                 t.s("changes=").hex(&iam.list().ok_or(Out::Busy)?.0.to_be_bytes()).s("\nkeys=");
                 let mut b = [0; KEYS];
                 let flag = if now.alone { BY_ITSELF } else { 0 };
-                let n = iam.ask(CMD_KEYS | flag, |w| {
-w.raw(&token).u64(0);
-}, &mut b)?;
+                let n = iam.ask(CMD_KEYS | flag, |w| { w.raw(&token).u64(0); }, &mut b)?;
                 let mut r = R(b.get(..n).unwrap_or_default());
                 let mut first = true;
                 while let Some((added, flags, id)) = key(&mut r) {
@@ -647,9 +638,7 @@ w.raw(&token).u64(0);
                 }
                 t.s("\npeople=");
                 for (i, (user, role)) in people.each().enumerate() {
-                    let n = iam.ask(CMD_KEYS | flag, |w| {
-w.raw(&token).u64(user);
-}, &mut b)?;
+                    let n = iam.ask(CMD_KEYS | flag, |w| { w.raw(&token).u64(user); }, &mut b)?;
                     let (mut r, mut all, mut copies) = (R(b.get(..n).unwrap_or_default()), 0u8, 0u8);
                     while let Some((_, flags, _)) = key(&mut r) {
                         all = all.saturating_add(1);
@@ -687,9 +676,7 @@ w.raw(&token).u64(user);
                 .len()
                 .ok_or(Out::Refused)?;
                 let op = b.get(..op).unwrap_or_default();
-                let digest = iam.ask32(CMD_ASK_CHANGE, |w| {
-w.raw(&token).raw(op);
-})?;
+                let digest = iam.ask32(CMD_ASK_CHANGE, |w| { w.raw(&token).raw(op); })?;
                 iam.show(t)?;
                 let op = op.first().copied().unwrap_or(0);
                 self.visit(a)?.asked = Some(Asked { op, owner: false, key: now.array("key").unwrap_or_default(), digest });
@@ -703,16 +690,12 @@ w.raw(&token).raw(op);
             // the second admin is about to agree to exactly this change
             "/ask-second" => {
                 let (token, shown) = (me()?.0, now.array::<32>("digest")?);
-                let digest = iam.ask32(CMD_ASK_SECOND, |w| {
-w.raw(&token).raw(&shown);
-})?;
+                let digest = iam.ask32(CMD_ASK_SECOND, |w| { w.raw(&token).raw(&shown); })?;
                 self.visit(a)?.asked = Some(Asked { op: OP_SECOND, owner: false, key: [0; 32], digest });
             }
             "/take-back" => {
                 let token = me()?.0;
-                iam.ask(CMD_TAKE_BACK, |w| {
-w.raw(&token);
-}, &mut [])?;
+                iam.ask(CMD_TAKE_BACK, |w| { w.raw(&token); }, &mut [])?;
             }
             "/ask-new-key" => {
                 let mut r = [0; 32];
@@ -721,23 +704,17 @@ w.raw(&token);
                 }
                 let invited = f.number("user");
                 let (challenge, user) = match invited {
-                    Some(user) => (iam.ask32(CMD_ASK_ENROL, |w| {
-w.u64(user).raw(&r);
-})?, user),
+                    Some(user) => (iam.ask32(CMD_ASK_ENROL, |w| { w.u64(user).raw(&r); })?, user),
                     None => {
                         let (token, (user, _)) = me()?;
-                        (iam.ask32(CMD_ASK_NEW_KEY, |w| {
-w.raw(&token).raw(&r);
-})?, user)
+                        (iam.ask32(CMD_ASK_NEW_KEY, |w| { w.raw(&token).raw(&r); })?, user)
                     }
                 };
                 t.s("challenge=").hex(&challenge).s("\nkeys=");
                 // the keys that this person has, so that no device replaces one of them
                 if invited.is_none() {
                     let (token, mut b) = (me()?.0, [0; KEYS]);
-                    let n = iam.ask(CMD_KEYS, |w| {
-w.raw(&token).u64(0);
-}, &mut b)?;
+                    let n = iam.ask(CMD_KEYS, |w| { w.raw(&token).u64(0); }, &mut b)?;
                     let mut r = R(b.get(..n).unwrap_or_default());
                     let mut first = true;
                     while let Some((.., id)) = key(&mut r) {
@@ -751,9 +728,7 @@ w.raw(&token).u64(0);
             }
             "/new-key" => {
                 let (client, made) = (now.get("client")?, now.get("attestation")?);
-                let digest = iam.ask32(CMD_NEW_KEY, |w| {
-w.var(client).var(made);
-})?;
+                let digest = iam.ask32(CMD_NEW_KEY, |w| { w.var(client).var(made); })?;
                 iam.show(t)?;
                 let v = self.visit(a)?;
                 v.asked = Some(Asked { op: if v.invited { OP_FIRST_KEY } else { OP_MORE_KEY }, owner: false, key: [0; 32], digest });
@@ -794,9 +769,7 @@ w.var(client).var(made);
         .len()
         .ok_or(Out::Refused)?;
         let op = b.get(..n).unwrap_or_default();
-        let digest = iam.ask32(CMD_OWNER_CHANGE, |w| {
-w.raw(op);
-})?;
+        let digest = iam.ask32(CMD_OWNER_CHANGE, |w| { w.raw(op); })?;
         iam.show(t)?;
         self.count = self.count.saturating_add(1);
         let count = self.count;
@@ -881,9 +854,7 @@ w.raw(op);
             }
             // no page shows it to a second admin yet
             if let Some((token, _)) = inside {
-                let _ = iam.ask(CMD_TAKE_BACK, |w| {
-w.raw(&token);
-}, &mut []);
+                let _ = iam.ask(CMD_TAKE_BACK, |w| { w.raw(&token); }, &mut []);
             }
             return Err(Out::ByKey);
         }
@@ -971,9 +942,7 @@ w.raw(&token);
         let mut b = [0; 64];
         let n = match iam.s.stored(tag, &mut self.page) {
             Stored::Nothing => {
-                let n = iam.ask(CMD_ASK_NAMES, |w| {
-w.raw(token).u64(0);
-}, &mut b)?;
+                let n = iam.ask(CMD_ASK_NAMES, |w| { w.raw(token).u64(0); }, &mut b)?;
                 iam.s.send(&iam.home, tag, b.get(..n).unwrap_or_default());
                 return Err(Out::Busy);
             }
@@ -985,9 +954,7 @@ w.raw(token).u64(0);
         for at in 0..PEOPLE.saturating_mul(2) as u16 {
             let Some((Some(user), _)) = self.name(iam, token, at, n, &mut [0; 1 + 8 + 512]) else { break };
             if !people.each().any(|p| p.0 == user) {
-                if let Ok(n) = iam.ask(CMD_DROP_NAME, |w| {
-w.raw(token).u64(user);
-}, &mut b) {
+                if let Ok(n) = iam.ask(CMD_DROP_NAME, |w| { w.raw(token).u64(user); }, &mut b) {
                     iam.s.send(&iam.home, 0, b.get(..n).unwrap_or_default());
                 }
             }
@@ -998,9 +965,7 @@ w.raw(token).u64(user);
     /// The `at`th name of the page. `None`: there are no more. `Some(None, _)`: that one is not good.
     fn name<'b, S: Service>(&self, iam: &mut Iam<S>, token: &Token, at: u16, n: usize, b: &'b mut [u8; 1 + 8 + 512]) -> Option<(Option<u64>, &'b [u8])> {
         let page = self.page.get(..n)?;
-        let len = iam.ask(CMD_NAME, |w| {
-w.raw(token).u64(0).raw(&at.to_le_bytes()).var(page);
-}, b).ok()?;
+        let len = iam.ask(CMD_NAME, |w| { w.raw(token).u64(0).raw(&at.to_le_bytes()).var(page); }, b).ok()?;
         let mut r = R(b.get(..len)?);
         match r.u8()? {
             ITEM_NONE | ITEM_NO_PAGE => None,
@@ -1043,9 +1008,7 @@ w.raw(token).u64(0).raw(&at.to_le_bytes()).var(page);
 
     fn send_name<S: Service>(&self, iam: &mut Iam<S>, token: &Token, name: &[u8], tag: u64) -> Res<()> {
         let mut b = [0; 1024];
-        let n = iam.ask(CMD_SET_NAME, |w| {
-w.raw(token).var(name);
-}, &mut b)?;
+        let n = iam.ask(CMD_SET_NAME, |w| { w.raw(token).var(name); }, &mut b)?;
         if iam.s.send(&iam.home, tag, b.get(..n).unwrap_or_default()) { Ok(()) } else { Err(Out::Busy) }
     }
 
