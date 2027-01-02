@@ -4,6 +4,7 @@
 //! Cortex-A76 has the dot-product instruction (`SDOT`, `FEAT_DotProd`). Cortex-A72 and A53 do not; there the same sum
 //! takes widening multiplies and pairwise adds. Everything else in the matrix kernels is plain AArch64 NEON, so each
 //! kernel is written once (`kernels!` in its file) and built twice, and both give the scalar reference's value bit for bit.
+//! The cheaper product is the exception: its loops for cores without `SDOT` are written by themselves (`kqf_plain.rs`).
 //!
 //! **What the callers may rely on** is the sum of the four lanes, not which lane a product went to: the sets place them
 //! differently. Every kernel adds the four lanes of a row together before it uses them.

@@ -299,3 +299,47 @@ fn lengths_that_do_not_fit_are_refused_and_extremes_do_not_overflow() {
         assert!(!kqf::matvec_multi(Simd::SCALAR, kind, &p, rows, &acts, 0, |_, _, _| panic!("called")));
     }
 }
+
+/// What the packer and the quantiser never write today, and the kernels still read as the definition does: scale
+/// bytes up to 255, and steps up to 15 (from `JMAX` on they all mean the same).
+#[test]
+fn every_scale_byte_and_every_step_gives_the_definitions_value() {
+    let sets = kernels();
+    let mut r = Rng(0x73746570);
+    for kind in [Kq::Q4K, Kq::Q6K] {
+        for case in 0..cases(100) {
+            let (rows, cols) = (4usize, KB * (1 + case % 3));
+            let m = matrix(kind, &mut r, rows, cols);
+            let mut p = vec![0u8; kqp::packed_bytes(kind, rows, cols)];
+            assert!(kqp::pack(kind, &m, rows, cols, &mut p));
+            for rec in p.chunks_exact_mut(kqp::group_bytes(kind)) {
+                // The sixteen side bytes of each pair, or the 32 of each half.
+                let (first, every, n) = match kind {
+                    Kq::Q4K => (32, 144, 16),
+                    Kq::Q6K => (16, 416, 32),
+                };
+                rec[first..].chunks_mut(every).for_each(|c| c[..n].iter_mut().for_each(|b| *b = r.next() as u8));
+            }
+            let wexp = kq::wexp(kind, &m) + 2;
+            let quantised: Vec<_> = (0..3).map(|j| {
+                let (q, mut s) = quantise(&inputs(&mut r, cols, case, j));
+                s.chunks_exact_mut(8).for_each(|b| b[2].1 = r.next() as i32);
+                (q, s)
+            }).collect();
+            let acts: Vec<Act> = quantised.iter().map(|(q, s)| Act { q, scale: s }).collect();
+            let want: Vec<[i64; 4]> = acts.iter().map(|a| {
+                let mut o = [0i64; 4];
+                assert!(kqf::group_reference(kind, &p, a, wexp, &mut o));
+                o
+            }).collect();
+            for &simd in &sets {
+                let mut got = vec![[i64::MIN; 4]; 3];
+                assert!(kqf::matvec_multi(simd, kind, &p, rows, &acts, wexp, |j, i, v| got[j][i] = v));
+                assert_eq!(got, want, "{kind:?} case {case} {}: several", simd.name());
+                let mut one = [i64::MIN; 4];
+                assert!(kqf::matvec(simd, kind, &p, rows, &acts[0], wexp, |i, v| one[i] = v));
+                assert_eq!(one, want[0], "{kind:?} case {case} {}: one", simd.name());
+            }
+        }
+    }
+}

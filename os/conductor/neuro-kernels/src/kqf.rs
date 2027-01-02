@@ -319,14 +319,12 @@ pub fn matvec_rows(simd: Simd, kind: Kq, w: &[u8], rows: usize, x: &Act, wexp: i
 /// Record sizes this module's NEON code steps by; a change of [`kqp`](crate::kqp)'s layout must come here too.
 const _: () = assert!(G4 == 608 && G6 == 848 && SUBS == 8);
 
-/// The kernels, written once and built for each of the two instruction sets of [`crate::dot`].
+/// With the dot-product instructions. The set for cores without them has loops of its own, in `kqf_plain.rs`.
 #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
-macro_rules! kernels {
-($set:ident, $features:tt) => {
-mod $set {
+mod neon {
     use super::{eb, finish, Act, G4, G6, JMAX, KB, MAX_BATCH, SUBS};
     use core::arch::aarch64::*;
-    use crate::dot::$set::{small, small2};
+    use crate::dot::neon::{small, small2};
 
     /// Two 64-bit accumulators (rows 0-1 and 2-3) plus `sign · round(a · b · 2^sh)` per row; `|a · b| < 2^62`.
     #[inline(always)]
@@ -384,7 +382,7 @@ mod $set {
     ///
     /// # Safety
     /// As [`group_q4k`] for the one column `x` with its grid `k`.
-    #[target_feature(enable = $features)]
+    #[target_feature(enable = "neon,dotprod")]
     pub unsafe fn group_q4k_lone(g: *const u8, x: &Act, k: i32, ahead: usize, out: &mut [i64; 4]) {
         let m4 = vdupq_n_u8(0x0f);
         let zero = vdupq_n_s32(0);
@@ -433,7 +431,7 @@ mod $set {
     ///
     /// # Safety
     /// As [`group_q6k`] for the one column `x` with its grid `k`.
-    #[target_feature(enable = $features)]
+    #[target_feature(enable = "neon,dotprod")]
     pub unsafe fn group_q6k_lone(g: *const u8, x: &Act, k: i32, ahead: usize, out: &mut [i64; 4]) {
         let m6 = vdupq_n_u8(0x3f);
         let off = vdupq_n_u8(32);
@@ -499,7 +497,7 @@ mod $set {
     /// `1 <= xs.len() <= MAX_BATCH`; every `xs[j]` has the same `q.len()`, a multiple of 256, and
     /// `scale.len() == q.len() / 32`; `g` points at `q.len() / 256 * 608` readable bytes; the CPU has the
     /// features of this set with FP/SIMD enabled.
-    #[target_feature(enable = $features)]
+    #[target_feature(enable = "neon,dotprod")]
     pub unsafe fn group_q4k(g: *const u8, xs: &[Act], ks: &[i32; MAX_BATCH], ahead: usize, out: &mut [[i64; 4]; MAX_BATCH]) {
         let m4 = vdupq_n_u8(0x0f);
         let zero = vdupq_n_s32(0);
@@ -565,7 +563,7 @@ mod $set {
     ///
     /// # Safety
     /// As [`group_q4k`], with records of 848 bytes.
-    #[target_feature(enable = $features)]
+    #[target_feature(enable = "neon,dotprod")]
     pub unsafe fn group_q6k(g: *const u8, xs: &[Act], ks: &[i32; MAX_BATCH], ahead: usize, out: &mut [[i64; 4]; MAX_BATCH]) {
         let m4 = vdupq_n_u8(0x0f);
         let m2 = vdupq_n_u8(3);
@@ -627,9 +625,7 @@ mod $set {
         }
     }
 }
-};
-}
+
 #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
-kernels!(neon, "neon,dotprod");
-#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
-kernels!(plain, "neon");
+#[path = "kqf_plain.rs"]
+mod plain;
