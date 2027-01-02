@@ -16,3 +16,6 @@
 # its buffer after each use. Host tests in boot-abi; the CM5 check is still owed before this merges.
 # Previous pin (2026-12-17): 2ee3dc940765ff2afc6efa3f183c91de21ceba85330d4ab33effb133b607c817 320043.
 895f925a60e33ed26048457349278ff3bbe1b22b1d3ad5a24522200a3462f0a3 341683
+# The same boot loader with the PRODUCTION boot root (`cargo build -p hboot --release --features release-root`): what the release workflow
+# attests and a customer's device gets. First pinned 2027-01-02 (draft; operator merge only). No device carries it yet.
+e115efa7d68c9b0bd9b90aed3f83b59f2b51f2f5f2eb970b96908fc00f14dc88 337817 production
