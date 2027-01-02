@@ -224,11 +224,5 @@ __exception_common:
 0:  wfe
     b       0b
 
-// The stack of the fatal path (core 0): never used in normal operation, so its depth is known.
-.section .bss.fatal_stack, "aw", %nobits
-    .balign 16
-__fatal_stack:
-    .skip   32768
-.global __fatal_stack_top
-__fatal_stack_top:
+// The stack of the fatal path (core 0) lies in the gap under the boot stack: linker scripts, `bootstack::fatal`.
 .section .text

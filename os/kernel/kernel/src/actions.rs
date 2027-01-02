@@ -294,6 +294,11 @@ static mut SEQS: [([u8; 4], u64); 8] = [([0; 4], 0); 8];
 /// memory is gone. `last_seq` reports it for an unknown session, so clients (they read `next_seq`) just work.
 static mut SEQ_FLOOR: u64 = 0;
 
+/// Forget all sessions (tests).
+pub fn reset_seqs() {
+    unsafe { (SEQS, SEQ_FLOOR) = ([([0; 4], 0); 8], 0) };
+}
+
 /// Accept `seq` for this session only if it is greater than the last accepted one.
 pub fn accept_seq(session: [u8; 4], seq: u64) -> bool {
     let t = unsafe { &mut *core::ptr::addr_of_mut!(SEQS) };

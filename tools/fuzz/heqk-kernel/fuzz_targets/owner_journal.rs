@@ -9,6 +9,7 @@
 // gives the same result (replay is a pure function of the disk), and an append on top either succeeds and survives
 // the next replay or is refused — never a panic.
 use hal::{BlockDev, BlockErr};
+use heqk_kernel_fuzz::anchor::v4::Journal as Says;
 use heqk_kernel_fuzz::ownerjournal as oj;
 use libfuzzer_sys::fuzz_target;
 
@@ -114,8 +115,15 @@ fuzz_target!(|data: &[u8]| {
             put(&mut d, half, i + 1, &r);
         }
     }
+    // what a start asks before it reads any configuration: it applies nothing, and without the unit key nobody writes a note
+    let says = oj::Journal::look(&d, 0, SECT as u64, Some(&SRK));
+    if data[0] & 1 == 0 {
+        assert!(matches!(says, Says::Empty | Says::Damaged), "the trust record believed unsealed bytes");
+    }
+    assert!(!matches!(oj::Journal::look(&d, 0, SECT as u64, None), Says::Noted(_)));
     let mut j = oj::Journal::new(0, SECT as u64, &SRK);
     let r1 = j.replay(&d);
+    assert_eq!(oj::Journal::look(&d, 0, SECT as u64, Some(&SRK)), says, "the answer depends on more than the disk");
     let s1 = snapshot(&r1);
     if data[0] & 1 == 0 {
         // without the unit key nothing can be applied

@@ -47,6 +47,12 @@ pub const SYS_CAP_BADGE: u64 = 23; // reserved: read a cap's badge (kept for sym
 pub const SYS_CALL: u64 = 24; // Call(EpCPtr{W}, msg=x1): send msg + BLOCK until a REPLY; reply in x0
 pub const SYS_EP_RECV: u64 = 25; // Recv(EpCPtr{R}): block until a CALL rendezvous; returns msg in x0
 pub const SYS_REPLY: u64 = 26; // Reply(EpCPtr{R}, word=x1): wake the served caller with word; never blocks
+// The register page of a server's device is read-only for it. These four write to it, each write checked against
+// `hal::sdio::el0_may_write`; only the excursion of the server that holds the device has them (to all others: refused).
+pub const SYS_DEV_WRITE: u64 = 27; // x0 = offset | width << 16 (1, 2, 4 bytes), x1 = value
+pub const SYS_DEV_FILL: u64 = 28; // x0 = address of the bytes, x1 = their number (1..=512): into the data port, as words
+pub const SYS_DEV_START: u64 = 29; // x0 = argument | command << 32: clear the status, set the argument, start the command
+pub const SYS_DEV_SHAPE: u64 = 30; // x0 = block size | count << 16 | transfer mode << 32
 
 // --- P12 return codes (in x0). RC_OK = 0 so a bare `0` return stays "success". --
 pub const RC_OK: u64 = 0;
@@ -62,7 +68,8 @@ pub const RC_BADARG: u64 = 5; // wrong object type / malformed CPtr
 /// and no CSpace of its own, so a call that names a capability would be checked against the thread that ran last, and a
 /// call that ends or blocks a thread would hit that one. Both kinds are refused. The value is what the call returns
 /// when it finds nothing: identify and an unknown number give u64::MAX, poll gives the empty word.
-pub const EXCURSION_CALLS: [(u64, &str, Option<u64>); 17] = [
+/// The four writes of a server to its device are served before this table is asked, and only for the server that has one.
+pub const EXCURSION_CALLS: [(u64, &str, Option<u64>); 21] = [
     (SYS_GETVAL, "getval", None),
     (SYS_HELLO, "hello", None),
     (SYS_PRINTVAL, "printval", None),
@@ -80,6 +87,10 @@ pub const EXCURSION_CALLS: [(u64, &str, Option<u64>); 17] = [
     (SYS_CALL, "call", Some(RC_DENIED)),
     (SYS_EP_RECV, "ep_recv", Some(RC_DENIED)),
     (SYS_REPLY, "reply", Some(RC_DENIED)),
+    (SYS_DEV_WRITE, "dev_write", Some(u64::MAX)),
+    (SYS_DEV_FILL, "dev_fill", Some(u64::MAX)),
+    (SYS_DEV_START, "dev_start", Some(u64::MAX)),
+    (SYS_DEV_SHAPE, "dev_shape", Some(u64::MAX)),
 ];
 
 /// The value a call from inside an excursion is refused with; `None` = it is served. A number that is not in the table

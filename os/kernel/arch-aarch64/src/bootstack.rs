@@ -10,6 +10,8 @@
 //! - `canary_ok()`: the lowest `CANARY` bytes still painted. Once it is false the stack has reached `.bss`.
 //! - `guard()`: 2 MiB under the stack that no table maps (linker scripts, `mmu`, `mmu_cm5`). A frame that grows into it
 //!   faults at once; the fatal vectors then run on their own stack (`vectors.s`), so the crash record is written.
+//! - `fatal()`: that stack, 32 KiB in the middle of the gap. If the crash report itself grows too far, it faults too and the
+//!   device restarts (`exception.rs`), and nothing else is written over.
 //! Core 0 only (workers have their own stacks, `smp::stack_paint`).
 
 const PAINT: u64 = 0x5AFE_57AC_C0DE_A5A5;
@@ -22,9 +24,34 @@ extern "C" {
     static __stack_bottom: u8;
     static __stack_top: u8;
     static __guard_bottom: u8;
+    static __fatal_stack_top: u8;
 }
 
-/// The unmapped range under the stack: [start, end). Its size is one 2 MiB block, larger than any frame seen.
+/// The stack of the crash report: [start, end), the only mapped part of the gap.
+pub fn fatal() -> (usize, usize) {
+    let top = core::ptr::addr_of!(__fatal_stack_top) as usize;
+    (top - FATAL, top)
+}
+const FATAL: usize = 32 * 1024;
+
+#[repr(C, align(4096))]
+struct Table([u64; 512]);
+static mut GAP: Table = Table([0; 512]);
+
+/// The address of the table for the gap's 2 MiB: only the stack of the crash report is in it. `page` = how this map writes a
+/// page of ordinary memory. For the map builders, before the MMU is on.
+pub(crate) fn gap_table(page: impl Fn(usize) -> u64) -> u64 {
+    let t = core::ptr::addr_of_mut!(GAP) as *mut u64;
+    let (base, (lo, hi)) = (guard().0, fatal());
+    for i in 0..512 {
+        let at = base + i * 4096;
+        // SAFETY: core 0 while it builds its map; nobody else writes this table.
+        unsafe { core::ptr::write_volatile(t.add(i), if (lo..hi).contains(&at) { page(at) } else { 0 }) };
+    }
+    t as u64
+}
+
+/// The gap under the stack: [start, end), not mapped but for [`fatal`]. Its size is one 2 MiB block, larger than any frame seen.
 pub fn guard() -> (usize, usize) {
     (core::ptr::addr_of!(__guard_bottom) as usize, core::ptr::addr_of!(__stack_bottom) as usize)
 }

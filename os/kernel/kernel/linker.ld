@@ -32,6 +32,7 @@ SECTIONS
 
     . = ALIGN(0x200000);
     __guard_bottom = .;          /* 2 MiB that no page table maps: a stack that grows too far faults here */
+    __fatal_stack_top = __guard_bottom + 0x108000; /* in the middle of it the 32 KiB for the crash report (bootstack.rs), nothing mapped below or above */
     . = . + 0x200000;
     __stack_bottom = .;          /* bootstack.rs: painted at boot, canary + high-water mark */
     . = . + 0x200000;             /* 2 MiB boot stack (QEMU: the self-test frames; [P-bootstack] gates the high-water mark) */

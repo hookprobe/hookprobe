@@ -126,12 +126,8 @@ pub fn submit(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<u3
     if k.has_ttl() && !(actions::MIN_TTL_S..=k.max_ttl_s()).contains(&ttl_s) {
         return refuse("ttl out of bounds");
     }
-    if k.needs_reauth() {
-        let mut ob = [0u8; 192];
-        let key = form_get(body, "owner_key", &mut ob).unwrap_or("");
-        if !auth.reauth(key.trim().as_bytes(), c.now_ms) {
-            return refuse("re-authentication failed");
-        }
+    if k.needs_reauth() && !auth.reauth_form(c.session, body, c.now_ms) {
+        return refuse("re-authentication failed");
     }
     match actions::add(k, target, ttl_s) {
         Some(id) => {
@@ -173,6 +169,7 @@ pub fn selftest() -> bool {
     actions::reset();
     actions::reset_audit();
     actions::tick(1_000);
+    actions::reset_seqs(); // the number 1 below is only good for a session that no earlier test pushed out
     let token: &[u8] = b"owner-key-for-the-actions-test";
     let salt = [9u8; 16];
     let mut auth = Auth::new(Some(Owner::plain(salt, verifier_for(&salt, token))));

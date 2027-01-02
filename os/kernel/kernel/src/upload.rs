@@ -420,10 +420,13 @@ pub fn begin(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<Beg
 fn begin_inner(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<Begun, &'static str> {
     guards(c, body)?;
     expire(c.now_ms);
-    let mut b = [[0u8; 192]; 4];
-    let [ref mut b0, ref mut b1, ref mut b2, ref mut b3] = b;
+    let mut b = [[0u8; 192]; 3];
+    let [ref mut b0, ref mut b1, ref mut b2] = b;
     let name = form_get(body, "type", b0).ok_or("type")?;
     let os = name == "os_image";
+    if let Some(why) = crate::anchor::start::locked() {
+        return Err(why);
+    }
     #[cfg(not(feature = "p15-write"))]
     if os {
         return Err("this image cannot update its OS over the network (read-only build)");
@@ -431,7 +434,6 @@ fn begin_inner(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<B
     let ty = if os { Ty::Block } else { Ty::from_name(name).ok_or("type")? };
     let size: u64 = form_get(body, "size", b1).and_then(|v| v.parse().ok()).ok_or("size")?;
     let sha = form_get(body, "sha256", b2).and_then(hex32).ok_or("sha256")?;
-    let key = form_get(body, "owner_key", b3).unwrap_or("");
     // An OS image carries its own boot signature (`otaimg::check`), and only the enrolled owner's envelope starts its
     // installation: it needs a key of the owner (or the vendor's), not the key of the data packs.
     if os && crate::policysig::config_key().is_none() {
@@ -463,7 +465,7 @@ fn begin_inner(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<B
     if up().is_some() {
         return Err("another upload is in flight");
     }
-    if !auth.reauth(key.trim().as_bytes(), c.now_ms) {
+    if !auth.reauth_form(c.session, body, c.now_ms) {
         return Err("re-authentication failed");
     }
     let tag = crate::mcauth::session_tag(c.session);

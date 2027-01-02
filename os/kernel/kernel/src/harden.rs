@@ -12,12 +12,14 @@ pub fn report(serving: u32) {
     // 1. Guards under the stacks. Core 0: every page of the guard is absent from the live table; workers: the same in
     //    the tables each of them runs on.
     let (lo, hi) = bootstack::guard();
-    let boot = hi - lo == 2 << 20 && (lo..hi).step_by(4096).all(|va| leaf(va) & 1 == 0) && leaf(hi) & 1 == 1 && bootstack::on_it();
+    // the stack of the crash report lies in the middle of that gap: mapped, with nothing below it and nothing above
+    let (flo, fhi) = bootstack::fatal();
+    let boot = hi - lo == 2 << 20 && lo < flo && fhi < hi && (lo..hi).step_by(4096).all(|va| (leaf(va) & 1 == 1) == (flo..fhi).contains(&va)) && leaf(hi) & 1 == 1 && bootstack::on_it();
     let up = || (1..smp::MAX_CORES).filter(|i| serving >> i & 1 != 0);
     let (workers, with) = (up().count(), up().filter(|&i| smp::worker_guard_ok(i)).count());
     kprint!(
-        " [P-harden-guard] {} — unmapped guard under the boot stack {:#x}..{:#x} (this core's stack pointer above it: {}); under {} of {} worker stacks. Without one: the stack of the crash report, the stacks of kernel threads\n",
-        if boot && with == workers { "PASS" } else { "FAIL" }, lo, hi, bootstack::on_it(), with, workers
+        " [P-harden-guard] {} — unmapped guard under the boot stack {:#x}..{:#x} (this core's stack pointer above it: {}); and under the one of the crash report {:#x}; under {} of {} worker stacks. Without one: the stacks of the scheduler's test threads (only tests at the start use them)\n",
+        if boot && with == workers { "PASS" } else { "FAIL" }, lo, hi, bootstack::on_it(), flo, with, workers
     );
     // 2. PAN: read back on each core. That the MMU then refuses a page EL0 may read is asked where such a page is mapped
     //    ([P7c-ASID], [P-cm5-cap]).

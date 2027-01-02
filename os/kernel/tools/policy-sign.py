@@ -15,7 +15,8 @@
   policy-sign.py sign-oui KEYFILE OUI.TXT GEN OUT.SIG           # IEEE OUI vendor registry (<= 4 MiB; os/build/fpgen/gen_oui.py)
   policy-sign.py sign-wan KEYFILE WAN.TXT GEN OUT.SIG           # WAN mode / VLANs / mgmt_floor (<= 512 B; audit finding 11)
   policy-sign.py enroll-proof OWNERKEY                          # ADR 0058 D3: public_key + proof for POST /api/anchor/enroll
-  policy-sign.py rotate OLDKEY NEWKEY GEN                       # ADR 0058 D3: public_key + proof + signature for /api/anchor/rotate
+  policy-sign.py rotate OLDKEY NEWKEY GEN [DEVICE_ID]           # ADR 0058 D3: public_key + proof + signature for /api/anchor/rotate
+                 (DEVICE_ID = device_id of GET /api/anchor, optional: with it the order names the device, HQROT2)
   policy-sign.py mgmt-sign OWNERKEY --device-id HEX --epoch HEX --seq N
                  --msg confirm|rollback|stage|activate|pack-rollback|factory-reset|rotate|wifi-heal-test|artstore-tamper-test
                  [per-message binding,
@@ -275,6 +276,13 @@ def main():
         k = load(a[1])
         pk = bytes.fromhex(pubhex(k))
         print(f"public_key={pk.hex()}\nproof={k.sign(b'HQENR1' + pk).hex()}")
+    elif a[:1] == ["rotate"] and len(a) == 5:
+        old, new, gen, dev = load(a[1]), load(a[2]), int(a[3]), bytes.fromhex(a[4])
+        if len(dev) != 16:
+            sys.exit("DEVICE_ID: 32 hex digits, as GET /api/anchor shows it")
+        pk = bytes.fromhex(pubhex(new))
+        order = b"HQROT2" + dev + bytes.fromhex(pubhex(old)) + pk + struct.pack("<Q", gen)
+        print(f"public_key={pk.hex()}\nproof={new.sign(order).hex()}\ngeneration={gen}\nsignature={old.sign(order).hex()}")
     elif a[:1] == ["rotate"] and len(a) == 4:
         old, new, gen = load(a[1]), load(a[2]), int(a[3])
         pk = bytes.fromhex(pubhex(new))

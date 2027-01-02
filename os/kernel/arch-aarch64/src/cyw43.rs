@@ -70,49 +70,30 @@ const F1_BLOCK_SIZE: u32 = 64;
 const FBR_F1_BLKSIZE_LO: u32 = 0x110;
 const FBR_F1_BLKSIZE_HI: u32 = 0x111;
 
+// The controller's registers: the kernel's own accesses, in a firmware reload too. What it writes back (power, clock, bus width) must
+// not depend on what the Wi-Fi server says it read.
 #[inline]
 fn r8(o: usize) -> u8 {
-    // step 4e-3b: during a firmware reload with el0-wifi loaded, host-controller access runs in the server too
-    if let Some((_, v)) = el0_reg(hal::wifisrvabi::REG_HOST_R, 1, o as u32, 0) {
-        return v as u8;
-    }
     unsafe { read_volatile((SDHCI + o) as *const u8) }
 }
 #[inline]
 fn w8(o: usize, v: u8) {
-    if el0_reg(hal::wifisrvabi::REG_HOST_W, 1, o as u32, v as u32).is_some() {
-        return;
-    }
     unsafe { write_volatile((SDHCI + o) as *mut u8, v) };
 }
 #[inline]
 fn r16(o: usize) -> u16 {
-    // step 4e-3b: during a firmware reload with el0-wifi loaded, host-controller access runs in the server too
-    if let Some((_, v)) = el0_reg(hal::wifisrvabi::REG_HOST_R, 2, o as u32, 0) {
-        return v as u16;
-    }
     unsafe { read_volatile((SDHCI + o) as *const u16) }
 }
 #[inline]
 fn w16(o: usize, v: u16) {
-    if el0_reg(hal::wifisrvabi::REG_HOST_W, 2, o as u32, v as u32).is_some() {
-        return;
-    }
     unsafe { write_volatile((SDHCI + o) as *mut u16, v) };
 }
 #[inline]
 fn r32(o: usize) -> u32 {
-    // step 4e-3b: during a firmware reload with el0-wifi loaded, host-controller access runs in the server too
-    if let Some((_, v)) = el0_reg(hal::wifisrvabi::REG_HOST_R, 4, o as u32, 0) {
-        return v as u32;
-    }
     unsafe { read_volatile((SDHCI + o) as *const u32) }
 }
 #[inline]
 fn w32(o: usize, v: u32) {
-    if el0_reg(hal::wifisrvabi::REG_HOST_W, 4, o as u32, v as u32).is_some() {
-        return;
-    }
     unsafe { write_volatile((SDHCI + o) as *mut u32, v) };
 }
 
@@ -5055,6 +5036,7 @@ fn igtk_kde(out: &mut [u8]) -> usize {
 /// bus server installs them from the key-transfer page, the page is zeroed — the kernel never holds them (its own
 /// AP_GTK / IGTK are zeroed). Every M3 carries el0-wpa's keys. False when el0-wpa is absent or an install failed.
 pub fn ap_group_keys_el0() -> bool {
+    group_state().lost(); // the access point starts: nothing of an earlier set is in the radio
     ap_group_keys(false, || true).is_some_and(|r| r.0)
 }
 
@@ -5076,7 +5058,7 @@ fn ap_group_keys(again: bool, ready: impl FnOnce() -> bool) -> Option<(bool, boo
     }
     let made_ms = join_now_ms();
     use hal::wpasrvabi::keyx;
-    let gtk_ok = (0..3).any(|_| set_key_keyx(keyx::SLOT_GTK, &[0; 6], 1));
+    let gtk_ok = (again && group_state().group_in()) || (0..3).any(|_| set_key_keyx(keyx::SLOT_GTK, &[0; 6], 1));
     #[allow(unused_mut)]
     let mut both = gtk_ok;
     #[cfg(feature = "wpa3")]
@@ -5099,26 +5081,22 @@ fn ap_group_keys(again: bool, ready: impl FnOnce() -> bool) -> Option<(bool, boo
     }
     (h.keyx_done)();
     unsafe { AP_GTK = ([0; 16], 1) };
-    unsafe {
-        if both {
-            (GROUP_MADE_MS, GROUP_OWED) = (Some(if again { GROUP_OWED.unwrap_or(made_ms) } else { made_ms }), None);
-        } else if !again {
-            GROUP_OWED = Some(made_ms);
-        }
-    }
+    group_state().made(made_ms, again, gtk_ok, both);
     Some((gtk_ok, both))
 }
 
 /// The radio took a management group key at least once since the start.
 #[cfg(feature = "wpa3")]
 static mut IGTK_TAKEN: bool = false;
-/// When the group keys in use were made (ms on the loop's clock); None: none by el0-wpa yet.
-static mut GROUP_MADE_MS: Option<u64> = None;
-pub fn group_made_ms() -> Option<u64> {
-    unsafe { GROUP_MADE_MS }
+static mut GROUP: hal::groupkey::Keys = hal::groupkey::Keys::new();
+fn group_state() -> &'static mut hal::groupkey::Keys {
+    // SAFETY: core 0 only, as everything of this driver; nobody keeps the reference.
+    unsafe { &mut *core::ptr::addr_of_mut!(GROUP) }
 }
-/// Keys that were made then, and that stations may have been given since, are not (all) in the radio.
-static mut GROUP_OWED: Option<u64> = None;
+/// When the group keys in use were made (ms on the loop's clock); None: none by el0-wpa yet.
+pub fn group_made_ms() -> Option<u64> {
+    group_state().in_use()
+}
 
 /// New group keys for everybody: made, then every station is disconnected (a broadcast), because none of them knows the
 /// new keys, and then installed. In this order the disconnect still goes out with the management key the stations have: with
@@ -5130,10 +5108,10 @@ pub fn ap_group_renew(newer_than: u64) -> bool {
     if unsafe { WIPE_RESYNC.is_some() } {
         return false; // the server is being set up again: that makes new keys itself
     }
-    if unsafe { GROUP_OWED }.is_some_and(|t| t > newer_than) {
+    if group_state().again(newer_than) {
         let r = ap_group_keys(true, || true);
         if r.is_none() {
-            unsafe { GROUP_OWED = None }; // the server has them no more: from the beginning, at the next call
+            group_state().lost(); // the server has them no more: from the beginning, at the next call
         }
         return r.is_some_and(|r| r.1);
     }

@@ -172,7 +172,7 @@ enum Conn {
     /// Streaming head (in `head`) then body.
     Sending { hlen: usize, hoff: usize, body: Src, boff: usize, keep: bool, carry: usize, served: u16 },
     /// Long-lived SSE stream.
-    Sse { last_change: u64, last_ping_ms: u64 },
+    Sse { last_change: u64, last_ping_ms: u64, session: [u8; 16] },
 }
 
 static mut STORAGE: core::mem::MaybeUninit<[SocketStorage<'static>; ALL + MORE]> = core::mem::MaybeUninit::zeroed(); // written empty in `new` (an initialiser here would be stored in the image); // + SNTP + the alert webhook client
@@ -190,12 +190,15 @@ static mut SCRATCH_BUF: [[u8; SCRATCH]; ALL] = [[0; SCRATCH]; ALL];
 static mut CARRIED: [bool; ALL] = [false; ALL];
 /// `REQ[i]` holds a whole sign-in request whose key is being stretched (`Auth::before_login`).
 static mut SIGNING_IN: [bool; ALL] = [false; ALL];
-/// Connection `i` ended: a sign-in it waited for ends with it.
-fn end_sign_in(i: usize) {
+/// Connection `i` ended: a sign-in it waited for ends with it. `req`: its request buffer.
+fn end_sign_in(i: usize, req: &mut [u8]) {
     if core::mem::replace(unsafe { &mut SIGNING_IN[i] }, false) {
         auth().leave(i);
     }
+    http::tidy(unsafe { &mut USED[i] }, req, 0);
 }
+/// Bytes of `REQ[i]` that a request was received into and that were not wiped since.
+static mut USED: [usize; ALL] = [0; ALL];
 // Owner alert webhook client (operator 2026-11-10): one outbound TCP socket, its buffers and state.
 static mut ALERT_RX_BUF: [u8; 512] = [0; 512];
 static mut ALERT_TX_BUF: [u8; 1536] = [0; 1536];
@@ -236,7 +239,7 @@ pub fn claimed() -> bool {
 }
 
 pub fn set_owner(owner: Option<Owner>) {
-    *auth() = Auth::new(owner);
+    auth().replace(owner);
 }
 
 #[allow(static_mut_refs)]
@@ -359,7 +362,7 @@ static NODE_TAKEN: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBo
 impl McNode {
     /// Build the node (once per boot: it owns the module's static buffers).
     #[allow(static_mut_refs)]
-    pub fn new(mac: [u8; 6], mode: NetMode, seed: u64) -> Option<McNode> {
+    #[optimize(size)] pub fn new(mac: [u8; 6], mode: NetMode, seed: u64) -> Option<McNode> {
         if NODE_TAKEN.swap(true, core::sync::atomic::Ordering::SeqCst) {
             return None;
         }
@@ -529,7 +532,7 @@ impl McNode {
             }
             if !s.is_open() {
                 let _ = s.listen(HTTP_PORT);
-                end_sign_in(i);
+                end_sign_in(i, unsafe { &mut (*core::ptr::addr_of_mut!(REQ))[i] });
                 self.conns[i] = Conn::Reading { got: 0, since: 0, served: 0 };
                 continue;
             }
@@ -895,6 +898,8 @@ pub fn run() -> ! {
     let _ = crate::el0srv::selftest(); // ADR 0065 step 2: the resident EL0 driver substrate (el0-wifi + a fake device)
     #[cfg(all(feature = "smpstream-gate", not(feature = "cm5")))]
     let _ = crate::el0srv::stream_selftest(); // M3.5c: el0-wifi as a stream on a worker core (QEMU -smp 2)
+    #[cfg(not(feature = "cm5"))]
+    let _ = crate::el0srv::regs_selftest(); // the device page is read-only for its server
     let _ = crate::el0srv::split_selftest(); // ADR 0065 step 4g S1: bus server + WPA security server, supervised apart
     let _ = crate::el0srv::keyer::selftest(); // ADR 0065 step 3b: the WPA 4-way in el0-wifi
     let _ = crate::lansvc::excursion_cost(200); // out-of-kernel Wi-Fi driver ADR, step 1 (QEMU: path only, times are not metal)
@@ -1028,6 +1033,15 @@ const PEER_PROBE_S: u64 = 15;
 
 #[allow(static_mut_refs)]
 fn serve_conn<P: Pipe>(i: usize, s: &mut P, c: &mut Conn, st: &McState, now_ms: u64) {
+    serve_step(i, s, c, st, now_ms);
+    let held = match *c {
+        Conn::Reading { got, .. } => got,
+        Conn::Sending { carry, .. } => carry,
+        Conn::Sse { .. } => 0,
+    };
+    http::tidy(unsafe { &mut USED[i] }, unsafe { &mut REQ[i] }, held);
+}
+fn serve_step<P: Pipe>(i: usize, s: &mut P, c: &mut Conn, st: &McState, now_ms: u64) {
     let req = unsafe { &mut REQ[i] };
     let head = unsafe { &mut HEAD[i] };
     let scratch = unsafe { &mut SCRATCH_BUF[i] };
@@ -1039,7 +1053,7 @@ fn serve_conn<P: Pipe>(i: usize, s: &mut P, c: &mut Conn, st: &McState, now_ms: 
             if unsafe { SIGNING_IN[i] } {
                 if got == 0 || s.peer_closed() {
                     // (got == 0: the connection that asked was ended elsewhere, this one is new)
-                    end_sign_in(i);
+                    end_sign_in(i, req);
                     if got != 0 {
                         s.close();
                         *c = Conn::Reading { got: 0, since: 0, served: 0 };
@@ -1071,6 +1085,7 @@ fn serve_conn<P: Pipe>(i: usize, s: &mut P, c: &mut Conn, st: &McState, now_ms: 
             let carried = unsafe { core::mem::replace(&mut CARRIED[i], false) };
             let n = if s.may_recv() { s.recv(&mut req[got..]) } else { 0 };
             let got = got + n;
+            unsafe { USED[i] = USED[i].max(got) };
             *c = Conn::Reading { got, since, served };
             #[cfg(feature = "modelup")] if model_conn(i, s, c, req, head, got, since, served, now_ms, true) { return; } // ADR 0050 D4 step 1: the request is parsed in the EL0 server; the in-kernel parser only when that
             // server could not be loaded on this device (reported at boot).
@@ -1114,10 +1129,18 @@ fn serve_conn<P: Pipe>(i: usize, s: &mut P, c: &mut Conn, st: &McState, now_ms: 
                     r.peer = s.peer(); #[cfg(all(feature = "visitors", feature = "mctls", not(feature = "cm5")))] if doors::is_website(r.host) { let _ = s.send(heqk_site::MISDIRECTED); s.close(); return; } #[cfg(feature = "apps")] if r.path.starts_with("/app/") { let (hlen, n) = crate::appsweb::page(&r, hal::appweb::dest(&req[..got]), auth(), now_ms, &mut head[..], &mut scratch[..]); *c = Conn::Sending { hlen, hoff: 0, body: Src::Scratch(n), boff: 0, keep: false, carry: 0, served }; return; }
                     // (a page of another site is refused below, and must not use up the owner's tries)
                     if r.post && r.path == "/api/login" && (r.origin.is_empty() || crate::actionapi::origin_ok(r.origin, r.host))
-                        && !auth().before_login(i, r.peer, http::login_key(r.body, &mut [0u8; 192]).as_bytes(), now_ms, rand16) {
+                        && !http::with_login_key(r.body, |key| auth().before_login(i, r.peer, key, now_ms, rand16)) {
                         unsafe { SIGNING_IN[i] = true };
                         return;
                     }
+                    if r.post && r.path == "/api/owner-key" {
+                        let c = crate::actionapi::Ctx { session: r.session, origin: r.origin, host: r.host, csrf: r.csrf, now_ms };
+                        if !crate::ownerapi::rotate_ready(i, &c, r.body, auth(), rand16()) {
+                            unsafe { SIGNING_IN[i] = true };
+                            return;
+                        }
+                    }
+                    let session = auth().session(r.session, now_ms).unwrap_or([0; 16]);
                     let resp = crate::access::serve(&r, st, auth(), now_ms, rand16, &mut scratch[..]);
                     let keep = r.keep_alive && served + 1 < http::KEEPALIVE_MAX && !matches!(resp.body, Body::Sse);
                     let consumed = r.consumed.min(got);
@@ -1131,7 +1154,7 @@ fn serve_conn<P: Pipe>(i: usize, s: &mut P, c: &mut Conn, st: &McState, now_ms: 
                         Body::Scratch(n) => Conn::Sending { hlen, hoff: 0, body: Src::Scratch(n), boff: 0, keep, carry, served },
                         Body::Sse => {
                             let _ = s.send(&head[..hlen]);
-                            Conn::Sse { last_change: u64::MAX, last_ping_ms: now_ms }
+                            Conn::Sse { last_change: u64::MAX, last_ping_ms: now_ms, session }
                         }
                     };
                 }
@@ -1161,22 +1184,23 @@ fn serve_conn<P: Pipe>(i: usize, s: &mut P, c: &mut Conn, st: &McState, now_ms: 
             }
             *c = Conn::Sending { hlen, hoff, body, boff, keep, carry, served };
         }
-        Conn::Sse { last_change, last_ping_ms } => {
+        Conn::Sse { last_change, last_ping_ms, session } => {
             // SSE is server→client only: a client FIN means the EventSource is gone. Without the
             // peer_closed() check a closed tab/reload held its slot (CloseWait) until the next 15 s ping
             // drew an RST — HTTPS has only TLS_N slots (mc-e2e "slots not recycled", 2026-11-08).
-            if !s.may_send() || s.peer_closed() {
+            // And it ends with its session (signed out, or the owner key was changed).
+            if !s.may_send() || s.peer_closed() || !auth().alive(&session, now_ms) {
                 s.close();
                 return;
             }
             if st.change != last_change && s.room() > 4096 {
                 let n = http::sse_update(st, &mut scratch[..8192]);
                 if n > 0 && s.send(&scratch[..n]) > 0 {
-                    *c = Conn::Sse { last_change: st.change, last_ping_ms: now_ms };
+                    *c = Conn::Sse { last_change: st.change, last_ping_ms: now_ms, session };
                 }
             } else if now_ms.saturating_sub(last_ping_ms) >= 15_000 {
                 let _ = s.send(http::SSE_PING);
-                *c = Conn::Sse { last_change, last_ping_ms: now_ms };
+                *c = Conn::Sse { last_change, last_ping_ms: now_ms, session };
             }
         }
     }
@@ -1530,12 +1554,12 @@ impl McNode {
             }
             unsafe { RXN[k] = 0 };
             if OWN_DOOR { let _ = s.listen(HTTPS_PORT); }
-            end_sign_in(i);
+            end_sign_in(i, unsafe { &mut (*core::ptr::addr_of_mut!(REQ))[i] });
             self.conns[i] = Conn::Reading { got: 0, since: 0, served: 0 };
             return;
         }
         if !self.tls_open[k] {
-            end_sign_in(i);
+            end_sign_in(i, unsafe { &mut (*core::ptr::addr_of_mut!(REQ))[i] });
             if s.state() != tcp::State::Established {
                 return;
             }

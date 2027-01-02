@@ -23,7 +23,7 @@ pub enum Map {
     Data,
     /// EL0 read-only, non-executable.
     DataRo,
-    /// A device-MMIO grant: Device-nGnRE, EL0 read-write, non-executable.
+    /// A device-MMIO grant: Device-nGnRE, EL0 reads only, non-executable. Its writes are `SYS_DEV_WRITE` / `SYS_DEV_FILL`.
     Dev,
 }
 
@@ -53,7 +53,7 @@ impl El0As {
                 Map::Code => m::map_user_code_in(self.root, va, pa),
                 Map::Data => m::map_user_data_in(self.root, va, pa),
                 Map::DataRo => m::map_user_data_ro_in(self.root, va, pa),
-                Map::Dev => m::map_user_device_in(self.root, va, pa),
+                Map::Dev => m::map_user_device_ro_in(self.root, va, pa),
             }
         }
         #[cfg(not(feature = "cm5"))]
@@ -63,7 +63,7 @@ impl El0As {
                 Map::Code => m.map_user_code_in(self.root, va, pa),
                 Map::Data => m.map_user_data_in(self.root, va, pa),
                 Map::DataRo => m.map_user_data_ro_in(self.root, va, pa),
-                Map::Dev => m.map_user_device_in(self.root, va, pa),
+                Map::Dev => m.map_user_device_ro_in(self.root, va, pa),
             }
         }
     }
@@ -134,6 +134,25 @@ fn el0_pa(ttbr0: u64, va: usize) -> Option<u64> {
         core::arch::asm!("msr ttbr0_el1, {}", "isb", in(reg) old, options(nostack));
     }
     (par & 1 == 0).then_some(par & 0x0000_FFFF_FFFF_F000)
+}
+
+/// The memory that the running excursion may read at `va` (its address space is in TTBR0 now). None = it may not, or a device is there:
+/// the kernel does not read a device's registers for a program.
+pub fn el0_reads(va: usize) -> Option<usize> {
+    let par: u64;
+    unsafe { core::arch::asm!("at s1e0r, {}", "isb", "mrs {}, par_el1", in(reg) va, out(reg) par, options(nostack)) };
+    (par & 1 == 0 && par >> 60 != 0).then_some((par & 0x0000_FFFF_FFFF_F000) as usize | va & 0xFFF)
+}
+
+impl El0As {
+    /// Whether the program in this address space could write at `va` itself.
+    pub fn writes(&self, va: usize) -> bool {
+        let par: u64;
+        set_ttbr0(self.ttbr0());
+        unsafe { core::arch::asm!("at s1e0w, {}", "isb", "mrs {}, par_el1", in(reg) va, out(reg) par, options(nostack)) };
+        set_ttbr0(kernel_ttbr0());
+        par & 1 == 0
+    }
 }
 
 /// `[P-el0-as]`: each registered server's probe VA is readable in its own address space, and in no other (not

@@ -22,6 +22,10 @@ const BASE: usize = BASE_CM5;
 const CTRL: usize = BASE + CTRL_OFF;
 const DEV: usize = BASE + DEV_OFF;
 const SYS_EXIT_USER: u64 = 6;
+const SYS_DEV_WRITE: u64 = 27; // abi::SYS_DEV_WRITE
+const SYS_DEV_FILL: u64 = 28; // abi::SYS_DEV_FILL
+const SYS_DEV_START: u64 = 29; // abi::SYS_DEV_START
+const SYS_DEV_SHAPE: u64 = 30; // abi::SYS_DEV_SHAPE
 
 fn rd32(off: usize) -> u32 {
     unsafe { read_volatile((CTRL + off) as *const u32) }
@@ -186,13 +190,56 @@ impl hal::sdio::Mmio for UMmio {
         unsafe { read_volatile((DEV + o) as *const u32) }
     }
     fn w8(&self, o: usize, v: u8) {
-        unsafe { write_volatile((DEV + o) as *mut u8, v) }
+        dev_write(o, 1, v as u64)
     }
     fn w16(&self, o: usize, v: u16) {
-        unsafe { write_volatile((DEV + o) as *mut u16, v) }
+        dev_write(o, 2, v as u64)
     }
     fn w32(&self, o: usize, v: u32) {
-        unsafe { write_volatile((DEV + o) as *mut u32, v) }
+        dev_write(o, 4, v as u64)
+    }
+    fn start(&self, arg: u32, cmd: u16) {
+        if unsafe { STREAM } {
+            dev_write(hal::sdio::INT_STATUS, 4, 0xFFFF_FFFF);
+            dev_write(hal::sdio::ARG1, 4, arg as u64);
+            return dev_write(hal::sdio::CMD_XFER + 2, 2, cmd as u64);
+        }
+        unsafe { core::arch::asm!("svc #0", in("x8") SYS_DEV_START, inlateout("x0") arg as u64 | (cmd as u64) << 32 => _, options(nostack)) };
+    }
+    fn shape(&self, block: u16, count: u16, mode: u16) {
+        if unsafe { STREAM } {
+            dev_write(hal::sdio::BLK_SIZE_CNT, 2, block as u64);
+            dev_write(hal::sdio::BLK_SIZE_CNT + 2, 2, count as u64);
+            return dev_write(hal::sdio::CMD_XFER, 2, mode as u64);
+        }
+        unsafe { core::arch::asm!("svc #0", in("x8") SYS_DEV_SHAPE, inlateout("x0") block as u64 | (count as u64) << 16 | (mode as u64) << 32 => _, options(nostack)) };
+    }
+    fn fill(&self, data: &[u8]) {
+        if unsafe { STREAM } {
+            for w in data.chunks(4) {
+                let mut b = [0u8; 4];
+                b[..w.len()].copy_from_slice(w);
+                self.w32(hal::sdio::BUF_DATA, u32::from_le_bytes(b));
+            }
+            return;
+        }
+        for part in data.chunks(512) {
+            unsafe { core::arch::asm!("svc #0", in("x8") SYS_DEV_FILL, inlateout("x0") part.as_ptr() => _, in("x1") part.len(), options(nostack)) };
+        }
+    }
+}
+/// The register page is read-only here. A write is a call of the kernel, which checks it; a refused one ends this server. Only
+/// the stream on a worker core (bench) has the page for itself.
+fn dev_write(o: usize, width: usize, v: u64) {
+    unsafe {
+        if STREAM {
+            return match width {
+                1 => write_volatile((DEV + o) as *mut u8, v as u8),
+                2 => write_volatile((DEV + o) as *mut u16, v as u16),
+                _ => write_volatile((DEV + o) as *mut u32, v as u32),
+            };
+        }
+        core::arch::asm!("svc #0", in("x8") SYS_DEV_WRITE, inlateout("x0") (o | width << 16) as u64 => _, in("x1") v, options(nostack));
     }
 }
 static mut BUS: hal::sdio::Bus<UMmio> = hal::sdio::Bus::new(UMmio);
@@ -342,20 +389,6 @@ fn bp_reg() -> ! {
         REG_BP_R32 => (true, bus.bp_r32(addr)),
         REG_BP_W32 => (bus.bp_w32(addr, val), 0),
         REG_CMD => bus.cmd((val & 0xffff) as u16, addr, (val >> 16) as u16, f & 1 != 0, f & 2 != 0).map_or((false, 0), |r| (true, r)),
-        // 4e-3b: host-controller registers (width / alignment / window checked by the decoder)
-        REG_HOST_R => (true, match f {
-            1 => UMmio.r8(addr as usize) as u32,
-            2 => UMmio.r16(addr as usize) as u32,
-            _ => UMmio.r32(addr as usize),
-        }),
-        REG_HOST_W => {
-            match f {
-                1 => UMmio.w8(addr as usize, val as u8),
-                2 => UMmio.w16(addr as usize, val as u16),
-                _ => UMmio.w32(addr as usize, val),
-            }
-            (true, 0)
-        }
         _ => (bus.set_backplane_window(addr), 0),
     };
     let mut o = [0u8; 8];
@@ -458,6 +491,21 @@ fn dispatch() -> ! {
         // S4 bench injection: arm a stuck CMD53 (one shot — this incarnation dies of it)
         CMD_INJECT_CMD53_STALL => unsafe {
             (*core::ptr::addr_of_mut!(BUS)).stall_next_cmd53 = true;
+            exit(ST_OK, 0)
+        },
+        // one write to the device page: 0 = through the kernel, 1 = directly (must fault), 2 = bytes into the data port,
+        // 3 = the same bytes from this server's own memory, 4 = start a command, 5 = what a data command moves
+        CMD_SELFTEST_DEV => unsafe {
+            let b = input();
+            if b.len() != 24 {
+                exit(ST_BAD_CMD, 0)
+            }
+            let w = |i: usize| u64::from_le_bytes(core::array::from_fn(|k| b[i * 8 + k]));
+            match w(0) {
+                1 => write_volatile((DEV + w(1) as usize) as *mut u32, w(2) as u32),
+                3 => hal::sdio::Mmio::fill(&UMmio, &b[16..16 + (w(1) as usize).min(8)]),
+                k => core::arch::asm!("svc #0", in("x8") match k { 0 => SYS_DEV_WRITE, 2 => SYS_DEV_FILL, 4 => SYS_DEV_START, _ => SYS_DEV_SHAPE }, inlateout("x0") w(1) => _, in("x1") w(2), options(nostack)),
+            }
             exit(ST_OK, 0)
         },
         CMD_SELFTEST_SPIN => loop {

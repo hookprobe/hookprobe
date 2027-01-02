@@ -511,7 +511,7 @@ pub struct OwnerOp<'a> {
 impl OwnerOp<'_> {
     /// Re-authenticate, then verify the envelope binds exactly (`arg`, `generation`, SHA-256(`body`)).
     fn admit(&mut self, arg: u64, generation: u64, body: &[u8]) -> Result<(), &'static str> {
-        if !self.auth.reauth(self.token, self.now_ms) {
+        if !self.auth.reauth(self.tag, self.token, self.now_ms) {
             return Err("re-authentication failed");
         }
         let d = boot_abi::sha256::digest(body);

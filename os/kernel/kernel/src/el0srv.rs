@@ -18,6 +18,7 @@ pub use imp::*;
 
 #[cfg(feature = "mctls")]
 mod imp {
+    use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
     use hal::el0ring::{self as ring, RingMem};
     use hal::wifisrvabi::*;
 
@@ -154,6 +155,75 @@ mod imp {
         Backoff,
     }
 
+    /// The device page of the server whose excursion runs now; 0 = none.
+    static DEV_NOW: AtomicUsize = AtomicUsize::new(0);
+    /// Its address space, as it is in TTBR0 while it runs.
+    static DEV_AS: AtomicU64 = AtomicU64::new(0);
+    /// The call that was refused last, for the log: number (0 = none), x0, x1.
+    static REFUSED: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+    /// A call of the running excursion that writes to its device. None = not such a call, or the running program has no
+    /// device; Some(false) = a write it may not make (the caller ends it as a fault, and the server starts again).
+    pub fn dev_call(num: u64, a0: u64, a1: u64) -> Option<bool> {
+        let dev = DEV_NOW.load(Ordering::Relaxed);
+        if dev == 0 || !(abi::SYS_DEV_WRITE..=abi::SYS_DEV_SHAPE).contains(&num) {
+            return None;
+        }
+        let space: u64;
+        unsafe { core::arch::asm!("mrs {}, ttbr0_el1", out(reg) space, options(nomem, nostack)) };
+        if space != DEV_AS.load(Ordering::Relaxed) {
+            return None;
+        }
+        let ok = dev_do(dev, num, a0, a1);
+        if !ok {
+            for (to, v) in REFUSED.iter().zip([num, a0, a1]) {
+                to.store(v, Ordering::Relaxed);
+            }
+        }
+        Some(ok)
+    }
+    fn dev_do(dev: usize, num: u64, a0: u64, a1: u64) -> bool {
+        use core::ptr::{read_volatile, write_volatile};
+        let put = |off: usize, width: usize, v: u64| {
+            hal::sdio::el0_may_write(off, width, v) && {
+                unsafe {
+                    match width {
+                        1 => write_volatile((dev + off) as *mut u8, v as u8),
+                        2 => write_volatile((dev + off) as *mut u16, v as u16),
+                        _ => write_volatile((dev + off) as *mut u32, v as u32),
+                    }
+                }
+                true
+            }
+        };
+        // all of them or none: a refused call leaves the page as it was
+        let all = |w: [(usize, usize, u64); 3]| w.iter().all(|&(off, width, v)| hal::sdio::el0_may_write(off, width, v)) && w.iter().all(|&(off, width, v)| put(off, width, v));
+        match num {
+            abi::SYS_DEV_WRITE => return put((a0 & 0xFFFF) as usize, (a0 >> 16) as usize, a1),
+            abi::SYS_DEV_START => return all([(hal::sdio::INT_STATUS, 4, 0xFFFF_FFFF), (hal::sdio::ARG1, 4, a0 & 0xFFFF_FFFF), (hal::sdio::CMD_XFER + 2, 2, a0 >> 32)]),
+            abi::SYS_DEV_SHAPE => return all([(hal::sdio::BLK_SIZE_CNT, 2, a0 & 0xFFFF), (hal::sdio::BLK_SIZE_CNT + 2, 2, a0 >> 16 & 0xFFFF), (hal::sdio::CMD_XFER, 2, a0 >> 32)]),
+            _ => {}
+        }
+        let (va, n) = (a0 as usize, a1 as usize);
+        if n == 0 || n > 512 || va.checked_add(n).is_none() {
+            return false;
+        }
+        // its own bytes: each page as IT may read it (at most two), through the kernel's own mapping
+        let first = (0x1000 - (va & 0xFFF)).min(n);
+        let (Some(p), Some(q)) = (crate::el0as::el0_reads(va), if first < n { crate::el0as::el0_reads(va + first) } else { Some(0) }) else {
+            return false;
+        };
+        let at = |i: usize| if i < first { p + i } else { q + i - first };
+        for i in (0..n).step_by(4) {
+            let w = if (i + 4 <= first || i >= first && i + 4 <= n) && at(i) % 4 == 0 {
+                unsafe { read_volatile(at(i) as *const u32) }
+            } else {
+                u32::from_le_bytes(core::array::from_fn(|k| if i + k < n { unsafe { read_volatile(at(i + k) as *const u8) } } else { 0 }))
+            };
+            unsafe { write_volatile((dev + hal::sdio::BUF_DATA) as *mut u32, w) };
+        }
+        true
+    }
+
     /// `Server::dma_watch`: the check (before = false, after = true; -> still off?) and the turn-off.
     pub type DmaWatch = (fn(bool) -> bool, fn());
 
@@ -202,6 +272,8 @@ mod imp {
         /// The DMA check around each call of a server that holds a DMA-capable device it must drive by PIO:
         /// (before = false / after = true -> still off?, turn it off). None = no such device.
         pub dma_watch: Option<DmaWatch>,
+        /// The device page (physical) that this server's `SYS_DEV_WRITE` goes to; 0 = it has none.
+        dev: usize,
         pages: Pages,
         /// M3.5c: the worker core this server runs on as a stream (None = excursions on core 0).
         #[cfg(feature = "el0stream")]
@@ -245,7 +317,8 @@ mod imp {
         Code,
         Data,
         DataRo,
-        /// A real MMIO grant (step 4: the SDHCI register page): Device-nGnRE, EL0 RW, never executable.
+        /// A real MMIO grant (step 4: the SDHCI register page): Device-nGnRE, EL0 reads, never executable. A worker core's
+        /// stream (bench) still writes it itself.
         Dev,
         /// Step 2's fake device: a RAM page, mapped as data.
         FakeDev,
@@ -310,7 +383,7 @@ mod imp {
             budget_us: WPA_BUDGET_US }, Grant::None)
     }
 
-    fn load_spec(sp: &Spec, grant: Grant) -> Result<Server, &'static str> {
+    #[optimize(size)] fn load_spec(sp: &Spec, grant: Grant) -> Result<Server, &'static str> {
         const BASE: usize = 0; // shadow the el0-wifi constant: every address below comes from the spec
         let _ = BASE;
         let base = sp.base;
@@ -347,6 +420,7 @@ mod imp {
             cid: hal::superv::component_id(sp.name),
             on_fault: None,
             dma_watch: None,
+            dev: match grant { Grant::None => 0, Grant::Fake(d) | Grant::Mmio(d) => d },
             pages: Pages { list: [(0, 0, Kind::Data); PAGES_MAX], n: 0, over: false },
             #[cfg(feature = "el0stream")]
             stream: None,
@@ -413,6 +487,9 @@ mod imp {
                 if !mapr(&aspace, &mut pages, base + DEV_OFF, d, Kind::Dev) {
                     return Err("map device refused");
                 }
+                if aspace.writes(base + DEV_OFF) {
+                    return Err("the device page is writable for it");
+                }
             }
         }
         for (off, r) in [(RX_OFF, &mut s.rx), (TX_OFF, &mut s.tx)].into_iter().filter(|_| sp.rings) {
@@ -452,6 +529,19 @@ mod imp {
         fn r32(&self, off: usize) -> u32 {
             unsafe { core::ptr::read_volatile((self.ctrl + off) as *const u32) }
         }
+        fn excursion(&self) -> crate::Excursion {
+            DEV_AS.store(self.aspace.ttbr0(), Ordering::Relaxed);
+            DEV_NOW.store(self.dev, Ordering::Relaxed);
+            let how = crate::el0as::excursion(&self.aspace, self.entry, self.sp_top, self.budget_us);
+            DEV_NOW.store(0, Ordering::Relaxed);
+            if REFUSED[0].load(Ordering::Relaxed) != 0 {
+                let [num, a0, a1] = [0, 1, 2].map(|i| REFUSED[i].swap(0, Ordering::Relaxed));
+                if self.faults < 40 {
+                    arch_aarch64::_print(format_args!(" [EL0SRV] {} ended: the kernel refused its device call {} ({:#x}, {:#x})\n", self.name, num, a0, a1));
+                }
+            }
+            how
+        }
         /// One command: a bounded excursion; a fault or overrun resets the server and starts the backoff.
         pub fn call(&mut self, cmd: u32) -> Call {
             let t = now_ms();
@@ -477,10 +567,10 @@ mod imp {
             let how = if self.stream.is_some() {
                 self.remote()
             } else {
-                crate::el0as::excursion(&self.aspace, self.entry, self.sp_top, self.budget_us)
+                self.excursion()
             };
             #[cfg(not(feature = "el0stream"))]
-            let how = crate::el0as::excursion(&self.aspace, self.entry, self.sp_top, self.budget_us);
+            let how = self.excursion();
             crate::superv::cpu_charge(self.cid, t0); // H5
             let quiet = watch.is_none_or(|(check, _)| check(true));
             let st = if how == crate::Excursion::Exited && quiet { self.r32(H_STATUS) } else { ST_PANIC };
@@ -524,7 +614,9 @@ mod imp {
                         Kind::Code => El0Kind::Text,
                         Kind::DataRo => El0Kind::Rodata,
                         Kind::Data | Kind::FakeDev => El0Kind::Data,
-                        Kind::Dev => El0Kind::Device,
+                        // a worker maps it writable: only for the bench (`wifi-core`), never in a product
+                        Kind::Dev if cfg!(any(feature = "wifi-core", not(feature = "cm5"))) => El0Kind::Device,
+                        Kind::Dev => return false,
                     };
                     grant_el0(idx, va as u64, pa as u64, 0x1000, kind).is_ok()
                 })
@@ -997,6 +1089,100 @@ mod imp {
         arch_aarch64::_print(format_args!(
             " [P-el0srv-split] {} — ADR 0065 step 4g S1: bus server el0-wifi + WPA security server el0-wpa, supervised apart: both load + answer={} el0-wpa persistent state written={} its own fault resets it={} and the restarted server still holds the state={} a BUS fault leaves el0-wpa's restarts / faults / state untouched={} key-transfer page: el0-wpa writes={} el0-wifi reads={} el0-wifi cannot write (faults, page intact)={} a full wipe zeroes the state={} separate address spaces={} S3c: the bus server installs only the record asked for (other station refused, right one written, empty slot refused)={}\n",
             if pass { "PASS" } else { "FAIL" }, init, bumped, own_fault, kept, untouched, put, peek, ro, wiped, spaces, install
+        ));
+        pass
+    }
+
+    /// `[P-el0srv-regs]` (QEMU) — the device page as on the CM5: the server reads it and cannot write it. Its writes go through
+    /// the kernel, which passes what the bus needs and nothing else: no DMA address, no DMA bit, no clock, power or full
+    /// reset. A refused write ends the server and leaves the page as it was.
+    #[cfg(not(feature = "cm5"))]
+    pub fn regs_selftest() -> bool {
+        let dev = alloc();
+        zero(dev);
+        let Ok(mut s) = load(Grant::Mmio(dev)) else {
+            arch_aarch64::_print(format_args!(" [P-el0srv-regs] FAIL — the server did not load\n"));
+            return false;
+        };
+        let saved = crate::superv::swap(hal::superv::Journal::new()); // faults on purpose: not in the real journal
+        let reg = |o: usize| unsafe { core::ptr::read_volatile((dev + o) as *const u32) };
+        let set = |o: usize, v: u32| unsafe { core::ptr::write_volatile((dev + o) as *mut u32, v) };
+        let sum = || (0..0x400).fold(0u32, |a, i| a.rotate_left(5) ^ reg(i * 4));
+        // no answer yet = it waits after a fault; ask again
+        let ask = |s: &mut Server, k: u64, a: u64, b: u64| {
+            let mut i = [0u8; 24];
+            for (d, v) in i.chunks_mut(8).zip([k, a, b]) {
+                d.copy_from_slice(&v.to_le_bytes());
+            }
+            let t = now_ms();
+            loop {
+                match s.call_lean(CMD_SELFTEST_DEV, &i, &mut []).0 {
+                    Call::Backoff if now_ms() < t + 5_000 => {}
+                    c => return matches!(c, Call::Done(ST_OK, ..)),
+                }
+            }
+        };
+        let w = |off: u64, width: u64| off | width << 16;
+        let passed = ask(&mut s, 0, w(0x08, 4), 0x1234_5678) && reg(0x08) == 0x1234_5678
+            && ask(&mut s, 0, w(0x0C, 2), 0x32) && ask(&mut s, 0, w(0x0E, 2), 0x353A) && reg(0x0C) == 0x353A_0032
+            && ask(&mut s, 0, w(0x04, 2), 512) && ask(&mut s, 0, w(0x06, 2), 3) && reg(0x04) == 0x0003_0200
+            && ask(&mut s, 0, w(0x34, 4), 0x1FF) && ask(&mut s, 0, w(0x2F, 1), 6) && reg(0x2C) == 0x0600_0000
+            && ask(&mut s, 4, 0xABCD_0001 | 0x341A << 32, 0) && reg(0x08) == 0xABCD_0001 && reg(0x30) == u32::MAX && reg(0x0C) == 0x341A_0032
+            && ask(&mut s, 5, 64 | 7 << 16 | 0x22 << 32, 0) && reg(0x04) == 0x0007_0040 && reg(0x0C) == 0x341A_0022
+            && s.faults == 0;
+        // its own bytes into the data port, the last word filled up
+        let filled = ask(&mut s, 3, 4, 0x4433_2211) && reg(0x20) == 0x4433_2211 && ask(&mut s, 3, 7, 0xFF77_6655_4433_2211) && reg(0x20) == 0x0077_6655;
+        // and some that lie across two pages
+        let two = s.rx.frames;
+        unsafe {
+            core::ptr::write_volatile((two[0] + 0xFFC) as *mut u32, 0x0403_0201);
+            core::ptr::write_volatile(two[1] as *mut u32, 0x0807_0605);
+        }
+        let filled = filled && ask(&mut s, 2, (BASE + RX_OFF + 0xFFE) as u64, 4) && reg(0x20) == 0x0605_0403;
+        unsafe {
+            core::ptr::write_volatile((two[0] + 0xFFC) as *mut u32, 0);
+            core::ptr::write_volatile(two[1] as *mut u32, 0);
+        }
+        set(0x58, 0xAAAA_0000);
+        let _ = ask(&mut s, 0, w(0x08, 4), 0x1234_5678); // as after each refusal below
+        let (before, f0, r0) = (sum(), s.faults, s.restarts);
+        let no: [(u64, u64, u64); 25] = [
+            (2, BASE as u64 + CTRL_OFF as u64, 0), (2, (BASE + DEV_OFF + 0x24) as u64, 4), (2, (BASE + DEV_OFF + 0xE00) as u64, 4), (2, (BASE + DEV_OFF - 2) as u64, 4), // nothing; the device's own page; half of it there
+            (4, 0x1_341A << 32, 0), (5, 64 | 7 << 16 | 0x23 << 32, 0), (5, 0x7040, 0), // a command too wide, the DMA bit, the DMA boundary
+            (1, 0x08, 1), // not through the kernel
+            (0, w(0x00, 4), 0x8000), (0, w(0x58, 4), 0x8000), (0, w(0x5C, 4), 0), // DMA addresses
+            (0, w(0x0C, 2), 0x33), (0, w(0x0C, 2), 0x36), (0, w(0x0C, 4), 0x353A_0032), (0, w(0x04, 2), 0x7200), // the DMA bit, auto command, both halves, DMA boundary
+            (0, w(0x28, 1), 0x18), (0, w(0x29, 1), 0), (0, w(0x2C, 2), 0), (0, w(0x2F, 1), 1), (0, w(0x38, 4), 1), // DMA kind, power, clock, full reset, interrupt line
+            (0, w(0x08, 8), 1), (0, w(0x1008, 4), 1), // width, beside the page
+            (2, dev as u64, 4), (2, BASE as u64 + CTRL_OFF as u64, 513), (2, u64::MAX - 1, 4), // bytes it may not read, too many, past the end
+        ];
+        let (mut stopped, mut first) = (0, None);
+        for (i, (k, a, b)) in no.into_iter().enumerate() {
+            let (ok, r) = (ask(&mut s, k, a, b), s.restarts);
+            if !ok && sum() == before && s.faults == f0 + i as u64 + 1 && r == r0 + i as u64 + 1 {
+                stopped += 1;
+            } else {
+                first = first.or(Some(i));
+            }
+            let _ = ask(&mut s, 0, w(0x08, 4), 0x1234_5678); // a good call: the next wait is the short one again
+        }
+        let _ = crate::superv::swap(saved);
+        // outside its excursion nobody has these calls
+        let mut nobody = dev_call(abi::SYS_DEV_WRITE, w(0x08, 4), 1).is_none();
+        // nor has another address space while the device's server is the one that runs
+        DEV_AS.store(s.aspace.ttbr0(), Ordering::Relaxed);
+        DEV_NOW.store(dev, Ordering::Relaxed);
+        nobody &= dev_call(abi::SYS_DEV_WRITE, w(0x08, 4), 1).is_none();
+        DEV_NOW.store(0, Ordering::Relaxed);
+        // a second server of the same kind, without a device
+        nobody &= load(Grant::None).is_ok_and(|mut other| {
+            let _ = ask(&mut other, 0, w(0x08, 4), 1);
+            sum() == before
+        });
+        let pass = passed && filled && stopped == no.len() && nobody;
+        arch_aarch64::_print(format_args!(
+            " [P-el0srv-regs] {} — the Wi-Fi server reads its device page and cannot write it; what the bus writes passes through the kernel={} its own bytes into the data port={} refused, the server ends and the page stays as it was: {} of {} (first that did not: {:?}) nobody else has the calls={}\n",
+            if pass { "PASS" } else { "FAIL" }, passed, filled, stopped, no.len(), first, nobody
         ));
         pass
     }
@@ -2517,6 +2703,19 @@ pub mod keyer {
                 Some(Call::Done(ST_OK, ..)) => "armed: the bus server's next CMD53 read stalls",
                 _ => return Err("bus server unavailable"),
             },
+            // the server writes a register of its controller itself ("bus-write"), or asks for a DMA address ("bus-dma"): both end it
+            "bus-write" | "bus-dma" => {
+                let mut i = [0u8; 24];
+                let (k, place) = if kind == "bus-write" { (1u64, 0x08u64) } else { (0, 0x58 | 4 << 16) };
+                for (to, v) in i.chunks_mut(8).zip([k, place, 0]) {
+                    to.copy_from_slice(&v.to_le_bytes());
+                }
+                match bus_srv().map(|s| s.call_lean(CMD_SELFTEST_DEV, &i, &mut []).0) {
+                    Some(Call::Fault) => "refused: the bus server ended (restart pending)",
+                    Some(Call::Done(..)) => return Err("NOT refused"),
+                    _ => return Err("bus server unavailable"),
+                }
+            }
             "bus-fault" => match bus_srv().map(|s| s.call_lean(CMD_SELFTEST_FAULT, &[], &mut []).0) {
                 Some(Call::Fault) => "the bus server faulted (restart pending)",
                 _ => return Err("bus server unavailable"),

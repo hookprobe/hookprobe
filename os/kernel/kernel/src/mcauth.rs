@@ -94,18 +94,8 @@ pub fn load_owner<D: hal::BlockDev>(dev: &D) -> Option<Owner> {
     }
     let (lba, _n) = crate::fat::locate_contiguous(dev, p1, OWNER_8_3)?;
     dev.read_block(lba, &mut sec).ok()?;
-    set_owner_file_hash(boot_abi::sha256::digest(&sec[..OWNER_FILE_LEN]));
+    crate::ownerjournal::set_owner_file_hash(boot_abi::sha256::digest(&sec[..OWNER_FILE_LEN]));
     parse_owner(&sec[..OWNER_FILE_LEN])
-}
-
-/// sha256 of the OWNER.TXT this boot read (G28: a journal owner-key rotation applies only while OWNER.TXT is
-/// still the file it replaced — re-flashing a new OWNER.TXT is the physical-access recovery and must win).
-static mut OWNER_FILE_HASH: [u8; 32] = [0; 32];
-pub fn set_owner_file_hash(h: [u8; 32]) {
-    unsafe { *core::ptr::addr_of_mut!(OWNER_FILE_HASH) = h };
-}
-pub fn owner_file_hash() -> [u8; 32] {
-    unsafe { *core::ptr::addr_of!(OWNER_FILE_HASH) }
 }
 
 /// `sha256(salt ‖ token)`.
@@ -151,6 +141,16 @@ pub fn set_device_secret(srk: &[u8; 32]) {
     unsafe { *core::ptr::addr_of_mut!(BIND) = Some(k) };
 }
 
+/// Self-tests: another device secret (or none); gives the one before.
+pub fn swap_device_secret(k: Option<[u8; 32]>) -> Option<[u8; 32]> {
+    unsafe { core::mem::replace(&mut *core::ptr::addr_of_mut!(BIND), k) }
+}
+
+/// This device can store a key in the stretched, bound form.
+pub fn bind_ready() -> bool {
+    unsafe { (*core::ptr::addr_of!(BIND)).is_some() }
+}
+
 /// One slice of stretching, and the pause after it: ten times the slice, so at most a tenth of core 0.
 const SLICE_US: u64 = 500;
 const PAUSE: u64 = 9;
@@ -159,7 +159,15 @@ const PAUSE: u64 = 9;
 struct Job {
     tag: [u8; 32],
     st: hal::stretch::Stretch,
-    next: u64,
+}
+
+/// A NEW owner key being stretched for connection `who`. `v`: the finished verifier, bound to this device.
+struct Store {
+    who: usize,
+    seen: u64,
+    salt: [u8; 16],
+    st: hal::stretch::Stretch,
+    v: Option<[u8; 32]>,
 }
 
 /// A connection whose sign-in waits to be judged. The first of the queue is the one being worked on.
@@ -178,8 +186,9 @@ const WAIT_GONE_MS: u64 = 5_000;
 pub struct Auth {
     owner: Option<Owner>,
     sessions: [([u8; 16], u64); MAX_SESSIONS],
-    fails: u32,
-    fail_window_start: u64,
+    /// Wrong keys at a check on a signed-in session: (count, start of the window) for each session, and the last for a
+    /// request that names none. So wrong keys close only the session they came from.
+    fails: [(u32, u64); MAX_SESSIONS + 1],
     /// Per-source login failures: (IPv4, failures in the window, window start). A source that keeps
     /// guessing throttles only itself; `GLOBAL_LOGIN_FAILS` bounds the wrong keys of all sources together.
     src: [(u32, u32, u64); SRC_SLOTS],
@@ -190,6 +199,9 @@ pub struct Auth {
     boot_key: Option<[u8; 32]>,
     fast: Option<[u8; 32]>,
     job: Option<Job>,
+    store: Option<Store>,
+    /// No slice before this tick: the pause holds for all stretching together.
+    next: u64,
     /// (which key, its stretched form, when it was ready)
     done: Option<([u8; 32], [u8; 32], u64)>,
     queue: [Option<Wait>; WAITS],
@@ -205,7 +217,15 @@ const GLOBAL_LOGIN_FAILS: u32 = 60;
 
 impl Auth {
     pub const fn new(owner: Option<Owner>) -> Self {
-        Auth { owner, sessions: [([0; 16], 0); MAX_SESSIONS], fails: 0, fail_window_start: 0, src: [(0, 0, 0); SRC_SLOTS], login_fails: 0, login_window_start: 0, boot_key: None, fast: None, job: None, done: None, queue: [None; WAITS] }
+        Auth { owner, sessions: [([0; 16], 0); MAX_SESSIONS], fails: [(0, 0); MAX_SESSIONS + 1], src: [(0, 0, 0); SRC_SLOTS], login_fails: 0, login_window_start: 0, boot_key: None, fast: None, job: None, store: None, next: 0, done: None, queue: [None; WAITS] }
+    }
+
+    /// Another owner (or none) from now on: every session ends, and what was being worked on is wiped.
+    pub fn replace(&mut self, owner: Option<Owner>) {
+        self.drop_job();
+        self.drop_store();
+        self.wipe_done();
+        *self = Auth::new(owner);
     }
 
     pub fn claimed(&self) -> bool {
@@ -255,13 +275,17 @@ impl Auth {
             };
             let s = self.source(ip, now_ms);
             self.src[s].1 += 1;
-            self.job = Some(Job { tag, st, next: 0 });
+            self.job = Some(Job { tag, st });
         }
         false
     }
 
     /// Connection `who` waits: for its turn, or for the result.
     pub fn busy_for(&mut self, who: usize, now_ms: u64) -> bool {
+        if let Some(s) = self.store.as_mut().filter(|s| s.who == who) {
+            s.seen = now_ms;
+            return s.v.is_none();
+        }
         let Some(k) = self.queue.iter().position(|w| w.is_some_and(|w| w.who == who)) else { return false };
         if let Some(w) = self.queue[k].as_mut() {
             w.seen = now_ms;
@@ -271,6 +295,9 @@ impl Auth {
 
     /// Connection `who` is gone, or does not wait any more. The work for it ends.
     pub fn leave(&mut self, who: usize) {
+        if self.store.as_ref().is_some_and(|s| s.who == who) {
+            self.drop_store();
+        }
         let Some(k) = self.queue.iter().position(|w| w.is_some_and(|w| w.who == who)) else { return };
         self.queue.copy_within(k + 1.., k);
         self.queue[WAITS - 1] = None;
@@ -288,28 +315,85 @@ impl Auth {
         if self.done.as_ref().is_some_and(|d| now_ms.saturating_sub(d.2) > WAIT_GONE_MS) {
             self.wipe_done(); // nobody came for it
         }
-        let Some(j) = self.job.as_mut() else { return };
+        if self.store.as_ref().is_some_and(|s| now_ms.saturating_sub(s.seen) > WAIT_GONE_MS) {
+            self.drop_store();
+        }
         let (t0, hz) = arch_aarch64::sha256hw::ticks();
-        if t0 < j.next {
+        if t0 < self.next {
             return;
         }
+        // a new key goes first: its owner is signed in and proved the old one
+        let new = self.store.as_ref().is_some_and(|s| s.v.is_none());
+        let st = match (self.store.as_mut(), self.job.as_mut()) {
+            (Some(s), _) if new => &mut s.st,
+            (_, Some(j)) => &mut j.st,
+            _ => return,
+        };
         let slice = hz * SLICE_US / 1_000_000;
         let r = with_block(|f| loop {
-            let r = j.st.run(32, f);
+            let r = st.run(32, f);
             if r.is_some() || arch_aarch64::sha256hw::ticks().0.wrapping_sub(t0) >= slice {
                 return r;
             }
         });
         let t1 = arch_aarch64::sha256hw::ticks().0;
-        j.next = t1 + (t1 - t0) * PAUSE;
-        if let Some(v) = r {
-            let tag = j.tag;
+        self.next = t1 + (t1 - t0) * PAUSE;
+        let Some(mut v) = r else { return };
+        if new {
+            let bound = unsafe { &*core::ptr::addr_of!(BIND) }.map(|k| boot_abi::kdf::hmac_sha256(&k, &v));
+            hal::wpaauth::wipe(&mut v);
+            match (self.store.as_mut(), bound) {
+                (Some(s), Some(b)) => {
+                    s.st.wipe();
+                    s.v = Some(b);
+                }
+                _ => self.drop_store(),
+            }
+        } else if let Some(tag) = self.job.as_ref().map(|j| j.tag) {
             self.wipe_done();
             self.done = Some((tag, v, now_ms));
             if let Some(w) = self.queue[0] {
                 self.leave(w.who); // its turn is over; the next one starts when it asks
             }
         }
+    }
+
+    /// Begin to stretch the new owner key of connection `who`. False: not now (another change runs, no device secret, or a
+    /// key no device takes); nothing was begun.
+    #[optimize(size)]
+    pub fn store_begin(&mut self, who: usize, key: &[u8], salt: [u8; 16], now_ms: u64) -> bool {
+        if self.store.is_some() || !bind_ready() {
+            return false;
+        }
+        let Some(st) = with_block(|f| hal::stretch::Stretch::start(key, &salt, hal::stretch::ITER_NEW, f)) else { return false };
+        self.store = Some(Store { who, seen: now_ms, salt, st, v: None });
+        true
+    }
+
+    /// The finished verifier for connection `who`, once: the owner this device has from now on.
+    pub fn store_take(&mut self, who: usize) -> Option<Owner> {
+        let s = self.store.as_ref().filter(|s| s.who == who)?;
+        let o = s.v.map(|verifier| Owner { salt: s.salt, verifier, iterations: hal::stretch::ITER_NEW, bound: true });
+        self.drop_store();
+        o
+    }
+
+    /// Self-tests: run the stretching that waits to its end, without the pauses. Gives the number of slices.
+    pub fn finish(&mut self, now_ms: u64) -> u32 {
+        let mut slices = 0;
+        while self.job.is_some() || self.store.as_ref().is_some_and(|s| s.v.is_none()) {
+            self.next = 0;
+            self.stretch_step(now_ms);
+            slices += 1;
+        }
+        slices
+    }
+
+    fn drop_store(&mut self) {
+        if let Some(s) = self.store.as_mut() {
+            s.st.wipe();
+        }
+        self.store = None;
     }
 
     /// The result for exactly this key is there.
@@ -423,25 +507,37 @@ impl Auth {
             .find(|&i| self.sessions[i].1 <= now_ms)
             .unwrap_or_else(|| (0..MAX_SESSIONS).min_by_key(|&i| self.sessions[i].1).unwrap_or(0));
         self.sessions[slot] = (id, now_ms + SESSION_TTL_MS);
+        self.fails[slot] = (0, now_ms);
         Ok(id)
     }
 
-    /// ADR 0053: re-check the owner key for a high-impact action (no new session; shares the login
-    /// throttle so it cannot be used to guess the key faster).
-    pub fn reauth(&mut self, token: &[u8], now_ms: u64) -> bool {
+    /// ADR 0053: re-check the owner key for a high-impact action of the session with this tag (`session_tag`). No new session.
+    /// Five wrong keys in a minute close it for that session, for the right key too.
+    pub fn reauth(&mut self, tag: [u8; 4], token: &[u8], now_ms: u64) -> bool {
         let Some(owner) = self.owner else { return false };
-        if now_ms.saturating_sub(self.fail_window_start) >= FAIL_WINDOW_MS {
-            self.fail_window_start = now_ms;
-            self.fails = 0;
+        let i = self.sessions.iter().position(|(s, exp)| *exp > now_ms && {
+            let mut hex = [0u8; 32];
+            session_hex(s, &mut hex);
+            session_tag(core::str::from_utf8(&hex).ok()) == tag
+        });
+        let i = i.unwrap_or(MAX_SESSIONS);
+        if now_ms.saturating_sub(self.fails[i].1) >= FAIL_WINDOW_MS {
+            self.fails[i] = (0, now_ms);
         }
-        if self.fails >= MAX_FAILS_PER_WINDOW {
+        if self.fails[i].0 >= MAX_FAILS_PER_WINDOW {
             return false;
         }
         // (a session exists only after a sign-in, so the fast check exists too; without it the answer is no)
         let ok = self.right(&owner, token).unwrap_or(false);
-        if !ok {
-            self.fails += 1;
-        }
+        self.fails[i].0 += !ok as u32;
+        ok
+    }
+
+    /// The same for the `owner_key` of a form. What is decoded for it is wiped.
+    pub fn reauth_form(&mut self, session: Option<&str>, body: &[u8], now_ms: u64) -> bool {
+        let mut b = [0u8; 192];
+        let ok = self.reauth(session_tag(session), crate::httpreq::form_get(body, "owner_key", &mut b).unwrap_or("").trim().as_bytes(), now_ms);
+        hal::wpaauth::wipe(&mut b);
         ok
     }
 
@@ -468,8 +564,14 @@ impl Auth {
 
     /// Is `cookie_hex` (the `hq_session` cookie value) a live session?
     pub fn check(&self, cookie_hex: Option<&str>, now_ms: u64) -> bool {
-        let Some(id) = cookie_hex.and_then(|c| unhex::<16>(c.as_bytes())) else { return false };
-        self.sessions.iter().any(|(s, exp)| *exp > now_ms && ct_eq(s, &id))
+        self.session(cookie_hex, now_ms).is_some()
+    }
+    /// The live session of this cookie, for a stream that outlasts its request (`alive`).
+    pub fn session(&self, cookie_hex: Option<&str>, now_ms: u64) -> Option<[u8; 16]> {
+        cookie_hex.and_then(|c| unhex::<16>(c.as_bytes())).filter(|id| self.alive(id, now_ms))
+    }
+    pub fn alive(&self, id: &[u8; 16], now_ms: u64) -> bool {
+        self.sessions.iter().any(|(s, exp)| *exp > now_ms && ct_eq(s, id))
     }
 }
 
@@ -494,26 +596,21 @@ fn stretched_selftest() -> [bool; 6] {
     };
     let v = stretched(key);
     let finish = |a: &mut Auth| {
-        let (mut slices, now) = (0u32, a.queue[0].map_or(0, |w| w.seen));
-        while let Some(j) = a.job.as_mut() {
-            j.next = 0;
-            a.stretch_step(now);
-            slices += 1;
-        }
-        slices
+        let now = a.queue[0].map_or(0, |w| w.seen);
+        a.finish(now)
     };
     let ip = |n: u8| [10, 99, 0, n];
     let id = || Some([0x77; 16]);
     let mut a = Auth::new(Some(Owner { salt, verifier: v, iterations: N, bound: false }));
     // not judged before the work is done; a second one waits; no session, no count
     let waits = !a.before_login(1, ip(1), key, 1000, id) && a.busy_for(1, 1000) && a.login_from(ip(1), key, 1000, id) == Err(LoginErr::Busy)
-        && !a.before_login(2, ip(2), b"wrong", 1000, id) && a.busy_for(2, 1000) && a.login_fails == 0 && !a.reauth(key, 1000);
+        && !a.before_login(2, ip(2), b"wrong", 1000, id) && a.busy_for(2, 1000) && a.login_fails == 0 && !a.reauth([0; 4], key, 1000);
     let slices = finish(&mut a);
     let first = slices > 1 && !a.busy_for(1, 1001) && a.before_login(1, ip(1), key, 1001, id) && a.login_from(ip(1), key, 1001, id).is_ok()
         && a.src.iter().all(|s| s.1 == 0) && !a.busy_for(2, 1001);
     // from here on: at once, right and wrong
     let fast = a.before_login(2, ip(2), b"wrong", 1002, id) && a.job.is_none() && a.login_from(ip(2), b"wrong", 1002, id) == Err(LoginErr::BadToken)
-        && a.reauth(key, 1003) && !a.reauth(b"wrong", 1003);
+        && a.reauth([0; 4], key, 1003) && !a.reauth([0; 4], b"wrong", 1003);
     // a wrong key first: counted; past the limit its address costs nothing more
     let mut b = Auth::new(a.owner);
     let mut counted = true;
@@ -548,6 +645,11 @@ fn stretched_selftest() -> [bool; 6] {
     // no random numbers: no sign-in, and it says so
     let mut e = Auth::new(a.owner);
     let blind = e.before_login(1, ip(1), key, 4000, || None) && e.login_from(ip(1), key, 4000, id) == Err(LoginErr::NoEntropy);
+    // another owner: nothing of the work that ran is left
+    let mut f = Auth::new(a.owner);
+    let began = !f.before_login(1, ip(1), key, 5000, id) && f.job.is_some();
+    f.replace(None);
+    let blind = blind && began && f.job.is_none() && f.queue.iter().all(|w| w.is_none()) && !f.claimed() && !f.busy_for(1, 5000);
     [waits, first, fast, counted, bound, blind]
 }
 
@@ -658,12 +760,24 @@ pub fn mcauth_selftest() -> bool {
         let full_in = c.src.iter().all(|e| e.1 >= MAX_FAILS_PER_WINDOW) && c.login_from(ipn(SRC_SLOTS + 2), token, 41_005, || Some([15; 16])).is_ok();
         all_bad && owner_in && over && counted && new_in && kept && full_in
     };
+    // five wrong keys at a check on a signed-in session close it for that session alone, and for a minute
+    let each = {
+        let mut a = Auth::new(owner);
+        let mut tag = |n: u8| {
+            let mut h = [0u8; 32];
+            session_hex(&a.login(token, 50_000, || Some([n; 16])).unwrap_or([0; 16]), &mut h);
+            session_tag(core::str::from_utf8(&h).ok())
+        };
+        let (t1, t2) = (tag(21), tag(22));
+        let wrong = (0..MAX_FAILS_PER_WINDOW).all(|_| !a.reauth(t1, b"x", 50_001)) && !a.reauth(t1, token, 50_002);
+        t1 != t2 && wrong && a.reauth(t2, token, 50_003) && a.reauth([0; 4], token, 50_003) && a.reauth(t1, token, 50_001 + FAIL_WINDOW_MS)
+    };
     let slow = stretched_selftest();
     kprint!(" [P-mcauth-slow] {} — the stretched owner key: judged only after the work={} the first right key signs in={} later checks at once={} wrong keys count and a held address costs no work={} a bound record needs this device's secret={} no random numbers, no sign-in={}\n",
         if slow == [true; 6] { "PASS" } else { "FAIL" }, slow[0], slow[1], slow[2], slow[3], slow[4], slow[5]);
-    let pass = owner.is_some() && placeholder_unclaimed && unclaimed_refused && bad && good && session_ok && throttled && other_src && logout_ok && f06 && slow == [true; 6];
-    kprint!(" [P-mcauth] {} — owner auth (ADR 0037 D3): verifier parsed={} placeholder=unclaimed={} unclaimed refuses login={} bad token refused={} token→session={} session cookie valid/forged/absent/expired={} throttle+recovery={} another source unaffected by a guessing host={} logout (this session / everywhere / forged ends nothing)={} F-06 (a correct key is accepted past the global limit, a wrong one is throttled and counted, with every slot in use a new source takes a slot that is not throttled and a throttled source keeps its count, a new source gets in with every slot throttled)={}\n",
-        if pass { "PASS" } else { "FAIL" }, owner.is_some(), placeholder_unclaimed, unclaimed_refused, bad, good, session_ok, throttled, other_src, logout_ok, f06);
+    let pass = owner.is_some() && placeholder_unclaimed && unclaimed_refused && bad && good && session_ok && throttled && other_src && logout_ok && f06 && each && slow == [true; 6];
+    kprint!(" [P-mcauth] {} — owner auth (ADR 0037 D3): verifier parsed={} placeholder=unclaimed={} unclaimed refuses login={} bad token refused={} token→session={} session cookie valid/forged/absent/expired={} throttle+recovery={} another source unaffected by a guessing host={} logout (this session / everywhere / forged ends nothing)={} F-06 (a correct key is accepted past the global limit, a wrong one is throttled and counted, with every slot in use a new source takes a slot that is not throttled and a throttled source keeps its count, a new source gets in with every slot throttled)={} wrong keys at a check close it for that session alone={}\n",
+        if pass { "PASS" } else { "FAIL" }, owner.is_some(), placeholder_unclaimed, unclaimed_refused, bad, good, session_ok, throttled, other_src, logout_ok, f06, each);
     pass
 }
 
