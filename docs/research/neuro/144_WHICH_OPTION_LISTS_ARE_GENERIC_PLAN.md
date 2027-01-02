@@ -29,7 +29,7 @@ This is a further use of the table and is entered in the register before the cou
 
 - REQUESTs only, because the access point keeps a device's identity from a REQUEST only. A list is written as the kernel writes it: the numbers in the order sent, at most 24.
 - One line per different list, most devices first: the number of devices and of different makers, the same two numbers counting only devices whose REQUEST carries no vendor class beginning with the bytes `udhcp` (the kernel's own test, case matters), and the number of devices per vendor class word.
-- **Makers** come from a list of 19 name prefixes fixed in the program. The 27 are all different products; three makers have three or two of them.
+- **Makers** come from a list of 19 name prefixes fixed in the program. The 27 are all different products; two makers have three of them each and four have two each.
 - **An entry below confidence 75 is never used** by the kernel (`devid.rs`). Such a line is marked "not used by the kernel".
 - **Result line**, table lists sent by two or more makers: (a) in all; (b) used by the kernel and counting only devices without a `udhcp` vendor class. Also: table lists shared by products of one maker only.
 - It prints the kernel commit it read.
