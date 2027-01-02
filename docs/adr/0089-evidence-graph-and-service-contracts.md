@@ -1085,8 +1085,8 @@ has to change first, or whoever is answered would get in as a start. The kernel 
 | 2. Is the list in A8.2 whole, and is there one way out? | Kernel | **Yes to both, 2027-01-02** |
 | 2b. The isolated program: `el0-graph` with the feature `server`, in the same window, under a magic of its own. A file of 16,664 bytes, 31 KiB of memory beside stack and IO region | K-NIR | **Built 2027-01-02** for QEMU and the CM5's addresses; **run in a processor emulator the same day,** never under heqk |
 | 2c. The kernel's half as a library, `neuro_core::outfeed` (15 KiB): the queue, the addresses, what is told again after a reset, `complete`, and the text of the answer (A8.7). The kernel gives it an id for an address and a way to send one command, and calls it in five places. A setting that ends counts 30 s longer, because a connection that was asked for before may still leave (the kernel's finding) | K-NIR | **Done 2027-01-02,** host only |
-| 3. A host for it and the feed, behind a feature of its own (`srvgraph`), in a test build | Kernel | **Built, pull request #3582** (2027-01-02); in no image, `shipping_guard.py` refuses it. A queue and an answer of its own, which `outfeed` is to replace in its next round. Run on an emulated cloud machine by the kernel session and again by K-NIR (below). Not on a real machine |
-| 4. "What your server tried to connect to" in Mission Control (`Outgoing.tsx`, on Observe) | K-NIR | **Built 2027-01-02 against a simulated server;** hidden until a device states `graph_outgoing` |
+| 3. A host for it and the feed, behind a feature of its own (`srvgraph`), in a test build | Kernel | **On `main` since 2027-01-02** (#3582); in no image, `shipping_guard.py` refuses it. A queue and an answer of its own, which `outfeed` is to replace in its next round. Run on an emulated cloud machine by the kernel session and again by K-NIR (below). Not on a real machine |
+| 4. "What your server tried to connect to" in Mission Control (`Outgoing.tsx`, on Observe) | K-NIR | **Built 2027-01-02, seen on an emulated cloud machine the same day;** hidden until a device states `graph_outgoing` |
 | 5. In an image | Operator | A separate decision |
 
 **Proof of step 1** (`neuro-core/tests/srvgraph.rs`, overflow checks on, made-up traffic): a week with only the clock and the alert hook shows nothing odd; 200,000 answers to strangers leave no record; a first
@@ -1103,7 +1103,8 @@ beat; 100,000 starts take no address from a record that is still shown; 640 dama
 
 **Proof of step 3** (K-NIR, 2027-01-02, #3582 at `1d014b4b5`; `cert-gate.sh` with `SITE=1 SRVGRAPH=1`, a cloud machine in QEMU): 64 visitors, 40 silent connections and 120 quick ones leave nothing in the answer. In it are the address, three time servers and one alert to the owner's
 hook, with the session that set it. One connection that nothing allowed is there at its first SYN, and its second SYN is no other. Each answer was complete. The last one is kept as it came (`os/mission-control/tests/unit/fixtures/outgoing-heqk.json`), and the page's test reads it whole.
-The kernel's own feed is stricter than A8.7: after a reset of the graph, `complete` stays false until the machine starts again, not for 7 days. **Not shown:** the page in a browser on that machine, and a real machine.
+The kernel's own feed is stricter than A8.7: after a reset of the graph, `complete` stays false until the machine starts again, not for 7 days. **In a browser on that machine** (Chromium, signed in with the owner key): the card shows the odd connection first,
+then the allowed ones and the session that set the hook, with no error on the page. **Not shown:** a real machine.
 
 ### A8.7 · What the page reads (proposed to the kernel session, 2027-01-02; written by `outfeed`)
 
