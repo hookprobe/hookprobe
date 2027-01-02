@@ -349,3 +349,43 @@ fn a_setting_that_was_never_used_keeps_its_story() {
     let s = json(&mut f, &mut k, 6, None).unwrap();
     assert!(s.contains("\"address\":\"203.0.113.7\"") && s.contains("\"source\":\"192.0.2.9\""));
 }
+
+/// The one connection of an installed program (ADR 0095 A1), for example to the database behind the sign-in: it opens again after each failure.
+#[test]
+fn the_line_of_a_program() {
+    let place = |ip, port| Place { purpose: P_PROGRAM, proto: TCP, ip: Ip::V4(ip), port };
+    let (base, thief) = ([10, 0, 0, 5], [203, 0, 113, 99]);
+    let other = Some((7, Ip::V4([192, 0, 2, 77])));
+    let mut k = kernel();
+    let mut f = OutFeed::new(1);
+    f.declare(&k, place(base, 3306), None, 1); // read from the disk at the start: nobody knows the session
+    let mut seq = 0;
+    let mut open = |f: &mut OutFeed, k: &Kernel, ip, port, t| {
+        seq += 1;
+        f.took(k, &frame(TCP, ip, port, seq), t);
+        f.took(k, &frame(TCP, ip, port, seq), t + 1); // nobody answered: the same one again
+    };
+    // a day with a database that does not answer: one try every five minutes
+    for t in (100..86_500).step_by(300) {
+        open(&mut f, &k, base, 3306, t);
+        assert!(f.beat(&mut k, t + 2));
+    }
+    let s = json(&mut f, &mut k, 86_600, None).unwrap();
+    assert!(s.contains("\"address\":\"10.0.0.5\",\"protocol\":\"tcp\",\"port\":3306,\"purpose\":\"program\",\"expected\":true,\"count\":288"), "{s}");
+    assert!(s.contains("\"session\":null") && !s.contains("\"expected\":false"));
+    // the program cannot use another port of the same machine unseen
+    open(&mut f, &k, base, 22, 86_700);
+    assert!(json(&mut f, &mut k, 86_701, None).unwrap().contains("\"port\":22,\"purpose\":null,\"expected\":false,\"count\":1"));
+    // somebody signs in and enters an address of their own: allowed, and it says who. The old address is odd after the 30 s
+    f.withdraw(place(base, 3306), 90_000);
+    f.declare(&k, place(thief, 3306), other, 90_000);
+    open(&mut f, &k, thief, 3306, 90_001);
+    open(&mut f, &k, base, 3306, 90_000 + GRACE_S);
+    let s = json(&mut f, &mut k, 90_100, None).unwrap();
+    assert!(s.contains("\"address\":\"203.0.113.99\",\"protocol\":\"tcp\",\"port\":3306,\"purpose\":\"program\",\"expected\":true,\"count\":1"), "{s}");
+    assert!(s.contains("\"session\":\"00000007\",\"source\":\"192.0.2.77\"") && s.contains("\"address\":\"10.0.0.5\",\"protocol\":\"tcp\",\"port\":3306,\"purpose\":null,\"expected\":false"));
+    // the program is taken away
+    f.withdraw(place(thief, 3306), 91_000);
+    open(&mut f, &k, thief, 3306, 91_000 + GRACE_S);
+    assert!(json(&mut f, &mut k, 91_100, None).unwrap().contains("\"address\":\"203.0.113.99\",\"protocol\":\"tcp\",\"port\":3306,\"purpose\":null,\"expected\":false,\"count\":1"));
+}

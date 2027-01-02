@@ -69,3 +69,10 @@ test('the answer that the library writes is read whole', () => {
   assert.deepEqual(v.expected.map(expectedText), ['The time: 198.51.100.1, port 123 (UDP), once', 'Your alert hook: 203.0.113.7, port 443, once']);
   assert.equal(setByText(v.expected[1]), 'Set in session 1a2b3c4d, signed in from 192.0.2.9');
 });
+
+test('a setting without a session is not taken for a part of heqk', () => {
+  const r = (purpose: string, session: string | null) => ({ address: '10.0.0.5', protocol: 'tcp', port: 3306, purpose, expected: true, count: 1, first: T, last: T, clock: true, session, source: null });
+  const v = parseOutgoing({ since: T, clock: true, complete: true, records: [r('program', null), r('program', '1a2b3c4d'), r('time', null)] })!;
+  assert.equal(expectedText(v.expected[0]), 'An installed program: 10.0.0.5, port 3306, once');
+  assert.deepEqual(v.expected.map(setByText), ['Who set it is not known, for example because the server has restarted since', 'Set in session 1a2b3c4d, from a place that is no longer known', '']);
+});
