@@ -38,7 +38,7 @@ Every row is a hardware difference that the software would see only as a capabil
 | Power input | 12 to 19 V jack or USB-C, as in rev A | Wider range, protected, locking connector | A new power stage; not in rev A |
 | Connectors | Commercial | Locking | Board and enclosure change |
 | Emissions and immunity | Commercial limits | Stricter limits, shielding | Laboratory measurement |
-| Time source | Network time | Input for an external reference (pulse per second), optional satellite receiver with the antenna disconnectable | A pulse input (edit U2 of the assessment); draft `evidence-time` |
+| Time source | Network time | Input for an external reference (pulse per second), optional satellite receiver with the antenna disconnectable | A pulse input (edit U2 of the assessment); ADR 0101 |
 | RF sensor unit | Optional accessory | Optional accessory, same unit and same firmware rules | The unit does not exist yet |
 | Debug access | Locked in production | Locked and physically removed | Production procedure |
 | Component provenance | Bill of materials | Bill of materials with origin records | A supply process, not a design change |
