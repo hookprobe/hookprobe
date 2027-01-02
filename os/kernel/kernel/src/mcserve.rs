@@ -851,6 +851,17 @@ fn qemu_test_owner_pk<D: hal::BlockDev>(dev: &D) -> Option<[u8; 32]> {
     Some(pk)
 }
 
+/// What the network stack starts from: the first numbers of its connections, its ports, and the question for the time. A cloud machine is
+/// open to everybody, so nobody may be able to guess it from the clock.
+#[cfg(not(feature = "cm5"))]
+fn start_seed(t0: u64) -> u64 {
+    #[cfg(all(feature = "cloud", not(feature = "cm5")))]
+    if let Some(s) = crate::clouddisk::start_seed() {
+        return s;
+    }
+    t0 ^ 0x4D43_5345_5256_4500
+}
+
 /// QEMU virt: boot straight into the device's Mission Control service. Never returns.
 #[cfg(not(feature = "cm5"))]
 pub fn run() -> ! {
@@ -904,7 +915,7 @@ pub fn run() -> ! {
     #[cfg(feature = "mctls")]
     let _ = crate::superv::complain_selftest(); // autoheal harness H4c: the complaint channel (every EL0 server loaded by now)
     #[cfg(all(feature = "hsh", feature = "mctls"))]
-    let _ = crate::hsh::probe_selftest(); #[cfg(feature = "srvgraph")] let _ = crate::srvgraph::selftest(); /* D1: the functional probe of el0-hsh */ #[cfg(all(feature = "svcdeps", not(feature = "cm5")))] let _ = crate::svcprobe::selftest(); #[cfg(all(feature = "svcdeps", not(feature = "cm5")))] let _ = crate::svcprobe::live_selftest(); #[cfg(all(feature = "quictap", not(feature = "cm5")))] let _ = crate::quictap::selftest(); #[cfg(all(feature = "graphsrv", not(feature = "cm5")))] let _ = (crate::graphhost::selftest(), crate::graphfeed::selftest()); #[cfg(all(feature = "graphsrv", not(feature = "cm5")))] let _ = crate::graphlabel::selftest(); #[cfg(all(feature = "graphsrv", not(feature = "cm5")))] let _ = crate::graphlabel::keep_selftest(); #[cfg(all(feature = "graphsrv", not(feature = "cm5")))] let _ = (crate::graphfeed::explain_selftest() & crate::graphfeed::forget_selftest() & crate::graphfeed::users_selftest(), crate::graphaccess::selftest()); // + ADR 0089 D3 [P-svcdeps] [P-svcdeps-live], D7 [P-quictap] (bench)
+    let _ = crate::hsh::probe_selftest(); #[cfg(all(feature = "cloud", not(feature = "cm5")))] crate::clouddisk::number_key(); #[cfg(feature = "srvgraph")] let _ = crate::srvgraph::selftest(); /* D1: the functional probe of el0-hsh */ #[cfg(all(feature = "svcdeps", not(feature = "cm5")))] let _ = crate::svcprobe::selftest(); #[cfg(all(feature = "svcdeps", not(feature = "cm5")))] let _ = crate::svcprobe::live_selftest(); #[cfg(all(feature = "quictap", not(feature = "cm5")))] let _ = crate::quictap::selftest(); #[cfg(all(feature = "graphsrv", not(feature = "cm5")))] let _ = (crate::graphhost::selftest(), crate::graphfeed::selftest()); #[cfg(all(feature = "graphsrv", not(feature = "cm5")))] let _ = crate::graphlabel::selftest(); #[cfg(all(feature = "graphsrv", not(feature = "cm5")))] let _ = crate::graphlabel::keep_selftest(); #[cfg(all(feature = "graphsrv", not(feature = "cm5")))] let _ = (crate::graphfeed::explain_selftest() & crate::graphfeed::forget_selftest() & crate::graphfeed::users_selftest(), crate::graphaccess::selftest()); // + ADR 0089 D3 [P-svcdeps] [P-svcdeps-live], D7 [P-quictap] (bench)
     #[cfg(feature = "neuro")]
     let _ = crate::neuro::selftest(); // HookProbe Neuro N0: el0-neuro hosted (ABI, golden, fault, validation, backpressure)
     #[cfg(feature = "qemu-itest")]
@@ -916,7 +927,7 @@ pub fn run() -> ! {
     let _ = crate::hsh::selftest_web(0); // R6 = D: owner-signed HQMGMT1 envelopes on the web carrier
     let now_ms = || (cntpct().wrapping_sub(t0) / (frq / 1000).max(1)) as i64;
     // DHCP (QEMU's user-mode network serves 10.0.2.15), the production address path.
-    let mut node = McNode::new(mac, NetMode::Dhcp, t0 ^ 0x4D43_5345_5256_4500).expect("one node per boot");
+    let mut node = McNode::new(mac, NetMode::Dhcp, start_seed(t0)).expect("one node per boot");
     kprint!(" [MC] heqk Mission Control up — {} UI assets embedded; every frame IPS-gated both ways; DHCP in progress (fallback {}.{}.{}.{})\n",
         http::UI_ASSETS.len(), node.ip[0], node.ip[1], node.ip[2], node.ip[3]);
 

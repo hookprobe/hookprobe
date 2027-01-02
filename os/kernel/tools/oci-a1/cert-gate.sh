@@ -633,8 +633,8 @@ def letters(o, want=None):
 
 
 def opens(o, **more):
-    """The owner key is stretched for the messages, which takes the emulator a while."""
-    o.t.settimeout(600)
+    """The owner key is stretched for the messages: 6 minutes each in an emulator on a small computer, and two for a former key."""
+    o.t.settimeout(1800)
     r = o.post("/api/messages/open", "&".join(f"{k}={v}" for k, v in {"owner_key": o.key, **more}.items()))
     o.t.settimeout(20)
     return r.get("refused")
@@ -821,6 +821,8 @@ m.send(text.replace("\n", "\r"))
 assert m.until(r"\[CERT\] taken and kept.*?SHA-256 ([0-9A-F:]{95})").group(1) == shown(one), "another SHA-256"
 assert served("a.example.org", "authority.crt") == one, "another certificate is served"
 step("PASS a certificate for another key is refused; the right one is taken, and HTTPS runs without a restart")
+assert "[P-number-key] PASS" in m.text, "the numbers of addresses are under the key that everybody knows"
+assert "[P-start-seed] PASS" in m.text, "the numbers of the connections can be guessed from the clock"
 if not SITE:
     assert "[SITE] no website on the data disk yet" in m.text, "no key for pages in this image, or a website from nowhere"
     o = Owner("a.example.org")

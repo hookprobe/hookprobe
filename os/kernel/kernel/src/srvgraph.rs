@@ -93,10 +93,12 @@ pub fn now_s() -> u32 {
     (crate::clock::ticks() / crate::clock::freq().max(1)) as u32
 }
 
-/// The number of an address, never 0 (that is "no address").
+/// The number of an address, never 0 (that is "no address"). Under the key of this start: with one that everybody knows, somebody could look
+/// for an address with the number of an allowed one, and a connection to it would count as expected.
 pub fn addr_id(ip: &Ip) -> u64 {
-    let a = neuro_core::peerkey::Fnv::new().bytes(b"srvgraph").bytes(&ip.as16()).0;
-    a.max(1)
+    let mut b = [b'a'; 17];
+    b[1..].copy_from_slice(&ip.as16());
+    crate::srckey::fnv(&b).max(1)
 }
 
 /// A server has no devices of a home: what `graphaccess` asks for them.

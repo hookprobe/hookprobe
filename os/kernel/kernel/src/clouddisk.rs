@@ -261,6 +261,28 @@ pub fn random(out: &mut [u8; rootsecret::SECRET]) -> bool {
     true
 }
 
+/// The seed of this start for the network stack. `None`: no random numbers here, and then there is no HTTPS either.
+pub fn start_seed() -> Option<u64> {
+    let mut r = [0u8; rootsecret::SECRET];
+    let ok = random(&mut r);
+    let s = r.first_chunk().map(|w| u64::from_le_bytes(*w)).filter(|s| ok && *s != 0);
+    hal::wpaauth::wipe(&mut r);
+    kprint!(" [P-start-seed] {} — the first numbers of this machine's connections do not come from its clock={}\n", if s.is_some() { "PASS" } else { "FAIL" }, s.is_some());
+    s
+}
+
+/// A key of this start for the numbers that stand for an address (`srckey`), as at home: with the one in the source, somebody could look for
+/// an address that gets another one's number. Before the first frame.
+pub fn number_key() {
+    let (known, mut r) = (crate::srckey::fnv(b"a"), [0u8; rootsecret::SECRET]);
+    if let (true, [a, b, ..]) = (random(&mut r), r.as_chunks::<8>().0) {
+        crate::srckey::set_key(u64::from_le_bytes(*a), u64::from_le_bytes(*b));
+    }
+    hal::wpaauth::wipe(&mut r);
+    let new = crate::srckey::fnv(b"a") != known;
+    kprint!(" [P-number-key] {} — an address has another number on every machine and after every start={}\n", if new { "PASS" } else { "FAIL" }, new);
+}
+
 /// The root secret of this machine, a software key (ADR 0097 D3); `None`: no HTTPS, and the console says why. Drawn at the
 /// very first call on a new data disk, read once in a start.
 pub fn root_secret() -> Option<[u8; rootsecret::SECRET]> {
