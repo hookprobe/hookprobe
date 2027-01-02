@@ -329,6 +329,34 @@ pub fn plan(item: &Item<'_>, form: Form, mut sink: impl FnMut(Write)) -> usize {
     n
 }
 
+/// The graph writes one record causes under ADR 0089 Amendment A9.3, in order. Returns how
+/// many there were.
+///
+/// As [`plan`] with [`Form::OnUse`], except that **a detection is not a node** (A9.3 point
+/// 2: it stays in the kernel, which joins it to the observations held here):
+///
+/// - A rule firing keeps the aggregates it fired on, each by its edge to its sensor, and
+///   writes nothing else.
+/// - What a hypothesis rests on is written only where it is in the graph. **One that rests
+///   on detections alone causes no write and so cannot be held.** A9.3 does not say what
+///   holds it; [`rests_on_observation`] is one answer, to count with.
+pub fn plan_a9(item: &Item<'_>, mut sink: impl FnMut(Write)) -> usize {
+    let mut n = 0usize;
+    plan(item, Form::OnUse, |w| {
+        if w.from.kind != NodeKind::Detection && w.to.kind != NodeKind::Detection {
+            n += 1;
+            sink(w);
+        }
+    });
+    n
+}
+
+/// The edge of a hypothesis to an aggregate that a detection it rests on fired on, in
+/// place of the edge to the detection. Not decided: see [`plan_a9`].
+pub fn rests_on_observation(hypothesis: u64, w: Window) -> Write {
+    Write { kind: EdgeKind::RestsOn, from: NodeRef::explanation(hypothesis), to: NodeRef::observation(w) }
+}
+
 /// One node entry: 16 bytes, the graph table's layout.
 #[derive(Debug, Clone, Copy)]
 pub struct NodeSlot {
@@ -744,6 +772,9 @@ impl<'a> Ledger<'a> {
 }
 
 #[cfg(test)]
+mod a9_scenes;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -854,6 +885,32 @@ mod tests {
         let change = Item::Change(win(2, 9));
         assert_eq!(writes(&change, Form::EveryWindow).len() + 1, writes(&change, Form::OnUse).len());
         assert_eq!(writes(&change, Form::EveryWindow), [observed(win(2, 9))]);
+    }
+
+    #[test]
+    fn under_a9_a_detection_keeps_its_aggregates_and_is_no_node() {
+        let a9 = |item: &Item<'_>| {
+            let mut out = Vec::new();
+            assert_eq!(plan_a9(item, |w| out.push(w)), out.len());
+            out
+        };
+        let on = [win(1, 3), win(1, 4)];
+        assert_eq!(a9(&Item::Detection { id: 5, on: &on }), [observed(on[0]), observed(on[1])]);
+        // What a hypothesis rests on is written where it is in the graph, and only there.
+        let sender = Write { kind: EdgeKind::RestsOn, from: NodeRef::explanation(4), to: NodeRef::remote_id(9) };
+        assert_eq!(a9(&Item::Hypothesis { id: 4, rests_on: &[Support::Detection(5), Support::RemoteId(9)] }), [sender]);
+        assert_eq!(a9(&Item::Hypothesis { id: 4, rests_on: &[Support::Detection(5)] }), []);
+        let held = rests_on_observation(4, on[0]);
+        assert_eq!((held.kind.class(), held.from, held.to), (CLASS_INFERRED, NodeRef::explanation(4), NodeRef::observation(on[0])));
+        // Every other record costs what it did.
+        for item in [
+            Item::Aggregate(win(1, 0)),
+            Item::Change(win(1, 0)),
+            Item::RemoteId { sensor: 7, key: 1 },
+            Item::Operational { sensor: 7, condition: 12, since_s: 1, on: Some(win(1, 0)) },
+        ] {
+            assert_eq!(a9(&item), writes(&item, Form::OnUse), "{item:?}");
+        }
     }
 
     #[test]

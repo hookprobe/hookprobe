@@ -22,6 +22,7 @@ draft", it means the text that became the amendment. The graph table
 | Part | What it is |
 |---|---|
 | `plan` | The graph writes one RF record would cause: an edge, and with it the two nodes it joins |
+| `plan_a9` | The same as Amendment A9.3 accepted it: aggregates stored on use, detections not in the graph |
 | `Ledger` | Storage the caller supplies, under the rules ADR 0089 Amendment A2 accepted for the graph's tables (A2.2, A2.3): two candidate sets of 8 for an edge, two buckets of 8 for a node, a repeated edge only updates its count, a node lives while an edge holds it and is charged to the writer that made it, per-writer quotas, a seven-day window. It counts what is held, refused, replaced and pushed out |
 
 Records and what they are counted as:
@@ -118,12 +119,59 @@ and everything is stored again once the made-up senders are seven days old. With
 edges in the same table (the load A2.5 item 4 used; what they hold here is made up), the
 busy scene past its share and the flood together removed none of their entries.
 
+## Again, with detections in the kernel (2027-01-02)
+
+Amendment A9.3 keeps RF detections in the kernel, out of the graph. `plan_a9` is that
+mapping, and `src/a9_scenes.rs` drives the same two scenes with it. It first drives them
+with the old mapping and gets the figures above, so the scenes are the same. Aggregates are
+stored on use.
+
+**Held with one-minute windows, the whole table and no quota:**
+
+| Scene | Detections are | Nodes held | Edges held | At 16 bytes | Created on a day |
+|---|---|---|---|---|---|
+| Quiet | Nodes (before) | 665 | 1,224 | 29 KiB | 94 nodes, 174 edges |
+| Quiet | In the kernel | 637 | 636 | 19 KiB | 90 nodes, 90 edges |
+| Busy | Nodes (before) | 7,610 | 14,370 | 343 KiB | 1,078 nodes, 2,039 edges |
+| Busy | In the kernel | 7,272 | 7,273 | 227 KiB | 1,030 nodes, 1,031 edges |
+
+Half the edges go. Nearly all the nodes stay: they are the aggregates.
+
+**The shortest window with nothing refused and nothing lost early** (tried here: 1, 2, 3, 4,
+5 and 10 minutes):
+
+| Scene | Detections are | One undivided share | Split: 3,072 for the sensor, 1,024 for senders |
+|---|---|---|---|
+| Quiet | Nodes, or in the kernel | 1 minute | 1 minute |
+| Busy | Nodes (before) | 4 minutes | 5 minutes |
+| Busy | In the kernel | 2 minutes | 3 minutes |
+
+**The same flood of made-up senders, quiet scene:**
+
+| | One undivided share | Split |
+|---|---|---|
+| Made-up senders stored | 3,995 | 1,022 |
+| The scene's own writes refused in the seven days after | 532 | 0 |
+| Aggregates held as nodes at the end of them | 73 | 595 |
+
+**In an undivided share the flood now does more harm than before.** An aggregate has about
+one edge now, so a writer reaches its node quota first, and a writer at its node quota is
+refused; only one at its edge quota replaces its own oldest. The flood no longer pushes old
+records out. It keeps new ones out for a week. The split prevents both.
+
+**One thing A9.3 does not say: what holds a hypothesis that rests on detections alone.** A
+node lives only while an edge holds it, and the detection is no longer in the graph to point
+at. In these scenes each hypothesis also rests on a Remote ID sender, which holds it. One
+answer is that it rests on the aggregates the detection fired on (`rests_on_observation`).
+That costs the busy scene 6,759 more edges (332 KiB in all), no node, and no longer window.
+Not decided.
+
 ## What this says for the vocabulary amendment (backlog G-1)
 
 These are the model's findings. The operator decided on them on
 2027-01-02, as Amendment A9.3 states. One thing differs from the model since: RF
-detections stay in the kernel (A9.3 point 2), and the figures here still count them as
-nodes.
+detections stay in the kernel (A9.3 point 2), and the figures of the first part
+count them as nodes; those after it do not.
 
 1. **Store aggregates on use.** One node a window cannot be held for a week.
 2. **One device's share per sensor** holds the quiet scene at one-minute windows and the
