@@ -712,3 +712,15 @@ a second account of its frames and of what is said of them. Run by hand, five ru
 limit of 2048 MB, **without the address sanitizer**: 1,021,328 runs, cov 266 to 300, no crash. Run again in the same way
 after an F10's gain message was added to the crate and the check: 878,423 runs, cov 281 to 316, no crash. It has not run in CI. The faults
 put in are in `os/rf/rf-fuzz/README.md`.
+
+`adsl_packet`, `adsl_samples` and `own_clients` (2027-01-02) hold their checks in the target and not in `os/rf/rf-fuzz`, so the
+workspace's own tests do not run them with a fixed seed; the crates' tests cover the same ground. They need no seeds: each
+makes valid input out of any bytes. `adsl_packet` takes a packet of a light aircraft at 868 MHz as it is, and one it scrambles
+itself as the published format says: that one is read, with any one bit changed it is refused, and so it is under a key number
+set aside for encryption. `adsl_samples` takes any samples of the channel, or up to six packets it puts on air, which come out
+once each. `own_clients` holds the watch over the node's own Wi-Fi clients to a second account that goes back through everything
+that happened, and a watch started again to what the last one had learned. Of 16 faults put in by hand the targets stopped 13.
+Of the other three, one changed nothing that can be seen, one was code that did nothing and is gone, and one reads clean packets
+as before and is stopped by a test in `adsl-decoder`. Run by hand, one run each of 45 to 50 s under a memory limit of 2048 MB,
+**without the address sanitizer**: 24,275,600 runs, cov 95; 107,744 runs, cov 158; 2,070,482 runs, cov 208; no crash. None
+has run in CI.

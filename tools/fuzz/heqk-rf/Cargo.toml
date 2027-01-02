@@ -12,6 +12,9 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 # the checks themselves: what must hold for any input. os/rf's own tests run the same ones.
 rf-fuzz = { path = "../../../os/rf/rf-fuzz" }
+# what the targets that hold their checks themselves run
+adsl-decoder = { path = "../../../os/rf/adsl-decoder" }
+radio-environment = { path = "../../../os/rf/radio-environment" }
 
 [workspace]
 
@@ -270,6 +273,27 @@ bench = false
 [[bin]]
 name = "navigation_health"
 path = "fuzz_targets/navigation_health.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "adsl_packet"
+path = "fuzz_targets/adsl_packet.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "adsl_samples"
+path = "fuzz_targets/adsl_samples.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "own_clients"
+path = "fuzz_targets/own_clients.rs"
 test = false
 doc = false
 bench = false

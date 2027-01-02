@@ -252,6 +252,78 @@ fn a_long_quiet_time_and_a_clock_that_goes_back() {
 }
 
 #[test]
+fn a_watch_that_starts_again_goes_on_where_the_last_one_was() {
+    let (mut before, from) = Home::settled_in(3);
+    before.returns(from, 5, 5);
+    before.tick(from + WINDOW);
+    let learned = before.watch.learned();
+    assert_eq!((learned.window_ms(), learned.windows()), (WINDOW, &[3, 3, 3, 5][..]));
+    // the next one starts on a clock of its own, with the same five clients still there
+    let start = |known: bool, here: bool| {
+        let watch = if known { Watch::resumed(CFG, key(), 7, &learned) } else { Watch::new(CFG, key(), 7) };
+        let mut home = Home { watch: watch.unwrap(), said: Vec::new() };
+        if here {
+            (0..5).for_each(|n| home.watch.already_here(&client(n)));
+        }
+        home.returns(7, 20, 5);
+        home
+    };
+    let home = start(true, true);
+    assert!(matches!(home.said[..], [(_, Change::Dropping(Dropping { returns: 20, clients: 5, usual: 5 }))]), "{:?}", home.said);
+    assert_eq!((home.watch.stats().joins, home.watch.stats().leaves, home.watch.stats().leaves_unknown), (20, 20, 0));
+    // without what was learned nothing is said, and without the clients the first return of
+    // each is missed
+    assert_eq!((start(false, true).said.len(), start(false, true).watch.stats().returns), (0, 20));
+    let home = start(true, false);
+    assert_eq!((home.said.len(), home.watch.stats().returns, home.watch.stats().leaves_unknown), (0, 15, 5));
+}
+
+#[test]
+fn who_was_already_here_changes_nothing_for_a_client_it_has_heard_of() {
+    let (mut home, from) = Home::settled_in(0);
+    home.leave(1, from);
+    home.watch.already_here(&client(1));
+    home.join(1, from + SECOND);
+    // the leave stood, so this was a return
+    assert_eq!(home.watch.stats().returns, 1);
+    // a new one leaves as a client that was connected, and being here was no join
+    home.watch.already_here(&client(77));
+    home.leave(77, from + 2 * SECOND);
+    assert_eq!((home.watch.stats().joins, home.watch.stats().leaves, home.watch.stats().leaves_unknown), (6, 2, 0));
+}
+
+#[test]
+fn what_was_learned_comes_back_as_it_was_and_only_as_much_as_fits() {
+    // more windows than the ring holds, each with another number of returns
+    let cfg = Config { windows: 4, learn: 2, least: 100, ..CFG };
+    let mut home = Home::new(cfg);
+    (0..5).for_each(|n| home.join(n, 0));
+    for (k, want) in [&[][..], &[1], &[1, 2], &[1, 2, 3], &[1, 2, 3, 4], &[2, 3, 4, 5], &[3, 4, 5, 6]].iter().enumerate() {
+        home.tick(k as u64 * WINDOW);
+        let learned = home.watch.learned();
+        assert_eq!(learned.windows(), *want);
+        assert_eq!(Learned::new(WINDOW, want), Some(learned));
+        // handed on and asked for again at once it is the same
+        let mut next = Home { watch: Watch::resumed(cfg, key(), 0, &learned).unwrap(), said: Vec::new() };
+        assert_eq!((next.watch.learned(), next.watch.usual()), (learned, home.watch.usual()));
+        // and the next window pushes out the oldest
+        next.tick(WINDOW);
+        let all: Vec<u16> = want.iter().copied().chain([0]).collect();
+        assert_eq!(next.watch.learned().windows(), &all[all.len().saturating_sub(4)..]);
+        home.returns(k as u64 * WINDOW, k as u64 + 1, 5);
+    }
+    // a shorter memory takes the last ones, and it may be enough to speak at once
+    let many: Vec<u16> = (1..=32).collect();
+    let learned = Learned::new(WINDOW, &many).unwrap();
+    assert_eq!(Watch::resumed(cfg, key(), 0, &learned).unwrap().learned().windows(), [29, 30, 31, 32]);
+    assert_eq!(Watch::resumed(Config { windows: 32, ..cfg }, key(), 0, &learned).unwrap().learned(), learned);
+    // what cannot be is refused
+    assert_eq!((Learned::new(0, &[1]), Learned::new(WINDOW, &[0; 33])), (None, None));
+    assert!(Watch::resumed(cfg, key(), 0, &Learned::new(WINDOW + 1, &[1]).unwrap()).is_none());
+    assert!(Watch::resumed(Config { times: 1, ..cfg }, key(), 0, &learned).is_none());
+}
+
+#[test]
 fn a_configuration_that_cannot_work_is_refused() {
     let bad = [
         Config { back_within_ms: 0, ..CFG },

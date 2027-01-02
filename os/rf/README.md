@@ -6,10 +6,12 @@ Drone detection in three layers, joined by one evidence record. Written for heqk
 daemon, no vendor SDK. Nothing here transmits.
 
 **In no shipping image.** This workspace holds no kernel code, no EL0 server and no driver
-change. It is the part that can be built and tested before the radio hardware exists. One
-crate, `rid-ingest`, is called by the kernel, and only with the bench feature `ridtap`, which
-the shipping image refuses (backlog R0-1 and R0-3). That path has run in QEMU on made-up
-events and on no device.
+change. It is the part that can be built and tested before the radio hardware exists. The
+kernel calls some of the crates, and only with bench features that the shipping image
+refuses: `ridtap` runs `rid-ingest`, `radio-environment`, the ship, aircraft and
+light-aircraft decoders and `navigation-health`; `evtime` runs `evidence-time`; `sensorsvc`
+runs `sensor-ingest`. All of that has run in QEMU on made-up input and on no device (backlog
+R0-1, R0-3, T-1 and I-1).
 
 | Crate | Layer | What it does | Protocol knowledge |
 |---|---|---|---|
@@ -22,7 +24,7 @@ events and on no device.
 | [`burst-sorter/`](burst-sorter/) | 3 | Splits a mixed burst list into one group per emitter, by band, by a regular train on one frequency and by packet timing, so the two detectors above each see one emitter | None needed |
 | [`burst-extract/`](burst-extract/) | 3 | Finds bursts of energy in a stream of power spectra and reports each one's start time, centre frequency, duration and width; the software half of the Layer-3 front end | None needed |
 | [`iq-spectrum/`](iq-spectrum/) | 3 | Turns complex baseband samples into power spectra with an integer FFT: a software model of the step that feeds `burst-extract`. `channel` cuts one channel out of a band of samples, for a reader of one service | None needed |
-| [`capture-replay/`](capture-replay/) | 3 | A recording of complex baseband samples through `iq-spectrum` and `spectrum-ingest` on a host: raw I/Q bytes in four stated formats in, the pipeline's events out, with what the samples show (offset, level, clipping, I against Q), a correction of offset and unequal branches for a second run, and a score against what was said to be on air. `broadcasts` reads the positions of ships, aircraft and DJI drones out of the same bytes, and has read four published recordings; the pipeline has read twelve | None needed |
+| [`capture-replay/`](capture-replay/) | 3 | A recording of complex baseband samples through `iq-spectrum` and `spectrum-ingest` on a host: raw I/Q bytes in four stated formats in, the pipeline's events out, with what the samples show (offset, level, clipping, I against Q), a correction of offset and unequal branches for a second run, and a score against what was said to be on air. `broadcasts` reads the positions of ships, aircraft, light aircraft and DJI drones out of the same bytes, and has read four published recordings, none of them of light aircraft; the pipeline has read twelve | None needed |
 | [`band-plan/`](band-plan/) | — | The bands of the use-case matrix as data: edges, what each is for, where the figure was read; says which published band a span or a noise floor lies in. A label, never evidence. The reference page [`RF_FREQUENCY_COVERAGE.md`](../../docs/hardware/RF_FREQUENCY_COVERAGE.md) is printed from it | Band plans read at their publishers; gaps named |
 | [`slice-airtime/`](slice-airtime/) | 3 | Adds up, for each alarm slice of the 863 to 870 MHz band, the time something was on air there within one hour, counted so that it is never too high, and reports when that is more than a set number of times what the plan allows one device. The time comes from the spans a detector follows and from a meter that counts a slice's own bins frame by frame, so short transmissions far apart are counted too. It names no device and no cause; several devices that each keep their limit can be over it together |
 | [`channel-occupancy/`](channel-occupancy/) | — | Adds up, window after window, the energy readings a radio took on one 802.15.4 channel at a time, and says of each of the sixteen channels at 2.4 GHz what share of the samples were at or above a set level, with the mean, the highest and the floor. A channel listened to too little gets no figure, and a reading whose own figures do not fit each other is refused. `change` says when a channel that was quiet has been occupied for longer than a set time, and the other way round; it names nothing that was on the channel. No frame is read, so there is no address to keep (backlog U-8) | The channel plan, from the frequency page. The form of a reading is a proposal: the firmware and the board do not exist |
@@ -56,7 +58,7 @@ cargo test --workspace --release --locked      # 1105 tests, on the host
 | Claim | Status | Evidence |
 |---|---|---|
 | The code matches the references it was written from | **unit-tested on the host** | 1105 tests. Inputs are built from the same layouts the code implements; Layer 3 is tested against bursts from a stand-in transmitter on the same channel plans and timing, not from a real link's hop sequence |
-| Bytes a sender chose cannot break the parsers' stated properties | **fuzzed on the host**; twelve defects found and fixed | [`rf-fuzz`](rf-fuzz/): fixed-seed mutation tests in `cargo test`, and thirty-seven libFuzzer targets, each run for 300 s on a development machine without the address sanitizer. All thirty-seven also run in CI every night with it, 60 s each; the run of 2026-12-30 found no crash (the slowest, `droneid_samples` and `spectra`, tried only about 500 inputs in that time). The twenty-one from `burst_list` to `tracks_several` and `channel_cut` are not parsers of bytes from the air: they hold the sorter with the hop detectors to a well-formed result on any list of bursts, the path from spectra to events to its own books on any frames at any times, the correlator to well-formed hypotheses that rest on what they name, whatever the times and bounds, the reader of a recording with the transform behind it to a report whose books add up and levels that stay in range, whatever the file holds, the position arithmetic to its two promises on scenes where their conditions hold, the update rules with their store to what they promise through any life of one unit, power lost in any write, the track check to a distance never above a way between two places, a sensor's clock to stamps that hold their moment while the drift and the readings are what they were stated to be, the tally of time on air to a sum never above what was truly on air within one hour, the meter to a share never above it in one window, the graph model's ledger to its quotas and to a second account of who is charged for what, the band plan's lookups to what exact arithmetic gives, the exchange between nodes to a second account of what became of every record, and what two nodes are said to have measured at once to made-up air of which every moment is known, and what one node says of another's clock to two oscillators whose every moment is known, and two whole nodes to a second account of what became of every span and proposal, a node whose power goes at any moment to epochs never used twice and answers that never run ahead of its store, a node with three peers to one thing written at a time and no record taken before both copies of its store name its peers, the meter of the 802.15.4 channels to a second account of every window worked out from the readings, and the follower of those channels, with the watch `sensor-detect` has for any band beside it, to a change said exactly when the list of shares shows one, and the pairing of several senders' position reports to a second account kept for every sender, with a count that is never above the senders that had an implausible step). Seeds are made up. A pass is not a proof |
+| Bytes a sender chose cannot break the parsers' stated properties | **fuzzed on the host**; twelve defects found and fixed | [`rf-fuzz`](rf-fuzz/): fixed-seed mutation tests in `cargo test`, and thirty-seven libFuzzer targets on them, each run for 300 s on a development machine without the address sanitizer. Three more, for `adsl-decoder` and `own_clients`, hold their checks in the target itself (`docs/design/fuzz-evidence.md`) and have not run in CI yet. The thirty-seven also run in CI every night with it, 60 s each; the run of 2026-12-30 found no crash (the slowest, `droneid_samples` and `spectra`, tried only about 500 inputs in that time). The twenty-one from `burst_list` to `tracks_several` and `channel_cut` are not parsers of bytes from the air: they hold the sorter with the hop detectors to a well-formed result on any list of bursts, the path from spectra to events to its own books on any frames at any times, the correlator to well-formed hypotheses that rest on what they name, whatever the times and bounds, the reader of a recording with the transform behind it to a report whose books add up and levels that stay in range, whatever the file holds, the position arithmetic to its two promises on scenes where their conditions hold, the update rules with their store to what they promise through any life of one unit, power lost in any write, the track check to a distance never above a way between two places, a sensor's clock to stamps that hold their moment while the drift and the readings are what they were stated to be, the tally of time on air to a sum never above what was truly on air within one hour, the meter to a share never above it in one window, the graph model's ledger to its quotas and to a second account of who is charged for what, the band plan's lookups to what exact arithmetic gives, the exchange between nodes to a second account of what became of every record, and what two nodes are said to have measured at once to made-up air of which every moment is known, and what one node says of another's clock to two oscillators whose every moment is known, and two whole nodes to a second account of what became of every span and proposal, a node whose power goes at any moment to epochs never used twice and answers that never run ahead of its store, a node with three peers to one thing written at a time and no record taken before both copies of its store name its peers, the meter of the 802.15.4 channels to a second account of every window worked out from the readings, and the follower of those channels, with the watch `sensor-detect` has for any band beside it, to a change said exactly when the list of shares shows one, and the pairing of several senders' position reports to a second account kept for every sender, with a count that is never above the senders that had an implausible step). Seeds are made up. A pass is not a proof |
 | It builds for heqk's target | **compile check only**, by gate g1 on every change to `os/rf` | `python3 -I tools/ci/heqk_target.py os/rf` |
 | It decodes a real signal | **five published recordings, by hand** | 141 aircraft frames, 11 ship reports and 15 DroneID frames, each with a check sequence that held ([`capture-replay`](capture-replay/) says from which). How many were on air is not known. Nothing was received by a receiver of our own |
 | It detects a real hopping emitter | **twelve published recordings, by hand** | The unknown-hopper rule fired for 7 of the 9 that hop, and for none of the 3 that do not; each drone was alone on air in a chamber ([`capture-replay`](capture-replay/) has the table). No detection rate, false-alarm rate or range follows from it |
@@ -135,28 +137,30 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
   set" and no more: an extender the owner did not enter is outside, and a network that
   copies our address as well as our name is taken for ours.
   `own_clients` says when our own Wi-Fi clients keep leaving and coming back far more often
-  than usual (matrix H-2), and names no cause; nothing hands it a join or a leave yet, and
-  no house was measured for its numbers.
+  than usual (matrix H-2), and names no cause; a watch that starts again can be told who is
+  connected and what the last one had learned. Only the self-test of `ridtap` hands it joins
+  and leaves, made-up ones, and no house was measured for its numbers.
 - `adsl-decoder`: no packet of a real device has been read, and the document contradicts
-  itself on the length of the scrambled block; the layout's own rule is followed. It has no
-  fuzz target yet. Older formats on the same frequencies are not read.
+  itself on the length of the scrambled block; the layout's own rule is followed. Older
+  formats on the same frequencies are not read.
 - `evidence-time`: a model of an ADR draft that is not ratified; its bounds rest on a drift
   figure nobody has measured and on readings the caller vouches for (until 2026-12-28 the
   bound of an event timed early was short by the drift over the timing error; `rf-fuzz`
   found it and it is fixed); `sensor-detect` puts a
   stamp on what a sensor's records give and compares several sensors' firings within the
-  bounds, and `rf-correlate` takes a time with its bound from the caller; not called by the
-  kernel.
+  bounds, and `rf-correlate` takes a time with its bound from the caller; in the kernel only
+  the self-test of the bench feature `evtime` runs it.
 - `rf-graph-cost`: a model of the graph table's rules, not the table; its node and edge
   kinds are a reading of a vocabulary draft that is not accepted; its scenes are stated, not
   observed, so its figures say what the rules do with a load, not what load a site has; not
   run under QEMU or on a CM5.
 - `sensor-ingest`: the reader and the table only, with no service, channel or supervisor row
-  around them; its record layout is a proposal and no unit firmware writes it, so it is
+  of a product around them; its record layout is a proposal and no unit firmware writes it, so it is
   tested against a simulated unit that uses the crate's own writer; a record with a list of
   bursts and an observation for a band's noise floor are the newest parts of that proposal; its limits are made up
   (the contract leaves them to bench measurement); that the service cannot stall forwarding
-  is backlog I-2 and is not shown; not called by the kernel.
+  is backlog I-2 and is shown in QEMU alone, for the bench feature `sensorsvc`, which runs
+  the crate behind a channel with test keys.
 - `navigation-health`: no module has been connected; every range and time is the caller's to
   set, and none has been measured; it is for the u-blox M8 and F10 only; the
   tool that records a module on the bench was tried on a stand-in only; it raises nothing.

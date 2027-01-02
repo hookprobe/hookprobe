@@ -23,7 +23,10 @@ on an address outside our own set (backlog U-6). `own_clients` says when our own
 clients keep leaving and coming back far more often than they usually do (row H-2 of
 [`PERIMETER_USE_CASE_MATRIX.md`](../../../docs/roadmap/PERIMETER_USE_CASE_MATRIX.md)). It
 names no cause, counts nothing the node did itself, and is silent until it has learned what
-is usual. Nothing in the kernel hands it a join or a leave yet.
+is usual. One that starts again beside an access point already running can be told who is
+connected (`already_here`) and what the last one had learned (`learned`, `resumed`), which is
+the number of returns in each of its last windows and nothing of any client. No driver hands
+it a join or a leave yet: the kernel's bench feature `ridtap` feeds it made-up ones.
 
 ## Classes
 

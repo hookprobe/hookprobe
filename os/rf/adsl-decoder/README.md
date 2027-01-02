@@ -80,8 +80,9 @@ that sends six words sends a longer packet, which is refused (`TrafficLength`) a
 
 ## Limits
 
-- Tested on the host only, with made-up packets. The random-bytes test stands in for a
-  fuzz target, which [`rf-fuzz`](../rf-fuzz/) does not have for this crate yet.
+- Tested on the host and in QEMU only, with made-up packets. Two fuzz targets,
+  `adsl_packet` and `adsl_samples` in `tools/fuzz/heqk-rf`, hold their checks themselves;
+  [`rf-fuzz`](../rf-fuzz/) has none for this crate.
 - Many aircraft still send older formats at the same frequencies. None of those is read.
 - An address can lead to an owner. This crate keeps none; what is kept downstream follows
   the rules for Remote ID identifiers.

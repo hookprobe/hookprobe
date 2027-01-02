@@ -51,6 +51,7 @@ name = "capture-replay"
 version = "0.0.26"
 dependencies = [
  "adsb-decoder",
+ "adsl-decoder",
  "ais-decoder",
  "burst-extract",
  "dji-droneid-decoder",

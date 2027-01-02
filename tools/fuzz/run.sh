@@ -101,6 +101,11 @@ if (cd "$FUZZ/../../os/rf" && cargo run -q --locked -p rf-fuzz --example seeds -
   for t in rid_ingest radio_environment sensor_ingest sensor_command sensor_detect; do
     fuzz_one heqk-rf "$t" 8192 "seeds/$t"                 # a sequence of events, each with its own bytes
   done
+  # These three hold their checks in the target itself and have no seeds: each makes valid input out of any bytes.
+  for t in adsl_packet adsl_samples own_clients; do
+    fuzz_one heqk-rf "$t" 4096                            # adsl_packet: a light aircraft's packet at 868 MHz;
+  done                                                    # adsl_samples: samples of its channel, and packets put on air by the target;
+                                                          # own_clients: joins, leaves and resets, and a watch that starts again
 else
   echo "  FAIL heqk-rf (the seed corpus could not be written, not a crash)"; grep -E "^error|^ *--> |could not|No such file" /tmp/heqk-fuzz-rf-seeds.log | head -8; echo seeds >> "$FAILED"
 fi
