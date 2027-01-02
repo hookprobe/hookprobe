@@ -44,4 +44,5 @@ It has the addresses of QEMU, and they are fixed in the source:
 |---|---|---|
 | 1 to 7 | M5 shape, 8 × Cortex-A72 | to the end, 322 rows pass, 0 fail |
 | 1 to 7 | M5 shape, 4 × Cortex-A53 | to the end, 322 rows pass, 0 fail |
-| 1 to 8 | M5 shape, 8 × Cortex-A72 | see the last commit of this branch |
+| 1 to 8 | M5 shape, 8 × Cortex-A72 | to the end, 324 rows pass, 0 fail |
+| 1 to 8 | plain `virt`, 4 × Cortex-A72, entered at EL1 | to the end, 324 rows pass, 0 fail |
