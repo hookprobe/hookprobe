@@ -531,7 +531,7 @@ fn workload(keydir: &str, elf_path: &str, out: &str, flags: &[String]) {
 }
 
 /// ADR 0095: what a program that people install may do, as `io=5,front=8`: `io` in pages of 4 KiB, `front`, `web`,
-/// `store` and `memory` in KiB, `timer` in seconds. A right that is not named is not given.
+/// `store` and `memory` in KiB, `timer` in seconds, `line` 1 for the one connection to the outside. A right that is not named is not given.
 fn app_rights(text: &str) -> hal::apps::Rights {
     let mut r = hal::apps::Rights::NONE;
     for part in text.split(',') {
@@ -546,8 +546,9 @@ fn app_rights(text: &str) -> hal::apps::Rights {
             "store" => &mut r.store_kib,
             "timer" => &mut r.timer_s,
             "memory" => &mut r.memory_kib,
+            "line" => &mut r.line,
             _ => {
-                eprintln!("workload: --rights: {name:?} is not a right (io, front, web, store, timer, memory)");
+                eprintln!("workload: --rights: {name:?} is not a right (io, front, web, store, timer, memory, line)");
                 std::process::exit(2)
             }
         };
@@ -582,7 +583,7 @@ fn workload_verify(keydir: &str, path: &str) {
     let pkg = fs::read(path).expect("read package");
     let w = match hal::workload::parse(&pkg) {
         Ok(w) => w,
-        Err(why) => match hal::apps::read(&pkg, &hal::apps::Rights { io_pages: 16, front_kib: 1024, web_kib: 1024, store_kib: 16 * 1024, timer_s: 10, memory_kib: 2048 }) {
+        Err(why) => match hal::apps::read(&pkg, &hal::apps::Rights { io_pages: 16, front_kib: 1024, web_kib: 1024, store_kib: 16 * 1024, timer_s: 10, memory_kib: 2048, line: 1 }) {
             // a program that people install: its manifest also says what it may do
             Ok(a) => {
                 println!("workload-verify: {:?}", a.rights);

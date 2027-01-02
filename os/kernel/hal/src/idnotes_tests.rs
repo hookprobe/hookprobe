@@ -224,6 +224,30 @@ fn a_damaged_note_is_not_replaced_by_the_one_before_it() {
     }
 }
 
+/// The power goes while a new note takes the place of a damaged one: that something was lost is not forgotten.
+#[test]
+fn a_power_cut_over_a_damaged_note() {
+    for (notes, hurt) in [(1, &[0][..]), (2, &[1]), (3, &[0]), (3, &[0, 1]), (2, &[0, 1])] {
+        let (mut first, mut n) = (Disk::default(), Notes::new(AT));
+        (1..=notes).for_each(|x| put(&mut n, &mut first, &ANA, x).unwrap());
+        for copy in hurt {
+            first.s.get_mut(&(n.sector(0, *copy) + 3)).unwrap()[9] ^= 1;
+        }
+        assert_eq!(get(&first, &ANA), Err(Got::Damaged));
+        first.log.clear();
+        let mut whole = first.clone();
+        put(&mut open(&first), &mut whole, &ANA, 77).unwrap();
+        for (k, d) in whole.after_a_cut(&first).iter().enumerate() {
+            let now = get(d, &ANA);
+            assert!(now == Err(Got::Damaged) || now == Ok(note(77)), "{notes} notes, {hurt:?} damaged, state {k}: {:?}", now.map(|n| n.len()));
+        }
+        assert_eq!(get(&whole, &ANA), Ok(note(77)));
+        // the one after that goes over the damaged one
+        put(&mut open(&whole), &mut whole, &ANA, 78).unwrap();
+        assert_eq!(get(&whole, &ANA), Ok(note(78)));
+    }
+}
+
 #[test]
 fn a_note_is_worth_nothing_in_another_place_or_under_another_key() {
     let (mut d, mut n) = (Disk::default(), Notes::new(AT));

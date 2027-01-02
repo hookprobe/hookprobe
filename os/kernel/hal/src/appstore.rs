@@ -14,6 +14,10 @@
 //! **More rights wait for the owner.** [`put`] never lets a program run with rights the owner did not agree to; [`accept`]
 //! does, and names the package the owner saw. Until then the old version goes on.
 //!
+//! **A kernel may meet the table of a newer one,** after a device went back to the system before. Byte 51 of a place has one
+//! bit for each right that is a yes or a no. A place with a bit that this kernel does not know stays as it is: it is shown and
+//! does not run, nothing but [`remove`] changes it, and the programs beside it go on.
+//!
 //! **Nothing here is trusted.** The caller checks both signatures of what [`put`] gets and of what [`load`] gives. The
 //! table's hash finds damage. It does not stop someone who writes to the disk; at most such a person makes a package run
 //! that HookProbe signed.
@@ -35,6 +39,8 @@ pub const SECTORS: u64 = HEAD + 2 * PLACES as u64 * SLOT;
 const MAGIC: &[u8; 8] = b"HQAPPS1\0";
 const ENTRY: usize = 116;
 const NONE: [u8; 32] = [0; 32];
+/// Byte 51 of a place: the owner agreed to the connection ([`Kind::Line`]). Every other bit belongs to a newer kernel.
+const LINE: u8 = 1;
 const _: () = assert!(16 + PLACES * ENTRY + 32 <= 512);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,6 +57,8 @@ pub enum Refusal {
     Unknown,
     /// The package on the disk is not the one the table names.
     Damaged,
+    /// The owner agreed to something under a newer kernel that this one does not know.
+    Newer,
 }
 
 impl From<BlockErr> for Refusal {
@@ -78,10 +86,12 @@ pub struct Entry {
     pub by_owner: bool,
     /// SHA-256 of the whole package in each half, zero for none.
     pub holds: [[u8; 32]; 2],
+    /// What a newer kernel wrote and this one does not know. Kept as it is.
+    newer: u8,
 }
 
 impl Entry {
-    pub const FREE: Entry = Entry { name: [0; 16], agreed: Rights::NONE, floor: 0, runs: 0, waits: 0, off: false, by_owner: false, holds: [NONE; 2] };
+    pub const FREE: Entry = Entry { name: [0; 16], agreed: Rights::NONE, floor: 0, runs: 0, waits: 0, off: false, by_owner: false, holds: [NONE; 2], newer: 0 };
 
     /// Is anything of this program here?
     pub fn installed(&self) -> bool {
@@ -115,7 +125,9 @@ impl Table {
                 o[at..at + 4].copy_from_slice(&e.agreed.get(k).to_le_bytes());
             }
             o[40..48].copy_from_slice(&e.floor.to_le_bytes());
-            o[48..51].copy_from_slice(&[e.runs, e.waits, e.off as u8 + e.by_owner as u8]);
+            // the connection is a yes or a no, and the six places for amounts are taken
+            let line = if e.agreed.line != 0 { LINE } else { 0 };
+            o[48..52].copy_from_slice(&[e.runs, e.waits, e.off as u8 + e.by_owner as u8, line | e.newer]);
             o[52..84].copy_from_slice(&e.holds[0]);
             o[84..116].copy_from_slice(&e.holds[1]);
         }
@@ -134,15 +146,16 @@ impl Table {
             let n = |i: usize| o[16 + 4 * i..].first_chunk().map(|b| u32::from_le_bytes(*b));
             *e = Entry {
                 name: *o.first_chunk()?,
-                agreed: Rights { io_pages: n(0)?, front_kib: n(1)?, web_kib: n(2)?, store_kib: n(3)?, timer_s: n(4)?, memory_kib: n(5)? },
+                agreed: Rights { io_pages: n(0)?, front_kib: n(1)?, web_kib: n(2)?, store_kib: n(3)?, timer_s: n(4)?, memory_kib: n(5)?, line: (o[51] & LINE).into() },
                 floor: u64::from_le_bytes(*o[40..].first_chunk()?),
                 runs: o[48],
                 waits: o[49],
                 off: o[50] != 0,
                 by_owner: o[50] == 2,
                 holds: [*o[52..].first_chunk()?, *o[84..].first_chunk()?],
+                newer: o[51] & !LINE,
             };
-            if !e.valid() || o[50] > 2 || o[51] != 0 {
+            if !e.valid() || o[50] > 2 {
                 return None;
             }
         }
@@ -153,6 +166,11 @@ impl Table {
         self.programs.iter().position(|e| e.name == *name && *name != [0; 16])
     }
     fn found(&self, name: &[u8; 16]) -> Result<usize, Refusal> {
+        let i = self.installed(name)?;
+        if self.programs[i].newer == 0 { Ok(i) } else { Err(Refusal::Newer) }
+    }
+    /// Also one that this kernel does not understand.
+    fn installed(&self, name: &[u8; 16]) -> Result<usize, Refusal> {
         self.place(name).filter(|&i| self.programs[i].installed()).ok_or(Refusal::Unknown)
     }
 }
@@ -242,6 +260,7 @@ fn either(a: &Rights, b: &Rights) -> Rights {
         store_kib: a.store_kib.max(b.store_kib),
         timer_s,
         memory_kib: a.memory_kib.max(b.memory_kib),
+        line: a.line.max(b.line),
     }
 }
 
@@ -269,6 +288,9 @@ pub fn put<D: BlockDev + ?Sized>(dev: &mut D, start: u64, package: &[u8], most: 
         t.programs[i] = Entry { name, ..Entry::FREE };
     }
     let e = &mut t.programs[i];
+    if e.newer != 0 {
+        return Err(Refusal::Newer);
+    }
     if svn < e.floor {
         return Err(Refusal::Old);
     }
@@ -385,7 +407,7 @@ pub fn switch<D: BlockDev + ?Sized>(dev: &mut D, start: u64, name: &[u8; 16], of
 /// Take a program away. Only the floor of its versions stays, until another program needs the place.
 pub fn remove<D: BlockDev + ?Sized>(dev: &mut D, start: u64, name: &[u8; 16]) -> Result<(), Refusal> {
     let mut t = table(dev, start)?;
-    let i = t.found(name)?;
+    let i = t.installed(name)?;
     t.programs[i] = Entry { name: *name, floor: t.programs[i].floor, ..Entry::FREE };
     commit(dev, start, &mut t)
 }

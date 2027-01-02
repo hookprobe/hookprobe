@@ -1,0 +1,22 @@
+# What the sign-in page asks for, turned into commands of the isolated sign-in server (ADR 0092). Safe code without a network,
+# disk, clock, random numbers or cryptography: the kernel gives it those. It runs on a build host as well.
+[package]
+name = "heqk-idweb"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+description = "The requests of the sign-in page, for one customer or many (ADR 0092)"
+publish = false
+
+[workspace]
+
+[dependencies]
+hal = { path = "../hal", features = ["iamsrv"] }
+
+[dev-dependencies]
+heqk-idsrv = { path = "../idsrv" }
+heqk-idlog = { path = "../idlog" }
+heqk-idstore = { path = "../idstore" }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa"] }
+ed25519-compact = { version = "2", default-features = false }
+sha2 = { version = "0.11", default-features = false }

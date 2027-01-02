@@ -27,6 +27,7 @@ cargo os/kernel/el0-stor
 cargo os/kernel/el0-hsh
 cargo os/kernel/el0-iam
 cargo os/kernel/idsrv
+cargo os/kernel/idweb
 cargo os/kernel/el0-wifi
 cargo os/kernel/el0-wpa
 cargo os/kernel/worker-engine

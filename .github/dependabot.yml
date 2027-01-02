@@ -30,6 +30,7 @@ updates:
       - "/os/kernel/iam"
       - "/os/kernel/idhost"
       - "/os/kernel/idsrv"
+      - "/os/kernel/idweb"
       - "/os/kernel/el0-iam"
       - "/os/kernel/el0-tlshost"
       - "/os/kernel/el0-wasmhost"
