@@ -159,12 +159,39 @@ one edge now, so a writer reaches its node quota first, and a writer at its node
 refused; only one at its edge quota replaces its own oldest. The flood no longer pushes old
 records out. It keeps new ones out for a week. The split prevents both.
 
-**One thing A9.3 does not say: what holds a hypothesis that rests on detections alone.** A
-node lives only while an edge holds it, and the detection is no longer in the graph to point
-at. In these scenes each hypothesis also rests on a Remote ID sender, which holds it. One
-answer is that it rests on the aggregates the detection fired on (`rests_on_observation`).
-That costs the busy scene 6,759 more edges (332 KiB in all), no node, and no longer window.
-Not decided.
+**What holds a hypothesis that rests on detections alone** was left open by A9.3: a node
+lives only while an edge holds it, and the detection is no longer in the graph to point at.
+Decided by the operator on 2027-01-02: it rests on the aggregates those detections fired on
+(`rests_on_observation`). That costs the busy scene 6,759 more edges (332 KiB in all), no
+node, and no longer window. It is written only for an aggregate the graph holds. Without that
+condition a hypothesis brought in measurements that the sensor's quota had refused.
+
+## Several sensors in one share (2027-01-02)
+
+A share for each sensor does not fit beside one misbehaving device once there are two (ADR
+0089, below A9.3). Tried here: **one device's share, 4,096 nodes, for everything radio**:
+2,560 for the sensors together, 1,024 for Remote ID senders and 512 for hypotheses. Every
+sensor sees everything the scene has, which is the dearest case. Ten days; windows of 1, 2, 3,
+4, 5, 6, 7.5, 10, 15, 20, 30 and 60 minutes. The shortest with nothing refused or lost early,
+and what is held with it:
+
+| Sensors | Quiet | Nodes, edges | Busy | Nodes, edges |
+|---|---|---|---|---|
+| 1 | 1 minute | 637, 1,196 | 3 minutes | 2,878, 5,244 |
+| 2 | 1 minute | 1,240, 2,364 | 7.5 minutes | 2,694, 4,742 |
+| 3 | 1 minute | 1,843, 3,532 | 10 minutes | 2,848, 4,916 |
+| 4 | 1 minute | 2,446, 4,700 | 30 minutes | 2,325, 3,737 |
+
+- **The nodes stay inside one share; the edges do not always.** Hypotheses were given 4,096
+  edges of their own here, and use up to 2,703 of them with these windows. The sum above
+  4,096 has to be allowed for, or hypotheses get less.
+- **Each sensor needs a part of its own inside the share.** One of two sensors with a fault,
+  reporting a change in every band and window, leaves the healthy one 21 aggregates after ten
+  days when they draw on the same 2,560. With 1,280 each, the healthy one keeps all 595.
+- With a part for each, the parts are fixed when a sensor is enrolled, and a site with four
+  sensors in the busy scene is where the share ends: 30-minute windows say little.
+
+Whether all sensors share one quota is not decided.
 
 ## What this says for the vocabulary amendment (backlog G-1)
 
