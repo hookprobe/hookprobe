@@ -5,15 +5,15 @@
  * evidence it came from (FR-06). With no device answering, a labelled sample story is used.
  */
 import { createMemo, createRoot } from 'solid-js';
-import { incidents, startInvestigateLive } from './investigateLive';
-import { detections, detectStatus, startDetectLive } from './detectLive';
+import { incidents, queueKnown, startInvestigateLive } from './investigateLive';
+import { detections, detectKnown, detectStatus, startDetectLive } from './detectLive';
 import { detectionSource, incidentRowSource, named, type Nameable } from './deviceNames';
-import { devices, devicesFollow, refetch as refetchDevices } from './obsLive';
+import { devices, devicesFollow, devicesKnown, refetch as refetchDevices } from './obsLive';
 import { substrate } from './mock';
 import { CAMERA, SAMPLE_AT } from './sampleClock';
 import { healthChecked } from './health';
 import { incidentHref } from './routes';
-import { isUnsynced } from './timing';
+import { isUnsynced, untilAnswered } from './timing';
 
 export type StoryCat = 'Security' | 'Devices' | 'Shield' | 'Network';
 export interface StoryEvent { ts: number; cat: StoryCat; title: string; sub: string; href: string; id: string }
@@ -24,7 +24,7 @@ export function startStory(): void {
   started = true;
   startInvestigateLive();
   startDetectLive();
-  void refetchDevices();
+  untilAnswered(refetchDevices, () => devicesKnown() || storySource() === 'sample');
   // The lines name a device by this list, so it follows the detections (`devicesFollow`).
   createRoot(() => devicesFollow(() => detections()[0]?.id, () => detectStatus() === 'live'));
 }
@@ -32,6 +32,9 @@ export function startStory(): void {
 /** 'sample' only when no device answered at all (preview build). */
 export const storySource = (): 'live' | 'sample' | 'loading' =>
   substrate() ? 'live' : healthChecked() ? 'sample' : 'loading';
+
+/** Whether everything a line can come from has been read. Before that, "nothing has happened" is not known. */
+export const storyKnown = (): boolean => storySource() === 'sample' || (queueKnown() && detectKnown() && devicesKnown());
 
 const devName = (d: Nameable & { ip: string }): string => named(d)?.name ?? d.ip;
 

@@ -18,7 +18,7 @@ import { type Component, For, Show, createSignal, onCleanup, onMount } from 'sol
 import { substrate } from '../store/mock';
 import { CAMERA } from '../store/sampleClock';
 import { healthChecked } from '../store/health';
-import { protectiveActions, refreshActions, revokeAction } from '../store/actions';
+import { actionsView, protectiveActions, refreshActions, revokeAction } from '../store/actions';
 import { devices, readDevices } from '../store/obsLive';
 import { targetText } from '../store/deviceNames';
 import { ownerRules, refreshOwnerRules, noEffect, lanExceptions, refreshLanExceptions, KIND_LABEL, NEW_DEVICES_KIND, type OwnerChange, type OwnerKind, type OwnerRule } from '../store/ownerRules';
@@ -119,7 +119,7 @@ const ProtectApp: Component = () => {
             <table class="l0-table obs-table">
               <thead><tr><th scope="col">#</th><th scope="col">Rule</th><th scope="col">Target</th><th scope="col">Result</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
               <tbody>
-                <Show when={rules().length > 0} fallback={<tr><td colSpan={5} class="l0-muted">No owner rules. The signed baseline applies as shipped.</td></tr>}>
+                <Show when={rules().length > 0} fallback={<tr><td colSpan={5} class="l0-muted">{sample() || ownerRules() ? 'No owner rules. The signed baseline applies as shipped.' : 'Checking…'}</td></tr>}>
                   <For each={rules()}>{(r) => (
                     <tr>
                       <td class="l0-num" style={{ 'font-weight': 400 }}>{r.seq}</td>
@@ -148,7 +148,7 @@ const ProtectApp: Component = () => {
           </Show>
           <div>
             <button class="hp-btn" disabled={sample() || !anythingToRevoke()}
-              title={sample() ? 'Preview: no device is answering' : !anythingToRevoke() ? 'No owner rules or LAN-access exceptions to remove' : undefined}
+              title={sample() ? 'Preview: no device is answering' : ownerRules() && !anythingToRevoke() ? 'No owner rules or LAN-access exceptions to remove' : undefined}
               onClick={() => setRevokingAll(true)}>Remove all owner rules…</button>
           </div>
         </Show>
@@ -156,8 +156,8 @@ const ProtectApp: Component = () => {
         <Show when={tab() === 'enforcement'}>
           <div class="bento">
             <section class="pcard span-6" aria-label="Sources of a port scan">
-              <p class="l0-label">Sources of a port scan · {sources().length}</p>
-              <Show when={sources().length > 0} fallback={<p class="pcard-note">None now.</p>}>
+              <p class="l0-label">Sources of a port scan · {sample() || enforcement() ? sources().length : '—'}</p>
+              <Show when={sources().length > 0} fallback={<p class="pcard-note">{sample() || enforcement() ? 'None now.' : 'Checking…'}</p>}>
                 <For each={sources()}>{(s) => (
                   <span class="prow"><span>{s.ip} · {s.reason} ({s.distinct_ports} ports)</span><span>{STATE[s.state] ?? s.state} · {s.expires_in_s < 60 ? `${s.expires_in_s} s` : `${Math.ceil(s.expires_in_s / 60)} min`}</span></span>
                 )}</For>
@@ -166,8 +166,8 @@ const ProtectApp: Component = () => {
               <p class="pcard-note">Every entry reverts on its own; nothing here needs to be undone by hand. The device also limits a source that opens too many connections at once, and holds back the busiest source when it runs short of computing power. This list does not show those.</p>
             </section>
             <section class="pcard span-6" aria-label="Actions in force">
-              <p class="l0-label">Isolation and other actions in force · {active().length}</p>
-              <Show when={active().length > 0} fallback={<p class="pcard-note">No temporary actions in force.</p>}>
+              <p class="l0-label">Isolation and other actions in force · {sample() || actionsView() ? active().length : '—'}</p>
+              <Show when={active().length > 0} fallback={<p class="pcard-note">{sample() || actionsView() ? 'No temporary actions in force.' : 'Checking…'}</p>}>
                 <For each={active()}>{(a) => (
                   <span class="prow" style={{ 'align-items': 'center' }}>
                     <span style={{ 'overflow-wrap': 'anywhere' }}>{a.kind.replace('_', ' ')} · {targetText(devices(), a.target)}</span>
@@ -206,7 +206,7 @@ const ProtectApp: Component = () => {
             </section>
             <section class="pcard span-6" aria-label="Refused writes">
               <p class="l0-label">Recently refused changes</p>
-              <Show when={(ownerRules()?.refused.length ?? 0) > 0} fallback={<p class="pcard-note">None.</p>}>
+              <Show when={(ownerRules()?.refused.length ?? 0) > 0} fallback={<p class="pcard-note">{sample() || ownerRules() ? 'None.' : 'Checking…'}</p>}>
                 <For each={ownerRules()!.refused.slice(0, 8)}>{(x) => <span class="prow"><span>{x.why}</span><span>session {x.session}</span></span>}</For>
               </Show>
             </section>

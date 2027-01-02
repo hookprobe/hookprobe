@@ -16,11 +16,11 @@ import { startLiveUpdates } from '../store/live';
 import { setProView } from '../store/layer';
 import { sourceText } from '../store/sourceName';
 import { dnsLive, startDnsLive } from '../store/dnsLive';
-import { devices } from '../store/obsLive';
+import { devices, devicesKnown } from '../store/obsLive';
 import { targetText } from '../store/deviceNames';
 import { queueKnown, queueStatus, toReview } from '../store/investigateLive';
-import { protectiveActions, refreshActions } from '../store/actions';
-import { startStory, todayEvents, hhmm, storySource } from '../store/story';
+import { protectiveActions, startActions } from '../store/actions';
+import { startStory, todayEvents, hhmm, storyKnown } from '../store/story';
 import { healthChecked } from '../store/health';
 import AppShell from './AppShell';
 import Drawer from './Drawer';
@@ -69,7 +69,7 @@ const App: Component = () => {
     });
     startDnsLive();
     startStory();
-    void refreshActions();
+    startActions();
     onCleanup(() => { if (iv !== undefined) clearInterval(iv); });
   });
 
@@ -89,13 +89,14 @@ const App: Component = () => {
 
   // ── My Network card ────────────────────────────────────────────────────
   const POLICY_NAME: Record<string, string> = { full: 'Full access', internet_only: 'Internet only', lan_only: 'Local only', quarantine: 'Quarantine' };
-  const netKpi = () => (waiting() ? '—' : device() ? String(devices().length) : String(network().devices));
+  const netKpi = () => (waiting() ? '—' : device() ? (devicesKnown() ? String(devices().length) : '—') : String(network().devices));
   const netLine = () => (sampleMode()
     ? `devices · ${network().online} online`
-    : `devices · ${devices().filter((d) => d.active !== false).length} online`);
+    : !devicesKnown() ? 'devices' : `devices · ${devices().filter((d) => d.active !== false).length} online`);
   const netSub = createMemo(() => {
     if (waiting()) return 'Checking…';
     if (sampleMode()) return 'Family 9 · Kids 4 · IoT 7 · Guests 3 · 1 needs a zone';
+    if (!devicesKnown()) return 'Checking…';
     const counts = new Map<string, number>();
     for (const d of devices()) counts.set(d.policy ?? 'full', (counts.get(d.policy ?? 'full') ?? 0) + 1);
     return [...counts].map(([k, n]) => `${POLICY_NAME[k] ?? k} ${n}`).join(' · ') || 'No devices have joined yet';
@@ -191,7 +192,7 @@ const App: Component = () => {
 
       <Drawer open={panel() === 'today'} title="Today" onClose={() => setPanel(null)}
         footer={<a class="hp-btn" href="/observe/events">Open the full timeline and export</a>}>
-        <Show when={todayEvents().length > 0} fallback={<p class="l0-muted">{storySource() === 'loading' ? 'Loading…' : 'Nothing has happened yet today.'}</p>}>
+        <Show when={todayEvents().length > 0} fallback={<p class="l0-muted">{storyKnown() ? 'Nothing has happened yet today.' : 'Loading…'}</p>}>
           <ol class="l0-evlist">
             <For each={todayEvents().slice(0, 12)}>{(e) => (
               <li class="l0-ev">

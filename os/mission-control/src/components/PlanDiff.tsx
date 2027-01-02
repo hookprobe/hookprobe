@@ -13,7 +13,7 @@
  * the reconciler's progress; without it the plan honestly stays at Staged.
  */
 import { type Component, For, Show, createSignal, onCleanup } from 'solid-js';
-import { NoAnswer } from '../store/actions';
+import { NoAnswer, whyFailed } from '../store/actions';
 import Icon from './Icon';
 import PlanStep from './PlanStep';
 
@@ -70,7 +70,7 @@ const PlanDiff: Component<Props> = (props) => {
     } catch (e) {
       setUnsure(e instanceof NoAnswer);
       setPhase('failed');
-      setNote(e instanceof Error ? e.message : String(e));
+      setNote(whyFailed(e));
     }
   };
 

@@ -19,12 +19,12 @@ import { qsecbit, qsecbitShown, qsecbitGauge, heartbeatShown, protectionStatus, 
 import { healthChecked } from '../store/health';
 import { startLiveUpdates } from '../store/live';
 import { queueKnown, queueStatus, startInvestigateLive, toReview } from '../store/investigateLive';
-import { detections, engines, startDetectLive } from '../store/detectLive';
-import { actionsView, protectiveActions, refreshActions } from '../store/actions';
-import { devices } from '../store/obsLive';
+import { detections, detectKnown, engines, startDetectLive } from '../store/detectLive';
+import { actionsView, protectiveActions, startActions } from '../store/actions';
+import { devices, devicesKnown } from '../store/obsLive';
 import { targetText } from '../store/deviceNames';
 import { networkView, startNetworkLive } from '../store/networkLive';
-import { startStory, storyEvents, hhmm } from '../store/story';
+import { startStory, storyEvents, storyKnown, hhmm } from '../store/story';
 import { CAMERA, SAMPLE_AT, sampleWhen } from '../store/sampleClock';
 import { incidentHref } from '../store/routes';
 import AppShell from './AppShell';
@@ -48,7 +48,7 @@ const MissionControlApp: Component = () => {
     startNetworkLive();
     startStory();
     startQsecbitLive();
-    void refreshActions();
+    startActions();
   });
 
   const device = () => !!substrate();
@@ -141,7 +141,7 @@ const MissionControlApp: Component = () => {
             </svg>
             <span class="pcard-note">
               {sample() ? 'Top: scanning 61 · phishing 34 · botnet 12'
-                : families().length ? `Top: ${families().map(([k, v]) => `${k} ${v}`).join(' · ')}` : 'No detections yet'}
+                : families().length ? `Top: ${families().map(([k, v]) => `${k} ${v}`).join(' · ')}` : detectKnown() ? 'No detections yet' : 'Checking…'}
             </span>
           </button>
 
@@ -158,7 +158,7 @@ const MissionControlApp: Component = () => {
             </Show>
             <span class="pcard-note">
               {sample() ? '3 need your review · 20 recorded · avg confidence 91%'
-                : !incKnown() ? 'Checking for incidents…' : `${openInc().length} open incident${openInc().length === 1 ? '' : 's'} · ${actions().length} protective action${actions().length === 1 ? '' : 's'} in force`}
+                : !incKnown() ? 'Checking for incidents…' : `${openInc().length} open incident${openInc().length === 1 ? '' : 's'}${!actionsView() ? '' : ` · ${actions().length} protective action${actions().length === 1 ? '' : 's'} in force`}`}
             </span>
           </button>
 
@@ -198,7 +198,7 @@ const MissionControlApp: Component = () => {
           <button class="pcard span-6" onClick={() => setOpen('actions')}>
             <span class="l0-label">Autonomous actions</span>
             <Show when={sample()} fallback={
-              <Show when={actions().length + audit().length > 0} fallback={<span class="pcard-note">No protective actions recorded since start-up.</span>}>
+              <Show when={actions().length + audit().length > 0} fallback={<span class="pcard-note">{actionsView() ? 'No protective actions recorded since start-up.' : 'Checking…'}</span>}>
                 <For each={actions()}>{(a) => <span class="prow"><span>{a.kind.replace('_', ' ')} · {targetText(devices(), a.target)}</span><span>{a.expires_in_s ? `${Math.ceil(a.expires_in_s / 60)} min left` : 'in force'}</span></span>}</For>
                 <For each={audit()}>{(a) => <span class="prow"><span>{a.kind.replace('_', ' ')} · {targetText(devices(), a.target, true)}</span><span>why: {a.reason}</span></span>}</For>
               </Show>
@@ -212,13 +212,13 @@ const MissionControlApp: Component = () => {
           <button class="pcard span-8" onClick={() => setOpen('infra')} style={{ 'min-height': '200px' }}>
             <span class="l0-label">Infrastructure</span>
             <span class="infra">
-              <span class={`infra-node${wan() && !wan()!.up ? ' infra-node--down' : ''}`}>WAN<em>{sample() ? 'online' : wan() ? (wan()!.up ? `online · ${wan()!.mode}` : 'down') : 'not the gateway'}</em></span>
+              <span class={`infra-node${wan() && !wan()!.up ? ' infra-node--down' : ''}`}>WAN<em>{sample() ? 'online' : wan() ? (wan()!.up ? `online · ${wan()!.mode}` : 'down') : networkView() ? 'not the gateway' : '—'}</em></span>
               <span aria-hidden="true">—</span>
               <span class="infra-node infra-node--self">This device<em>{sample() ? 'inline' : device() ? 'inline IPS' : '—'}</em></span>
               <span aria-hidden="true">—</span>
-              <span class="infra-node">LAN<em>{sample() ? '24 devices' : `${devices().length} device${devices().length === 1 ? '' : 's'}`}</em></span>
+              <span class="infra-node">LAN<em>{sample() ? '24 devices' : !devicesKnown() ? '—' : `${devices().length} device${devices().length === 1 ? '' : 's'}`}</em></span>
               <span aria-hidden="true">—</span>
-              <span class="infra-node">Wi-Fi<em>{sample() ? '21 devices' : wifi() ? `${wifi()!.ssid} · ch ${wifi()!.channel}` : 'not running'}</em></span>
+              <span class="infra-node">Wi-Fi<em>{sample() ? '21 devices' : wifi() ? `${wifi()!.ssid} · ch ${wifi()!.channel}` : networkView() ? 'not running' : '—'}</em></span>
             </span>
           </button>
 
@@ -241,7 +241,7 @@ const MissionControlApp: Component = () => {
 
           <div class="pcard span-12">
             <span class="l0-label">Activity timeline</span>
-            <Show when={storyEvents().length > 0} fallback={<span class="pcard-note">Nothing has happened yet.</span>}>
+            <Show when={storyEvents().length > 0} fallback={<span class="pcard-note">{storyKnown() ? 'Nothing has happened yet.' : 'Checking…'}</span>}>
               <div class="aitl">
                 <For each={storyEvents().slice(0, 10)}>{(e) => (
                   <a class="aitl-item" href={e.href}>

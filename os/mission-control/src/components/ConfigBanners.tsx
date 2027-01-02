@@ -11,6 +11,7 @@
  * All read device state only; nothing shows on a device that does not serve these endpoints or keys.
  */
 import { type Component, Show, createSignal, onCleanup, onMount } from 'solid-js';
+import { whyFailed } from '../store/actions';
 import { anchorView, refreshAnchor } from '../store/anchor';
 import { configView, refreshConfig, secondsLeft, confirmConfig, rollbackConfig } from '../store/configState';
 import { deviceCert } from '../store/deviceCert';
@@ -31,7 +32,7 @@ const ConfigBanners: Component = () => {
     const poll = setInterval(() => { const c = configView(); if (c?.state === 'trial' || (c?.live && c.live.phase !== 'idle')) void refreshConfig(); }, 5000);
     onCleanup(() => { clearInterval(tick); clearInterval(poll); });
   });
-  const run = async (f: () => Promise<string>) => { setMsg(''); try { setMsg(await f()); } catch (e) { setMsg(e instanceof Error ? e.message : String(e)); } };
+  const run = async (f: () => Promise<string>) => { setMsg(''); try { setMsg(await f()); } catch (e) { setMsg(whyFailed(e)); } };
 
   return (
     <>

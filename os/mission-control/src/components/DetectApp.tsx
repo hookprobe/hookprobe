@@ -14,8 +14,8 @@ import { type Component, For, Show, createMemo, createSignal, onMount } from 'so
 import { substrate } from '../store/mock';
 import { CAMERA, SAMPLE_AT, SAMPLE_NOW } from '../store/sampleClock';
 import { healthChecked } from '../store/health';
-import { severityLabel, formatTime, mitreLabel, mitreTactic, type DetectionRow } from '../store/api';
-import { startDetectLive, detections, detectStatus, detectError, engines } from '../store/detectLive';
+import { severityLabel, formatTime, mitreLabel, mitreTactic, whyUnread, type DetectionRow } from '../store/api';
+import { startDetectLive, detections, detectKnown, detectStatus, detectError, engines } from '../store/detectLive';
 import { incidents, startInvestigateLive } from '../store/investigateLive';
 import { incidentHref, traceHref } from '../store/routes';
 import { detectionSource } from '../store/deviceNames';
@@ -113,7 +113,7 @@ const DetectApp: Component = () => {
           <div class="l0-chips" role="group" aria-label="Severity">
             <For each={['all', 'critical', 'high', 'medium', 'low'] as Sev[]}>{(s) => (
               <button class={`l0-chip${sev() === s ? ' is-on' : ''}`} aria-pressed={sev() === s} onClick={() => setSev(s)}>
-                {s === 'all' ? 'All' : s[0].toUpperCase() + s.slice(1)} · {counts()[s] ?? 0}
+                {s === 'all' ? 'All' : s[0].toUpperCase() + s.slice(1)} · {sample() || detectKnown() ? counts()[s] ?? 0 : '—'}
               </button>
             )}</For>
             <Show when={tactic()}>
@@ -128,7 +128,7 @@ const DetectApp: Component = () => {
           </label>
 
           <Show when={sample() || detectStatus() !== 'error'} fallback={
-            <div class="pcard"><p>Detections are not available right now.</p><p class="pcard-note">{detectError()}</p></div>
+            <div class="pcard"><p>Detections are not available right now.</p><p class="pcard-note">{whyUnread(detectError())}</p></div>
           }>
             <Show when={shown().length > 0} fallback={
               <p class="l0-muted">{!sample() && detectStatus() === 'loading' ? 'Loading detections…' : needle() && rows().length > 0 ? 'No detection matches.' : 'No detections match. That is good news.'}</p>

@@ -29,6 +29,9 @@ export const [devices, setDevices] = createSignal<DeviceRow[]>([]);
 export const [devicesStatus, setDevicesStatus] = createSignal<LiveStatus>('loading');
 export const [devicesError, setDevicesError] = createSignal<string | null>(null);
 
+/** Whether the device has sent its list. Before that, "no devices" is not known. */
+export const devicesKnown = (): boolean => devicesStatus() === 'live' || devices().length > 0;
+
 const FLOW_LIMIT = 100;
 const DEVICE_LIMIT = 200;
 

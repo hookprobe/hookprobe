@@ -16,7 +16,7 @@ import { backupOk, verifyBackup, limitedBrowser, ownerKey, loadOwnerKey, checkSi
 import { isEncryptedPem } from '../store/keyBackup';
 import { orderDevice } from '../store/keyChange';
 import { anchorView, anchorState, lockedWhy, refreshAnchor, enroll, rotate, trusts } from '../store/anchor';
-import { NoAnswer } from '../store/actions';
+import { NoAnswer, whyFailed } from '../store/actions';
 import { networkView } from '../store/networkLive';
 import { approve, askOwnerKey } from '../store/approve';
 import Icon from './Icon';
@@ -39,7 +39,7 @@ const SigningKeyPanel: Component<{ compact?: boolean; /** compact, but this key 
   const passOk = () => pass().length >= MIN_PASSPHRASE && pass() === pass2();
   const run = async (f: () => Promise<unknown>, ok: string) => {
     setMsg(''); setBusy(true);
-    try { await f(); setMsg(ok); } catch (e) { setMsg(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
+    try { await f(); setMsg(ok); } catch (e) { setMsg(whyFailed(e)); } finally { setBusy(false); }
   };
 
   /** What the device trusts for signed configuration, compared in full where the device reports it. */
