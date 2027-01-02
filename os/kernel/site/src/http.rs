@@ -2,6 +2,7 @@
 //! One request in, one answer out. Every byte of the request comes from a stranger.
 use crate::{form, is_name, is_other, Kind, Page, Served, Site, MISSING, OTHER, PATH_MAX};
 use core::fmt::Write;
+use core::net::IpAddr;
 
 /// The longest head of a request, up to and with its empty line.
 pub const HEAD_MAX: usize = 8192;
@@ -177,6 +178,19 @@ pub const MISDIRECTED: &[u8] = b"HTTP/1.1 421 Misdirected Request\r\nContent-Len
 /// [`answer`] refuses it anyway, or if it names none. Compare it without regard to capital letters.
 pub fn host(input: &[u8]) -> Option<&str> {
     whole(input)?.0.host.map(without_port)
+}
+
+/// Who sends the first request in `input`, as a proxy in front of the machine says it: the one address in its one `CF-Connecting-IP`. Cloudflare
+/// refuses a visitor who brings that line along. **Whoever reaches the machine without it, or as another customer of it, can write anything there,** so
+/// this is good for counting and for nothing else: no right may ever follow from it.
+pub fn visitor(input: &[u8]) -> Option<IpAddr> {
+    let (_, end) = whole(input)?;
+    let mut said = Lines(input.get(..end)).skip(1).filter_map(|l| {
+        let (name, value) = l.split_at_checked(l.iter().position(|b| *b == b':')?)?;
+        name.eq_ignore_ascii_case(b"cf-connecting-ip").then_some(value.get(1..).unwrap_or_default())
+    });
+    let one = said.next().filter(|_| said.next().is_none())?;
+    core::str::from_utf8(one.trim_ascii()).ok()?.parse().ok()
 }
 
 /// A website is shown under one name, the first of its own in the package. Who asks for it under another one is led to the same address under the

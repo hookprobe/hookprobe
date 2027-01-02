@@ -266,7 +266,7 @@ impl Doors {
                 Say::More => guest.news = false,
                 Say::Broken => return self.lost(d, g, s),
                 Say::Form { used, len } => {
-                    messages::comes(g, now);
+                    messages::comes(g, now, heqk_site::visitor(&input[..used]));
                     guest.form = Some(len);
                     input.copy_within(used..guest.got, 0);
                     guest.got -= used;

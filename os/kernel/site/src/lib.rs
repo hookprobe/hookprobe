@@ -47,7 +47,7 @@ pub mod form;
 mod http;
 pub mod sending;
 pub mod signed;
-pub use http::{answer, answer_from, first_name, head, host, say, Answer, Said, HEAD_MAX, MISDIRECTED, OUT};
+pub use http::{answer, answer_from, first_name, head, host, say, visitor, Answer, Said, HEAD_MAX, MISDIRECTED, OUT};
 
 use sha2::{Digest, Sha256};
 
