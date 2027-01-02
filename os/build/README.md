@@ -44,7 +44,9 @@ key is not the private half of a public key that was given too.
 | `dev` | the development pair in `os/kernel/boot-abi/src/verify.rs` (QEMU, bench) | only with `HOOKPROBE_DEBUG_ACCESS=1`, where it is the default |
 | `release` | the production pair in `os/kernel/boot-abi/src/release_root.rs` | always; the default without `HOOKPROBE_DEBUG_ACCESS=1` |
 
-The production slot is empty today, so a release build stops with that message. `mkimage-hboot.sh` checks every
+The production pair is in the source since 2027-01-02. A release build is still refused: both keys must also be on the list of
+production keys (`os/build/heqk-prod-key-fingerprints.txt`), and so must the keys of signed programs and models. That list
+does not exist yet. The public key for the settings files of a release is in `os/build/heqk-release-policy-pubkey.txt`. `mkimage-hboot.sh` checks every
 finished image: HBoot holds the chosen root, nothing in the image holds the other one, and the pair that signs is the
 pair HBoot trusts. A production HBoot also leaves out the attestation key that development images share (F-13), and the
 image is checked for it: a unit without a device secret then reports `NOT ATTESTED` and signs nothing.

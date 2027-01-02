@@ -3,7 +3,7 @@
 """Which boot trust root a build uses, and proof that the image carries that one.
 
 Two roots live side by side: the DEVELOPMENT pair (boot-abi/src/verify.rs, for QEMU and the bench) and the
-PRODUCTION pair (boot-abi/src/release_root.rs, empty until the operator puts it in). HEQK_BOOT_ROOT picks one:
+PRODUCTION pair (boot-abi/src/release_root.rs). HEQK_BOOT_ROOT picks one:
 
     dev      only with HOOKPROBE_DEBUG_ACCESS=1
     release  the production pair; allowed in a debug image too (to try a unit under it)
@@ -11,6 +11,7 @@ PRODUCTION pair (boot-abi/src/release_root.rs, empty until the operator puts it 
 
     heqk_boot_root.py select                          print dev or release (exit 1: not allowed)
     heqk_boot_root.py image --image F [--keydir D]    check an assembled image (HBoot padded, header, payload)
+    heqk_boot_root.py policy-pubkey                   print the public key that signs the settings files of a release
 
 The image check: HBoot holds both public keys of the chosen root; nothing in the image holds a key of the other
 root; an image with the production root holds no part of the shared attestation key (F-13); in a release build both of
@@ -32,6 +33,7 @@ SRC = {
 }
 KEYS = (("ED25519", "ed25519.pk"), ("SLHDSA", "slhdsa.pk"))
 ALLOW = "os/build/heqk-prod-key-fingerprints.txt"
+POLICY = "os/build/heqk-release-policy-pubkey.txt"
 PAYLOAD_OFFSET = 0x200000  # HBOOT_PAYLOAD_OFFSET (boot-abi)
 
 
@@ -69,6 +71,16 @@ def keys(root: str, tree: pathlib.Path = ROOT):
             raise Refused(f"{prefix}_{name}_PUBKEY in {path}: {len(b)} bytes, expected 32")
         out.append(b)
     return out
+
+
+def policy_pubkey(tree: pathlib.Path = ROOT) -> str:
+    """The public key of a release's settings files. One key has one use: it is no boot key, of neither root."""
+    lines = [l.strip() for l in (tree / POLICY).read_text().splitlines() if l.strip() and not l.startswith("#")]
+    if len(lines) != 1 or not re.fullmatch(r"[0-9a-f]{64}", lines[0]) or not any(bytes.fromhex(lines[0])):
+        raise Refused(f"{POLICY}: one public key of 64 hex digits expected")
+    if bytes.fromhex(lines[0]) in keys("dev", tree) + keys("release", tree):
+        raise Refused(f"{POLICY}: this key is a boot key as well")
+    return lines[0]
 
 
 def shared_key_parts(tree: pathlib.Path = ROOT):
@@ -123,11 +135,15 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("select")
+    sub.add_parser("policy-pubkey")
     im = sub.add_parser("image")
     im.add_argument("--image", required=True)
     im.add_argument("--keydir")
     a = ap.parse_args()
     try:
+        if a.cmd == "policy-pubkey":
+            print(policy_pubkey())
+            return 0
         root = select(os.environ)
         if a.cmd == "select":
             print(root)

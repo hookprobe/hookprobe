@@ -63,8 +63,12 @@ compromise of one tier's key must not sign the other tier's artifacts.
   required for this release**. Accepted risk: whoever obtains the production boot key can sign software that every unit
   carrying that trust root accepts. To be looked at again before volume production. The heqk boot root and the
   hookprobe-os module root stay two distinct keys.
-- **What is still missing (TC-01):** the production boot pair itself. The trust root in the tree is a development pair,
-  and `os/build/heqk-boot-key-check.sh` refuses it in a release build. TC-01 passes only with the operator's sign-off
+- **The public halves of the production boot pair are in the source since 2027-01-02**
+  (`os/kernel/boot-abi/src/release_root.rs`), and so is the public key for the settings files of a release
+  (`os/build/heqk-release-policy-pubkey.txt`). Nothing has been signed with either, and no device has them. Bench and QEMU
+  builds keep the development pair. `os/build/heqk-boot-key-check.sh` still refuses every release build, because no key is on
+  the list of production keys yet.
+- **What is still missing (TC-01):** a unit that booted under the production pair. TC-01 passes only with the operator's sign-off
   and a CM5 record of a unit booted under the production pair. That record also shows a payload signed with the
   development pair, behind the production boot loader, refused twice: by the update check, for its signature, and by
   HBoot at boot. A complete image written over USB brings its own boot loader and is not covered (TC-02, TC-03). The
@@ -112,7 +116,7 @@ compromise of one tier's key must not sign the other tier's artifacts.
 | Device DMA kept away from HBoot and the kernel | not built |
 | Sealed VEK + evidence surviving reboot | proven (`[P15-sealfs]`) |
 | Production key custody | **Decided 2026-12-28:** no key hardware or ceremony for this release (risk accepted) |
-| Production boot pair + co-rooting | **OPEN**: no production pair exists yet (TC-01) |
+| Production boot pair + co-rooting | **OPEN**: the public keys are in the source since 2027-01-02, nothing is signed with them and no unit has booted under them (TC-01) |
 | Per-device generated + sealed attestation identity (replace tracked `attest_keys.rs`) | open (release-gated) |
 | ML-DSA-65 co-signature on the secure channel (#10), CBOM `kem-0.3.0-pre` (#4) | ML-DSA co-sig: open, tracked. CBOM kem: **resolved 2026-11-09** — `kem` is now 0.3.0 final (`ml-kem =0.3.4`) |
 | SVN floor advance = irreversible OTP fuse burn (SEC-6 / PH3) | **must never be autonomous** |

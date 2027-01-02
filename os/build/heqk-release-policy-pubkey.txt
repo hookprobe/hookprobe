@@ -1,0 +1,5 @@
+# The public key that signs the settings files of a release (ADR 0049 D1, ADR 0059): WAN.TXT, POLICY.TXT and the lists, until an
+# owner enrols a key of their own. 64 hex digits, as `policy-sign.py pubkey` prints them. A release build compiles this one in
+# when HEQK_POLICY_PUBKEY does not name another (a partner with a key of its own). A bench image never takes it by itself.
+# Put in on 2027-01-02. No device has it.
+f934ab5e451680ad287b188ccd0903b64707b9ae0590efc893c5ff5127a75038

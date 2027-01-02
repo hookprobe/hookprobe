@@ -95,14 +95,13 @@ jobs:
         run: os/build/heqk-boot-key-check.sh --mode release
       - name: Build the shipped CM5 profile (prod-mc)
         env:
-          # PUBLIC half of the operator's configuration key (repository variables): the signer refuses an attested
-          # kernel built with another key, or with none.
-          HEQK_POLICY_PUBKEY: ${{ vars.HEQK_POLICY_PUBKEY }}
           POLICY_GEN_FLOOR: ${{ vars.HEQK_POLICY_GEN_FLOOR }}
         run: |
           export HEQK_POLICY_GEN_FLOOR="${POLICY_GEN_FLOOR:-0}"
           export HEQK_GIT="$(git rev-parse --short=10 HEAD)"
-          [ -n "$HEQK_POLICY_PUBKEY" ] || echo "::warning::HEQK_POLICY_PUBKEY is not set: the release signer will refuse this candidate"
+          # PUBLIC half of the key that signs the settings files, from the source of this tag. The signer refuses an attested
+          # kernel built with another key, or with none.
+          HEQK_POLICY_PUBKEY="$(python3 -I os/build/heqk_boot_root.py policy-pubkey)"; export HEQK_POLICY_PUBKEY
           tools/ci/stage-firmware.sh     # pinned + sha256-verified CYW43455 firmware (gitignored blobs)
           (cd os/mission-control && npm ci --no-audit --no-fund && PUBLIC_API_BASE='' npm run build)
           (cd os/kernel && cargo build -p kernel --features prod-mc,boot-abi/release-root --release)
@@ -117,7 +116,7 @@ jobs:
             && ../../tools/ci/ap-size-gate.sh target/aarch64-unknown-none-softfloat/release/kernel)
           cp os/kernel/target/aarch64-unknown-none-softfloat/release/kernel "dist-release/heqk-${GITHUB_REF_NAME}-ap.elf"
           # HBoot, built as the signing script builds it, is part of the attested candidate. All three take the
-          # production boot root (boot-abi/src/release_root.rs); the build stops while that is empty.
+          # production boot root (boot-abi/src/release_root.rs).
           (cd os/kernel && cargo build -p hboot --release --features release-root)
           cp os/kernel/target/aarch64-unknown-none-softfloat/release/hboot "dist-release/heqk-${GITHUB_REF_NAME}-hboot.elf"
           # The security version is part of what is attested; the signer refuses another one.
@@ -138,7 +137,7 @@ jobs:
              then \`sha256sum -c SHA256SUMS\`.
           3. Sign offline, on a checkout of this tag, the attested bytes (never in CI):
              \`HEQK_ATTESTED_SUMS=SHA256SUMS HEQK_ATTESTED_HBOOT=heqk-${GITHUB_REF_NAME}-hboot.elf HEQK_ATTESTED_KERNEL=heqk-${GITHUB_REF_NAME}-ap.elf HEQK_ATTESTED_INFO=heqk-${GITHUB_REF_NAME}-build.txt os/build/make-cm5-heqk-image.sh\`
-             with the operator HEQK_KEYDIR and HEQK_POLICY_PUBKEY set, and SVN set to the \`svn=\` line of heqk-${GITHUB_REF_NAME}-build.txt (check it against the last release: a security release raises it).
+             with the operator HEQK_KEYDIR set (the script takes the public settings key from the checkout), and SVN set to the \`svn=\` line of heqk-${GITHUB_REF_NAME}-build.txt (check it against the last release: a security release raises it).
           4. Attach heqk8.img + signature; publish to the canary ring first (ADR 0012).
           EOF
       # ADR 0085 A2.3: each SHA256SUMS line whose file hashes to it, as a `release` run's artifact.built events

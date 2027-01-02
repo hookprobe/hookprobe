@@ -19,7 +19,7 @@ spec.loader.exec_module(BR)
 RELEASE_RS = "os/kernel/boot-abi/src/release_root.rs"
 FILES = (RELEASE_RS, "os/kernel/boot-abi/src/verify.rs", "os/kernel/hboot/src/attest_keys.rs", "os/build/heqk_boot_root.py",
          "os/build/heqk-boot-key-check.sh", "os/build/heqk-dev-key-fingerprints.txt",
-         "os/kernel/kernel/src/trustkeys.rs")
+         "os/kernel/kernel/src/trustkeys.rs", BR.POLICY)
 PAIR = (bytes(range(32)), bytes(range(100, 132)))
 
 
@@ -197,6 +197,34 @@ class BootRoot(unittest.TestCase):
         (kd / "slhdsa.pk").write_bytes(PAIR[1])
         with self.assertRaisesRegex(BR.Refused, "HBoot would refuse"):
             BR.check_image("dev", img, kd, self.tree)
+
+    def test_the_settings_key_of_a_release(self):
+        p, mine = self.tree / BR.POLICY, "ab" * 32
+        put_in(self.tree, PAIR)
+        p.write_text("# a comment with " + "cd" * 32 + "\n\n" + mine + "\n")
+        self.assertEqual(BR.policy_pubkey(self.tree), mine)
+        for bad in ("", "# only a comment\n", mine[:-2], mine.upper(), "00" * 32, mine + "\n" + "cd" * 32, "x" * 64):
+            p.write_text(bad)
+            with self.assertRaisesRegex(BR.Refused, "one public key of 64 hex digits", msg=bad):
+                BR.policy_pubkey(self.tree)
+        for k in (*PAIR, *self.dev):
+            p.write_text(k.hex() + "\n")
+            with self.assertRaisesRegex(BR.Refused, "a boot key as well"):
+                BR.policy_pubkey(self.tree)
+
+    def test_the_keys_in_the_source(self):
+        pair = BR.keys("release")
+        self.assertNotIn(None, pair)
+        self.assertEqual(len({*pair, *BR.keys("dev"), bytes.fromhex(BR.policy_pubkey())}), 5, "five keys, each with one use")
+
+    def test_a_release_takes_the_settings_key_from_the_source_and_a_bench_image_does_not(self):
+        text = (ROOT / "os/build/make-cm5-heqk-image.sh").read_text()
+        block = re.search(r"^# A release carries HookProbe's own.*?^fi$", text, re.S | re.M)[0]
+        self.assertLess(text.index(block), text.index("$(info policy_pubkey)"), "before the attested kernel is compared with it")
+        for env, want in (({}, BR.policy_pubkey()), ({"HEQK_POLICY_PUBKEY": "ab" * 32}, "ab" * 32), ({"HOOKPROBE_DEBUG_ACCESS": "1"}, "")):
+            e = {k: v for k, v in os.environ.items() if k not in ("HEQK_POLICY_PUBKEY", "HOOKPROBE_DEBUG_ACCESS")}
+            r = subprocess.run(["bash", "-euc", block + '\nprintf %s "${HEQK_POLICY_PUBKEY:-}"'], env={**e, "ROOT": str(ROOT), **env}, capture_output=True, text=True)
+            self.assertEqual((r.returncode, r.stdout), (0, want), r.stderr)
 
 
 if __name__ == "__main__":

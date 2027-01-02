@@ -11,6 +11,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 HEAD = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+KEY = subprocess.run(["python3", "-I", str(ROOT / "os/build/heqk_boot_root.py"), "policy-pubkey"], capture_output=True, text=True).stdout.strip()
 
 
 class AttestedSigning(unittest.TestCase):
@@ -40,7 +41,7 @@ class AttestedSigning(unittest.TestCase):
         self.assertEqual(list((self.d / "tmp").iterdir()), [], "the copies are removed")
         return r.stdout + r.stderr
 
-    INFO = f"features=prod\npolicy_pubkey=\npolicy_gen_floor=0\nsvn=2\ngit={HEAD}\n"
+    INFO = f"features=prod\npolicy_pubkey={KEY}\npolicy_gen_floor=0\nsvn=2\ngit={HEAD}\n"
 
     def test_the_security_version_is_named_and_the_attested_one(self):
         self.assertIn("SVN is not set", self.run_script(self.INFO))
@@ -51,7 +52,15 @@ class AttestedSigning(unittest.TestCase):
 
     def test_the_right_one_goes_on_to_the_boot_key_gate(self):
         out = self.run_script(self.INFO, SVN="2")
-        self.assertNotRegex(out, "FATAL.*(attested|SVN)")  # today it stops there: the production root is empty
+        self.assertNotRegex(out, "FATAL.*(attested|SVN)")  # it stops there: no key is on the list of production keys
+
+    def test_the_settings_key_is_the_one_of_this_source_or_the_named_one(self):
+        other, another = self.INFO.replace(KEY, "ab" * 32), "carries another operator policy key"
+        self.assertEqual(len(KEY), 64)
+        self.assertIn(another, self.run_script(other, SVN="2"))
+        self.assertIn(another, self.run_script(self.INFO.replace(KEY, ""), SVN="2"), "a kernel without a key is never signed as a release")
+        self.assertNotIn(another, self.run_script(other, SVN="2", HEQK_POLICY_PUBKEY="ab" * 32))
+        self.assertIn(another, self.run_script(self.INFO, SVN="2", HEQK_POLICY_PUBKEY="ab" * 32))
 
     def test_the_other_checks(self):
         self.assertIn("not in the attested digest list", self.run_script(self.INFO, listed=False, SVN="2"))

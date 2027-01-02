@@ -74,6 +74,11 @@ SIGN_KEYDIR="$HEQK_KEYDIR"
 unset HEQK_KEYDIR KEYDIR SIGNER
 export -n HEQK_SIGNER 2>/dev/null || true
 
+# A release carries HookProbe's own public settings key, from the source, unless another one is named.
+if [ "${HOOKPROBE_DEBUG_ACCESS:-0}" != 1 ] && [ -z "${HEQK_POLICY_PUBKEY:-}" ]; then
+  HEQK_POLICY_PUBKEY="$(python3 -I "$ROOT/os/build/heqk_boot_root.py" policy-pubkey)"; export HEQK_POLICY_PUBKEY
+fi
+
 # Attested payloads (see the header): private copies are checked, and the copies are what gets signed.
 ATTESTED=0
 if [ -n "${HEQK_ATTESTED_SUMS:-}${HEQK_ATTESTED_HBOOT:-}${HEQK_ATTESTED_KERNEL:-}${HEQK_ATTESTED_INFO:-}" ]; then

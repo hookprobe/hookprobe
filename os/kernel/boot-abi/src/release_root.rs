@@ -3,15 +3,22 @@
 //! the OS image against. Compiled only with the feature `release-root`; every other build has the development pair
 //! in `verify.rs`.
 //!
-//! **Empty today: no production pair has been put in, and a build with `release-root` stops here.** To put one in,
-//! replace each `None` by `Some([..32 bytes..])` with the public key files `heqk-sign keygen` writes (`ed25519.pk`,
-//! `slhdsa.pk`). Nothing else changes in the code. Installed devices take a new root over USB only: HBoot's bytes
-//! change, and a network update refuses an image with another boot loader.
+//! **Put in on 2027-01-02. Nothing has been signed with it, and no device has it.** A release build is still refused: both
+//! keys must also be on the list of production keys (`os/build/heqk-prod-key-fingerprints.txt`), a second step of its own.
+//! The bytes are those of the public key files that `heqk-sign keygen` writes (`ed25519.pk`, `slhdsa.pk`). Installed
+//! devices take a new root over USB only: HBoot's bytes change, and a network update refuses an image with another boot
+//! loader.
 //!
 //! The image scripts check a finished image against this file (`os/build/heqk_boot_root.py`).
 
-pub const RELEASE_ED25519_PUBKEY: Option<[u8; 32]> = None;
-pub const RELEASE_SLHDSA_PUBKEY: Option<[u8; 32]> = None;
+pub const RELEASE_ED25519_PUBKEY: Option<[u8; 32]> = Some([
+    0x57, 0xdb, 0x32, 0x5e, 0xe0, 0x37, 0x02, 0xac, 0xc7, 0xae, 0x7b, 0x7d, 0xc2, 0x11, 0x17, 0xdd,
+    0x93, 0xc5, 0xf0, 0x9e, 0xa5, 0x2e, 0xc0, 0x41, 0x55, 0xe0, 0x6a, 0x5e, 0x8b, 0xdb, 0x29, 0xc0,
+]);
+pub const RELEASE_SLHDSA_PUBKEY: Option<[u8; 32]> = Some([
+    0x0e, 0x34, 0x5f, 0x5e, 0x72, 0x0f, 0x6d, 0xef, 0xff, 0xcf, 0x39, 0x40, 0xbd, 0x12, 0x66, 0x1b,
+    0x42, 0xee, 0x9d, 0x76, 0x5b, 0x66, 0x44, 0x47, 0x81, 0x5a, 0x76, 0x73, 0x62, 0x9b, 0x6e, 0xf8,
+]);
 
 const fn put_in(k: Option<[u8; 32]>) -> [u8; 32] {
     match k {
