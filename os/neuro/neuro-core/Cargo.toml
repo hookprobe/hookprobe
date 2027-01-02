@@ -26,6 +26,11 @@ graphtab = []
 name = "graph_refill"
 required-features = ["graphtab"]
 
+# Commands and answers for the built program of the graph of a server (os/neuro/el0-graph/run_server.py). Host only.
+[[example]]
+name = "srvgraph_trace"
+required-features = ["graphtab"]
+
 [[example]]
 name = "place_numbers"
 required-features = ["graphtab"]

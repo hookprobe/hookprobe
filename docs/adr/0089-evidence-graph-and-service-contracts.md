@@ -1058,7 +1058,7 @@ has to change first, or whoever is answered would get in as a start. The kernel 
 |---|---|---|
 | 1. The table, the reader of frames, the commands (`outtab`, `outstart`, `srvgraph`, proposed version 0) | K-NIR | **Done 2027-01-02**, host only |
 | 2. Is the list in A8.2 whole, and is there one way out? | Kernel | **Yes to both, 2027-01-02** |
-| 2b. The isolated program: `el0-graph` with the feature `server`, in the same window, under a magic of its own. A file of 16,664 bytes, 31 KiB of memory beside stack and IO region | K-NIR | **Built 2027-01-02** for QEMU and the CM5's addresses; never started |
+| 2b. The isolated program: `el0-graph` with the feature `server`, in the same window, under a magic of its own. A file of 16,664 bytes, 31 KiB of memory beside stack and IO region | K-NIR | **Built 2027-01-02** for QEMU and the CM5's addresses; **run in a processor emulator the same day,** never under heqk |
 | 2c. The kernel's half as a library, `neuro_core::outfeed` (15 KiB): the queue, the addresses, what is told again after a reset, `complete`, and the text of the answer (A8.7). The kernel gives it an id for an address and a way to send one command, and calls it in five places | K-NIR | **Done 2027-01-02,** host only |
 | 3. A host for it and the feed, behind a feature of its own, in a test build | Kernel | Asked on 2027-01-02, with the operator's yes |
 | 4. "What your server tried to connect to" in Mission Control (`Outgoing.tsx`, on Observe) | K-NIR | **Built 2027-01-02 against a simulated server;** hidden until a device states `graph_outgoing` |
@@ -1067,6 +1067,10 @@ has to change first, or whoever is answered would get in as a start. The kernel 
 **Proof of step 1** (`neuro-core/tests/srvgraph.rs`, overflow checks on, made-up traffic): a week with only the clock and the alert hook shows nothing odd; 200,000 answers to strangers leave no record; a first
 connection to an unknown place is there at once, and still there after 100,000 other addresses and 65,535 ports; 100,000 refused sign-ins push out neither a session nor a start; 300,000 damaged frames and as many
 random commands stop nothing. 25 faults were planted one at a time, and a test noticed each. **Not shown:** anything on a real machine, and no time was measured.
+
+**Proof of step 2b** (`os/neuro/el0-graph/run_server.py`, by hand, in no gate): the built program runs in a processor emulator, with only the memory and the rights that the kernel gives it. 882 commands (full tables, sweeps, sign-ins,
+bytes without a meaning) get the library's answer byte for byte, at both addresses. The deepest stack was 13,168 of 32,768 bytes. It refuses another magic and another version, a fault ends as a fault, and nothing is written behind an answer.
+The longest call, 400 access events with the tables full, took 6.3 million instructions; the longest with starts 0.8 million. **That is no time:** an emulator knows nothing of a real processor's speed.
 
 **Proof of step 2c** (`neuro-core/tests/outfeed.rs`): a server that fails at each of its commands is told again what is allowed, and the answer is not complete for 7 days; a start before, while and after a place is allowed is told apart inside one
 beat; 100,000 starts take no address from a record that is still shown; 640 damaged answers end in "no answer" or in a well-formed one. 21 faults were planted: 19 are noticed, and the other two are checks that stand twice. The file
