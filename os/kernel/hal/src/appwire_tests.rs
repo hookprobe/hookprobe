@@ -58,7 +58,7 @@ impl Far1 {
         while !self.silent {
             let Some(f) = unframe(&mut self.there) else { return };
             if !self.greeted {
-                self.greeted = f == SECRET;
+                self.greeted = f.ends_with(SECRET);
                 self.back.extend(frame(if self.greeted { b"welcome" } else { b"no" }));
             } else {
                 self.back.extend(frame(&[&f[..1], &reply(&f[1..])].concat()));
@@ -451,6 +451,75 @@ fn what_keeps_it_from_opening() {
 }
 
 #[test]
+fn what_is_longer_than_one_piece_goes_out_in_several() {
+    let (mut b, mut net, mut p) = (Bench::new(), Far1::new(5), Honest::new(0, 0));
+    b.room = vec![0; 300];
+    b.setting = [&[b'x'; 200][..], SECRET].concat();
+    b.beats(400, &mut net, &mut p);
+    assert!(b.w.line.is_ready(), "the program is told that the first piece is gone, and gives the next");
+    assert!(p.calls.iter().filter(|c| **c == crate::appline::TOOK).count() >= 3);
+}
+
+/// Takes one byte at a time.
+struct Slow(Far1);
+impl Net for Slow {
+    fn open(&mut self) -> bool {
+        self.0.open()
+    }
+    fn is_open(&self) -> bool {
+        self.0.is_open()
+    }
+    fn is_gone(&self) -> bool {
+        self.0.is_gone()
+    }
+    fn send(&mut self, _: &[u8]) -> usize {
+        1
+    }
+    fn peek(&mut self, _: &mut [u8]) -> usize {
+        0
+    }
+    fn take(&mut self, _: usize) {}
+    fn close(&mut self) {
+        self.0.close()
+    }
+}
+
+#[test]
+fn slow_is_not_stuck() {
+    let (mut b, net, mut p) = up();
+    let mut net = Slow(net);
+    (b.w.from, b.w.to, b.w.stuck) = (9, 20, b.ms);
+    for _ in 0..11 {
+        b.ms += ASK_MS - 1;
+        b.beat(&mut net, &mut p);
+    }
+    assert_eq!((b.w.from, net.0.closed), (b.w.to, 0));
+}
+
+#[test]
+fn a_refused_connection_ends_at_once() {
+    let (mut b, mut net, mut p) = (Bench::new(), Far1::new(5), Honest::new(0, 0));
+    b.beats(1, &mut net, &mut p);
+    (net.gone, net.shut) = (true, true);
+    b.beats(1, &mut net, &mut p);
+    assert_eq!((b.w.why(), net.opened, net.closed), ("nobody answers at the address", 1, 1));
+}
+
+#[test]
+fn a_program_that_fell_over_knows_of_no_connection() {
+    let (mut b, mut net, mut p) = up();
+    assert!(b.w.line.ask(b.ms, 1, b"question"));
+    p.falls = 1000;
+    while net.closed == 0 {
+        b.beats(1, &mut net, &mut p);
+    }
+    assert_eq!((b.w.why(), &b.told[..]), ("the connector failed", &[(1, None)][..]));
+    (p.falls, p.calls) = (0, vec![]);
+    b.beats(PAUSE_MS as usize + 300, &mut net, &mut p);
+    assert_eq!(p.calls[0], crate::appline::OPENED, "the first word is about the new one");
+}
+
+#[test]
 fn the_side_in_the_program_keeps_to_the_rules() {
     let mut out = [0; OUT];
     let mut side = Side::<Lib>::new();
@@ -467,6 +536,12 @@ fn the_side_in_the_program_keeps_to_the_rules() {
         let n = side.call(CMD_LINE, &b[..n], &mut out).unwrap();
         assert_eq!(Said::read(&out[..n]).unwrap().send, frame(b"abc"));
     }
+    // after an error nothing is left of the connection
+    let no = frame(b"no");
+    let n = Told::Came(&no).write(1, &mut b).unwrap();
+    let said = side.call(CMD_LINE, &b[..n], &mut out).unwrap();
+    assert_eq!(Said::read(&out[..said]).unwrap().over, Some("the password is not accepted"));
+    assert_eq!(side.call(CMD_LINE, &b[..n], &mut out), None);
     let n = Told::Opened { random: &[9; 32], setting: b"" }.write(1, &mut b).unwrap();
     let n = side.call(CMD_LINE, &b[..n], &mut out).unwrap();
     assert_eq!((out[0], &out[9..n]), (OVER, &b"no password is set"[..]));
