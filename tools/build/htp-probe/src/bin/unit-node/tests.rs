@@ -274,6 +274,25 @@ mod first_stage {
     }
 
     #[test]
+    fn a_good_kept_image_is_the_only_one_checked() {
+        struct Counts(std::cell::Cell<u32>);
+        impl Verifier for Counts {
+            fn holds(&self, m: &[u8; 32], ed: &[u8; 64], slh: &[u8; 7_856]) -> bool {
+                self.0.set(self.0.get() + 1);
+                Halves.holds(m, ed, slh)
+            }
+        }
+        let (kept, spare, mut damaged) = (image(1, 5), image(1, 6), image(1, 5));
+        damaged[8] = 0;
+        for (slots, slot, checks) in [([&kept, &spare], 0, 1), ([&damaged, &spare], 1, 2)] {
+            let counts = Counts(0.into());
+            let start = choose(&mut worn(), slots.map(|s| s.as_slice()), &counts).start;
+            assert_eq!(start, Start::Slot { slot, version_counter: 1, on_trial: false });
+            assert_eq!(counts.0.get(), checks);
+        }
+    }
+
+    #[test]
     fn nothing_starts_on_trial_from_a_store_that_does_not_keep_it() {
         // otherwise a trial would never run out of starts
         let (mut s, kept, new) = (worn(), image(1, 5), image(2, 5));
