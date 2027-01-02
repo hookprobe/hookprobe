@@ -11,7 +11,7 @@ use std::sync::LazyLock;
 
 static PACKAGE: LazyLock<Vec<u8>> = LazyLock::new(|| {
     let mut items = std::collections::BTreeMap::new();
-    for (path, content) in [("/", 1), ("/404.html", 1), ("/a.css", 2), ("/blog/", 1), ("/blog/one/", 1)] {
+    for (path, content) in [("/", 1), ("/404.html", 1), ("/a.css", 2), ("/blog/", 1), ("/blog/one/", 1), ("/contact/sent/", 1), ("/contact/again/", 1), ("/contact/later/", 1)] {
         items.insert(path.to_string(), Item { kind: Kind::Page, content_type: content, body: path.repeat(60).into_bytes() });
     }
     items.insert("/old".to_string(), Item { kind: Kind::Moved, content_type: 0, body: b"/blog/".to_vec() });
@@ -33,6 +33,11 @@ fuzz_target!(|data: &[u8]| {
 
 fn good(a: &Answer, out: &[u8; OUT], data: &[u8]) {
     let pages = front(&PACKAGE).unwrap();
+    if let Some(form) = a.form {
+        assert!(a.status == 100 && a.head == 0 && a.bytes == 0 && !a.keep && a.used <= data.len() && form <= heqk_site::form::FORM_MAX && data.starts_with(b"POST /contact/send "));
+        return;
+    }
+    assert_ne!(a.status, 100);
     let head = std::str::from_utf8(&out[..a.head]).unwrap();
     assert!(head.starts_with("HTTP/1.1 ") && head.find("\r\n\r\n") == Some(head.len() - 4));
     assert!(a.bytes == 0 || (a.from >= pages && a.from + a.bytes <= PACKAGE.len()));

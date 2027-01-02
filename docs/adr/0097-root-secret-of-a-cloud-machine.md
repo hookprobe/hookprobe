@@ -179,7 +179,7 @@ behind them lie a table and two halves of 32 MiB.
 - **A page on its way arrives,** also when the website changes meanwhile. The new website has proved itself when one of its pages has gone out whole.
 - **heqk goes on answering while it checks:** the front and both signatures in one turn, then 16 KiB of the pages in each. The console says how long all of it took and the longest turn. Not measured on a
   real A1. At a start the whole package is checked before anybody is answered.
-- Not built: a page for it in Mission Control, and a right for a program to bring articles (ADR 0095).
+- Mission Control has a page for it (Website). Not built: a right for a program to bring articles (ADR 0095).
 
 **Open, for the kernel session:**
 
@@ -199,3 +199,37 @@ disk may choose. **The data disk of another machine is not noticed:** it brings 
 drew its secret, gave a request that OpenSSL accepts, refused a certificate for another key, took the right one and answered over HTTPS with it, without a restart. After a restart, after a
 stop, and with the system disk of the later image: the same key and the same certificate, and nobody typed anything. Not tried there: a power cut while the disk is laid out, a certificate
 from Cloudflare, two data disks.
+
+## A2. Messages from a form on the website (software factory and kernel session, 2027-01-01)
+
+**State:** the parts that recognise, check, keep and close a message are built and tested on their own (`heqk_site::form`, crate `inbox`, program `el0-form`). The kernel does not take forms yet: nothing below runs on a machine.
+
+A visitor can write to the owner of the website. heqk sends no e-mail: the messages lie on the machine, and only the owner key opens them in Mission Control.
+
+- **Receiving.** One address, `POST /contact/send`, one kind of body (`application/x-www-form-urlencoded`), at most 25 KiB. Not from a page of another website (`Origin`).
+  There are four buffers. A buffer is taken only when the head is complete and the length is allowed, and given back after 10 s. If somebody needs one and none is free, whoever has had theirs longest and for more
+  than 2 s gives way: a slow sender keeps nobody out. Who gets none is asked to try again in a moment. Not "one buffer for each sender": behind a proxy all visitors have the same few addresses.
+- **Answering.** The browser is led (303) to one of three pages of the signed package: `/contact/sent/`, `/contact/again/` (something has to be corrected, `#name` and so on says what) and `/contact/later/` (it was
+  **not** received: `#limit`, `#full`, `#busy`, `#off`). A reload does not send the form again. A website without all three pages takes no forms, and the tool that packs it refuses a package with only some of them.
+- **Reading.** The form is read by a program that is started for this one form and ends after it (`el0-form`). It has no network, no disk and no memory of anybody else's message. The kernel checks what it says
+  again with the same rules: who takes the program over can say nothing that a stranger could not have sent as a form.
+- **Closing.** Each message is closed with a key of its own from X-Wing (X25519 and ML-KEM-768 together) and ChaCha20-Poly1305, and bound to its number.
+  - The public half of the machine's key pair is under a MAC from the root secret, and is read from the disk and checked before each use. If it is not right, no message is taken, and Mission Control says so.
+  - The private half is closed under the stretched owner key and the root secret together, with a salt of its own. What the sign-in computes is of no use here.
+  - There are two copies, and a change writes the new copy over the spare one before both become the same. A power cut at any step leaves a whole copy. If one is damaged, the next start writes the good one over it.
+  - **A cloud machine keeps its owner key in `OWNER.TXT` on the system disk,** so a new owner key comes with a new system disk, and Mission Control refuses to change it there. The messages are then still closed with the
+    former key: the owner types the new and the former one once, and the kernel closes the private half with the new one. If a cloud machine has a lasting owner journal one day, the change of the owner key has to do this
+    itself, before its record: stretch the three keys at the start, write the copy for the new key, then the record, then make both copies the same.
+  - **Another owner key keeps the pair.** Who knows the former key and has an old copy of both disks can still read messages that come in later. An owner whose key somebody else knows makes a new pair; the messages
+    until then are lost with the old one.
+  - A cloud machine has no factory reset yet. Once it has one, it wipes the two copies first, then the messages.
+  - In the kernel the private half lives in memory for 15 minutes without use at most, and goes with the session and with a change of the owner key.
+- **Who loses the owner key loses the messages.** Also with a passkey, the owner key has to be typed to read them. Date, size and "answered" can be read without it; the name of the sender cannot.
+- **Keeping.** 64 MiB behind the two places of the website, in the same partition: about 4,800 messages of up to 2,000 characters. Nothing unread is ever overwritten. Mission Control warns from 80 %, and when it is full, the
+  visitor is told that the message was not received.
+- **Limits.** 5 an hour and 10 a day from one sender, 30 an hour and 100 a day from all. Who the sender is, a proxy says in a header; that is believed only where the network rules let nobody but the proxy in.
+  Without that, only the limit for all counts.
+- **Deleting.** 90 days after the answer, and after one year at the latest. By age only while the clock has gone on evenly for an hour: a clock that jumps, or is not trusted, deletes nothing, and Mission Control says so.
+
+**How it is proven so far:** host tests cut the power at every write and every flush, with any part of what was not flushed on the disk, for the messages and for the key pair; the three examples of the X-Wing draft (version 10)
+come out the same; a fuzz target reads any form, any word of the reader and any store.

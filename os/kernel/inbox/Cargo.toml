@@ -1,0 +1,25 @@
+[package]
+name = "heqk-inbox"
+version = "0.0.26"
+edition = "2021"
+license = "LicenseRef-HookProbe-HRL-1.0"
+description = "Messages from a form on a website: checked, limited, kept sealed, deleted in time"
+publish = false
+
+[lib]
+name = "inbox"
+
+[workspace]
+
+[features]
+# The owner's key pair. The process that reads a form builds without it, and so without any of these crates.
+keys = ["dep:boot-abi", "dep:chacha20poly1305", "dep:ml-kem", "dep:sha3", "dep:shake", "dep:x25519-dalek", "dep:zeroize"]
+
+[dependencies]
+boot-abi = { path = "../boot-abi", optional = true }
+chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"], optional = true }
+ml-kem = { version = "=0.3.8", default-features = false, features = ["zeroize"], optional = true }
+sha3 = { version = "0.12", default-features = false, optional = true }
+shake = { version = "0.1", default-features = false, optional = true }
+x25519-dalek = { version = "=3.0.0", default-features = false, features = ["static_secrets", "zeroize"], optional = true }
+zeroize = { version = "1", default-features = false, features = ["alloc"], optional = true }

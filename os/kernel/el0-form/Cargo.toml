@@ -1,0 +1,28 @@
+# The reader of one form of a public website (ADR 0097 A2): `inbox::Said` behind `hal::appabi`. Started for each form, ended after it.
+# Rights: Io of 13 pages. A detached crate.
+[package]
+name = "el0-form"
+version = "0.0.26"
+edition = "2021"
+publish = false  # first-party: never published to crates.io (ADR 0063 G4)
+license = "LicenseRef-HookProbe-HRL-1.0"
+
+[workspace]
+
+[[bin]]
+name = "el0-form"
+path = "src/main.rs"
+
+[features]
+cm5 = []
+
+[dependencies]
+hal = { path = "../hal", features = ["apps"] }
+heqk-inbox = { path = "../inbox" }
+
+[profile.release]
+overflow-checks = true  # a wrong length or index stops this program, and the sender is asked to try again
+panic = "abort"
+opt-level = "s"
+lto = true
+codegen-units = 1

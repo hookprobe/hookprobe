@@ -43,7 +43,7 @@ GATES = ALL - {"qemu", "fuzz"}
 # A crate's area by where it lives.
 # The identity crates are linked by no image yet: the day the kernel depends on one, the graph adds its areas.
 CRATE_AREAS = (("os/kernel/site/", {"kernel"}), ("os/kernel/el0-pages/", {"kernel"}), ("tools/build/sitepack/", {"kernel"}),  # no image links the page server yet
-               ("os/kernel/certreq/", {"kernel"}), ("os/kernel/rootsecret/", {"kernel"}),  # the graph adds the areas of what links them
+               ("os/kernel/certreq/", {"kernel"}), ("os/kernel/rootsecret/", {"kernel"}), ("os/kernel/inbox/", {"kernel"}), ("os/kernel/el0-form/", {"kernel"}),  # the graph adds the areas of what links them
                ("os/kernel/passkey/", {"kernel"}), ("os/kernel/idlog/", {"kernel"}), ("os/kernel/iam/", {"kernel"}),
                ("os/kernel/idhost/", {"kernel"}), ("os/kernel/idsrv/", {"kernel"}), ("os/kernel/idstore/", {"kernel"}),
                ("os/conductor/", {"conductor"}), ("os/rf/", {"rf"}), ("os/kernel/", HEQK),
