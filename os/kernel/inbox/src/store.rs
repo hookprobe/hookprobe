@@ -12,6 +12,8 @@
 //! - **The version is under the checksum**, so a changed bit in it is damage like any other and does not look like a newer program's place.
 //!   Every later version keeps the mark, the version, the length and the checksum where they are: only so can this one tell a newer place
 //!   from a damaged one without knowing what is in it.
+//! - **Each message names the key pair that closed it**, by its generation. So the messages of a pair that was given up can be told from the others,
+//!   also when the power went in the middle of giving it up.
 //! - The checksum finds accidents, not attacks: whoever writes to the store can change the times or delete, but not read, and [`crate::Seal`] says
 //!   that a changed or exchanged message does not open.
 
@@ -28,8 +30,8 @@ const _: () = assert!(HEAD + crate::MOST + SEALING <= SLOT);
 const SLOT: usize = BLOCK * SLOT_BLOCKS as usize;
 const MARK: [u8; 4] = *b"HQIN";
 const VERSION: u8 = 1;
-/// Mark, version, answered, length, checksum, revision, id, came in, answered at.
-const HEAD: usize = 4 + 1 + 1 + 2 + 4 + 4 + 8 + 8 + 8;
+/// Mark, version, answered, length, checksum, revision, key pair, id, came in, answered at.
+const HEAD: usize = 4 + 1 + 1 + 2 + 4 + 4 + 4 + 8 + 8 + 8;
 
 /// The caller's. What is read and written is always whole blocks.
 pub trait Store {
@@ -80,7 +82,14 @@ enum Slot {
     Empty,
     /// To be wiped.
     Waste,
-    Used(Entry, u32),
+    Used(Entry, Print),
+}
+
+/// What only the store asks for: which writing of the message this is, and the generation of the key pair that closed it.
+#[derive(Clone, Copy, PartialEq)]
+struct Print {
+    revision: u32,
+    key: u32,
 }
 
 pub(crate) struct Slots<S> {
@@ -124,7 +133,7 @@ impl<S: Store> Opening<S> {
         let damaged = all.slots.iter().filter(|s| **s == Slot::Waste).count();
         // Of two with the same number, the one with the higher revision
         let mut used: Vec<(u64, u32, usize)> = Vec::with_capacity(all.entries().count());
-        used.extend(all.slots.iter().enumerate().filter_map(|(i, s)| if let Slot::Used(e, r) = s { Some((e.id, *r, i)) } else { None }));
+        used.extend(all.slots.iter().enumerate().filter_map(|(i, s)| if let Slot::Used(e, r) = s { Some((e.id, r.revision, i)) } else { None }));
         used.sort_unstable();
         for (older, newer) in used.iter().zip(used.iter().skip(1)) {
             if older.0 == newer.0 {
@@ -174,7 +183,7 @@ impl<S: Store> Slots<S> {
         if first.starts_with(&MARK) && first.get(4).is_some_and(|v| *v > VERSION) && whole(&raw) {
             return Err(BadStore::Newer);
         }
-        Ok(unpack(&raw).map_or(Slot::Waste, |(entry, revision, _)| Slot::Used(entry, revision)))
+        Ok(unpack(&raw).map_or(Slot::Waste, |(entry, print, _)| Slot::Used(entry, print)))
     }
 
     /// As many blocks as the head asks for.
@@ -186,7 +195,7 @@ impl<S: Store> Slots<S> {
         (rest.is_empty() || self.store.read(block, rest)).then_some(raw)
     }
 
-    fn find(&self, id: u64) -> Option<(usize, Entry, u32)> {
+    fn find(&self, id: u64) -> Option<(usize, Entry, Print)> {
         self.slots.iter().enumerate().find_map(|(i, s)| match s {
             Slot::Used(e, r) if e.id == id => Some((i, *e, *r)),
             _ => None,
@@ -202,21 +211,21 @@ impl<S: Store> Slots<S> {
         (free > 1).then(|| last.saturating_add(1).min(u64::from(u32::MAX)) << 32 | u64::from(random))
     }
 
-    pub(crate) fn add(&mut self, id: u64, came_in: Option<u64>, sealed: &[u8]) -> bool {
-        self.find(id).is_none() && self.put(Entry { id, came_in, answered: None }, 0, sealed)
+    pub(crate) fn add(&mut self, id: u64, came_in: Option<u64>, key: u32, sealed: &[u8]) -> bool {
+        self.find(id).is_none() && self.put(Entry { id, came_in, answered: None }, Print { revision: 0, key }, sealed)
     }
 
     /// Into an empty place.
-    fn put(&mut self, entry: Entry, revision: u32, sealed: &[u8]) -> bool {
+    fn put(&mut self, entry: Entry, print: Print, sealed: &[u8]) -> bool {
         let Some(i) = self.slots.iter().position(|s| *s == Slot::Empty) else { return false };
-        let Some(raw) = pack(&entry, revision, sealed) else { return false };
+        let Some(raw) = pack(&entry, print, sealed) else { return false };
         let Some((first, rest)) = raw.split_at_checked(BLOCK) else { return false };
         if !(self.write(i, 0, first) && (rest.is_empty() || self.write(i, 1, rest))) {
             self.set(i, Slot::Waste);
             self.wipe(i);
             return false;
         }
-        self.set(i, Slot::Used(entry, revision));
+        self.set(i, Slot::Used(entry, print));
         true
     }
 
@@ -261,9 +270,9 @@ impl<S: Store> Slots<S> {
 
     /// The same message with other times, in another place.
     fn change(&mut self, entry: Entry) -> bool {
-        let Some((i, _, revision)) = self.find(entry.id) else { return false };
+        let Some((i, _, print)) = self.find(entry.id) else { return false };
         let Some(sealed) = self.sealed(entry.id) else { return false };
-        if !self.put(entry, revision.saturating_add(1), &sealed) {
+        if !self.put(entry, Print { revision: print.revision.saturating_add(1), ..print }, &sealed) {
             return false;
         }
         self.set(i, Slot::Waste);
@@ -287,6 +296,21 @@ impl<S: Store> Slots<S> {
         if self.wipe_waste() { Done::Yes } else { Done::Failed }
     }
 
+    /// The highest generation that any message names; 0: there is none.
+    pub(crate) fn newest_key(&self) -> u32 {
+        self.slots.iter().filter_map(|s| if let Slot::Used(_, p) = s { Some(p.key) } else { None }).max().unwrap_or(0)
+    }
+
+    /// Deletes up to `most` messages that a key pair before this generation closed. `true`: there is none left.
+    pub(crate) fn give_up(&mut self, before: u32, most: usize) -> bool {
+        let old = |s: &Slot| matches!(s, Slot::Used(_, p) if p.key < before);
+        for _ in 0..most {
+            let Some(i) = self.slots.iter().position(old) else { break };
+            self.set(i, Slot::Waste);
+        }
+        self.wipe_waste() && !self.slots.iter().any(old)
+    }
+
     pub(crate) fn tidy(&mut self, clock: Option<u64>) -> bool {
         let mut ok = self.wipe_waste();
         let Some(now) = clock else { return ok };
@@ -306,7 +330,7 @@ impl<S: Store> Slots<S> {
     }
 }
 
-fn pack(entry: &Entry, revision: u32, sealed: &[u8]) -> Option<Vec<u8>> {
+fn pack(entry: &Entry, print: Print, sealed: &[u8]) -> Option<Vec<u8>> {
     let (answered, at) = match entry.answered {
         None => (0, 0),
         Some(Answered::Sometime) => (1, 0),
@@ -314,7 +338,8 @@ fn pack(entry: &Entry, revision: u32, sealed: &[u8]) -> Option<Vec<u8>> {
     };
     // 0 stands for a time that is not known
     let mut rest = Vec::with_capacity(sealed.len().saturating_add(HEAD));
-    rest.extend(revision.to_le_bytes());
+    rest.extend(print.revision.to_le_bytes());
+    rest.extend(print.key.to_le_bytes());
     rest.extend(entry.id.to_le_bytes());
     rest.extend(entry.came_in.unwrap_or(0).to_le_bytes());
     rest.extend(at.to_le_bytes());
@@ -329,7 +354,7 @@ fn pack(entry: &Entry, revision: u32, sealed: &[u8]) -> Option<Vec<u8>> {
     Some(raw)
 }
 
-fn unpack(raw: &[u8]) -> Option<(Entry, u32, &[u8])> {
+fn unpack(raw: &[u8]) -> Option<(Entry, Print, &[u8])> {
     let mut left = raw;
     let (mark, [version, answered]) = (take::<4>(&mut left)?, take::<2>(&mut left)?);
     let (len, sum) = (take::<2>(&mut left)?, take::<4>(&mut left)?);
@@ -338,7 +363,7 @@ fn unpack(raw: &[u8]) -> Option<(Entry, u32, &[u8])> {
         return None;
     }
     let mut left = rest;
-    let revision = u32::from_le_bytes(take(&mut left)?);
+    let [revision, key] = [take(&mut left)?, take(&mut left)?].map(u32::from_le_bytes);
     let [id, came_in, at] = [take(&mut left)?, take(&mut left)?, take(&mut left)?].map(u64::from_le_bytes);
     let answered = match answered {
         0 => None,
@@ -346,7 +371,7 @@ fn unpack(raw: &[u8]) -> Option<(Entry, u32, &[u8])> {
         2 => Some(Answered::At(at)),
         _ => return None,
     };
-    Some((Entry { id, came_in: (came_in != 0).then_some(came_in), answered }, revision, left))
+    Some((Entry { id, came_in: (came_in != 0).then_some(came_in), answered }, Print { revision, key }, left))
 }
 
 /// Does the checksum of this place hold, read the way every version writes it? Asked of a place with a higher version.

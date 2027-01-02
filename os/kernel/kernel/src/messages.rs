@@ -86,7 +86,8 @@ struct State {
     asking: Option<Asking>,
     answer: Option<Result<(), &'static str>>,
     opened: Option<(Opened, [u8; 16], u64)>,
-    /// The owner has begun anew: what came in up to here can never be read, and goes. Until that is done no form is taken.
+    /// Messages of a key pair that was given up may be there: nobody can read them any more, and they go. Until that is done no form is taken.
+    /// So at each start, and whenever a new pair was begun, also if that did not work to the end.
     lost: bool,
     seats: Places<SEATS>,
     got: [usize; SEATS],
@@ -270,6 +271,7 @@ pub fn turn(now: i64, clock: Option<u64>, auth: &Auth) {
                     Ok((inbox, damaged)) => {
                         let (taken, room) = inbox.taken();
                         kprint!(" [FORM] {} messages, room for {}; {} places were damaged and are wiped\n", taken, room, damaged);
+                        s.lost = true; // the power may have gone in the middle of giving a pair up
                         Store::Ready(inbox)
                     }
                     Err(why) => Store::None(bad(why)),
@@ -278,7 +280,8 @@ pub fn turn(now: i64, clock: Option<u64>, auth: &Auth) {
             Err(why) => s.store = Store::None(bad(why)),
         },
         Store::Ready(inbox) if s.lost => {
-            s.lost = work(|| (0..4).all(|_| inbox.before(u64::MAX).is_some_and(|e| inbox.delete(e.id) == Done::Yes)) || inbox.before(u64::MAX).is_some());
+            let pair = s.keeper.as_mut().and_then(|k| work(|| k.generation()));
+            s.lost = pair.is_some_and(|pair| !work(|| inbox.give_up(pair, 4)));
         }
         Store::Ready(inbox) if now - s.tidied >= TIDY_MS => {
             s.tidied = now;
@@ -331,9 +334,9 @@ pub fn open_ready(who: usize, c: &Ctx, body: &[u8], auth: &mut Auth) -> bool {
     let went = work(|| s.go(who, c, body, session, keys, auth));
     wipe(&mut b);
     wipe(&mut f);
+    // `go` has taken what belonged to this connection. What another one waits for is not touched
     let waits = went == Ok(false);
     if !waits {
-        s.asking = None;
         s.answer = Some(went.map(|_| ()));
     }
     !waits
@@ -348,12 +351,16 @@ impl State {
     /// `Ok(true)`: the messages are open for this session.
     fn go(&mut self, who: usize, c: &Ctx, body: &[u8], session: [u8; 16], (key, former): (&str, &str), auth: &mut Auth) -> Result<bool, &'static str> {
         let keeper = self.keeper.as_mut().ok_or(NOT_HERE)?;
+        let above = inbox(&mut self.store)?.newest_key();
         let digest = boot_abi::sha256::digest(body);
         let mine = self.asking.take_if(|a| a.who == who && a.session == session && a.body == digest);
+        if matches!(mine, Some(Asking { step: Step::Make, .. })) {
+            self.lost = true;
+        }
         let next = match mine {
             Some(a) => {
                 let mut v = auth.third_take(who).ok_or(LATE)?;
-                let went = after(keeper, a, &v, c, auth);
+                let went = after(keeper, a, &v, above, c, auth);
                 wipe(&mut v);
                 went?
             }
@@ -378,10 +385,7 @@ impl State {
             }
         };
         let step = match next {
-            Went::There(opened, new) => {
-                if new && !matches!(&self.store, Store::Ready(inbox) if inbox.taken().0 == 0) {
-                    self.lost = true;
-                }
+            Went::There(opened) => {
                 self.opened = Some((opened, session, c.now_ms));
                 return Ok(true);
             }
@@ -402,12 +406,11 @@ impl State {
 
 enum Went {
     On(Step),
-    /// Open, and whether with a new pair.
-    There(Opened, bool),
+    There(Opened),
 }
 
 /// The key for this step is stretched.
-fn after(keeper: &mut Keeper<Place>, a: Asking, v: &[u8; 32], c: &Ctx, auth: &mut Auth) -> Result<Went, &'static str> {
+fn after(keeper: &mut Keeper<Place>, a: Asking, v: &[u8; 32], above: u32, c: &Ctx, auth: &mut Auth) -> Result<Went, &'static str> {
     let session = crate::mcauth::session_tag(c.session);
     let note = |what: &[u8]| { let _ = crate::ownerapi::audit_artifact("messages", 1, what, session, c.now_ms); };
     let more = |n: usize, k: &mut Keeper<Place>| n + 1 < k.locks().len();
@@ -415,7 +418,7 @@ fn after(keeper: &mut Keeper<Place>, a: Asking, v: &[u8; 32], c: &Ctx, auth: &mu
         Step::Open(n) => match keeper.open(v, a.lock) {
             Some(opened) => {
                 let _ = keeper.settle(&opened); // one copy is enough to read
-                Went::There(opened, false)
+                Went::There(opened)
             }
             None if more(n, keeper) => Went::On(Step::Open(n + 1)),
             None => return Err(OTHER_KEY),
@@ -429,17 +432,17 @@ fn after(keeper: &mut Keeper<Place>, a: Asking, v: &[u8; 32], c: &Ctx, auth: &mu
             }
         },
         Step::Make => {
-            let opened = keeper.begin(v, a.lock, random().ok_or(NO_RANDOM)?).ok_or(DISK)?;
+            let opened = keeper.begin(v, a.lock, random().ok_or(NO_RANDOM)?, above).ok_or(DISK)?;
             kprint!(" [FORM] the messages have a new key\n");
             note(b"a new key for the messages");
-            Went::There(opened, true)
+            Went::There(opened)
         }
         Step::Close(old) => {
             let new = keeper.change(&old, v, a.lock).ok_or(DISK)?;
             let _ = keeper.settle(&new); // if not, the next opening does it
             kprint!(" [FORM] the messages are closed with the new owner key from now on\n");
             note(b"the messages are closed with the new owner key");
-            Went::There(new, false)
+            Went::There(new)
         }
     })
 }

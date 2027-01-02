@@ -138,16 +138,23 @@ impl<S: Store> Keeper<S> {
 
     /// Makes a key pair. What is there is lost with every message that it closed: the caller asks the owner first unless the state is
     /// [`State::None`]. `lock`: with a new random salt; one that is on the disk already is refused. `seed`: random, and never used for anything else.
-    pub fn begin(&mut self, stretched: &[u8; 32], lock: Lock, seed: [u8; 32]) -> Option<Opened> {
+    /// `above`: [`crate::Inbox::newest_key`]. The new pair comes after it, also when no whole copy says which one was the last.
+    /// `None`: it did not work, and yet the new pair may count already; [`Keeper::generation`] says so.
+    pub fn begin(&mut self, stretched: &[u8; 32], lock: Lock, seed: [u8; 32], above: u32) -> Option<Opened> {
         let seed = Zeroizing::new(seed);
         let looks = [self.look(0), self.look(1)];
         if looks.iter().any(|l| matches!(l, Look::Unread)) || self.known(&lock) {
             return None;
         }
-        let last = looks.iter().filter_map(|l| if let Look::Good(c) = l { Some(c.generation) } else { None }).max().unwrap_or(0);
+        let last = looks.iter().filter_map(|l| if let Look::Good(c) = l { Some(c.generation) } else { None }).max().unwrap_or(0).max(above);
         let copy = self.copy(last.checked_add(1)?, stretched, lock, &seed)?;
         let opened = Opened { seed, at: 0 };
         (self.write(0, &copy) && self.write(1, &copy)).then_some(opened)
+    }
+
+    /// Which pair this is: each new one has a higher number. `None`: there is no whole copy of one.
+    pub fn generation(&mut self) -> Option<u32> {
+        self.newest().first().map(|(_, c)| c.generation)
     }
 
     /// The private half. `None`: the wrong owner key, or `lock` is none of [`Keeper::locks`].
@@ -186,7 +193,7 @@ impl<S: Store> Keeper<S> {
     /// new ones each time.
     pub fn closing<R: FnMut(&mut [u8; 64]) -> bool>(&mut self, random: R) -> Option<Closing<R>> {
         let (_, copy) = self.newest().into_iter().next()?;
-        Some(Closing { public: copy.public, random })
+        Some(Closing { public: copy.public, generation: copy.generation, random })
     }
 
     fn copy(&self, generation: u32, stretched: &[u8; 32], lock: Lock, seed: &[u8; 32]) -> Option<Vec<u8>> {
@@ -260,6 +267,7 @@ fn parse(root: &[u8; 32], raw: &[u8]) -> Option<Copy> {
 /// See [`Keeper::closing`].
 pub struct Closing<R> {
     public: Box<[u8; PUBLIC]>,
+    generation: u32,
     random: R,
 }
 
@@ -272,6 +280,9 @@ impl<R: FnMut(&mut [u8; 64]) -> bool> Seal for Closing<R> {
         let (ct, shared) = encapsulate(&self.public, &random)?;
         let closed = cipher(&shared, id).encrypt(&[0; 12].into(), message).ok()?;
         Some([ct, closed].concat())
+    }
+    fn generation(&self) -> u32 {
+        self.generation
     }
 }
 

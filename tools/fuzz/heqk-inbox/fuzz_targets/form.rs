@@ -26,6 +26,9 @@ impl Store for Disk {
 }
 struct Plain;
 impl Seal for Plain {
+    fn generation(&self) -> u32 {
+        1
+    }
     fn seal(&mut self, _: u64, message: &[u8]) -> Option<Vec<u8>> {
         Some(message.to_vec())
     }

@@ -59,6 +59,8 @@ pub struct Time {
 pub trait Seal {
     /// `id` has to be bound to it, so that nobody can exchange two messages. `None`: it did not work.
     fn seal(&mut self, id: u64, message: &[u8]) -> Option<Vec<u8>>;
+    /// Which key pair it closes with. A later one has a higher number.
+    fn generation(&self) -> u32;
 }
 
 /// What to tell the sender.
@@ -146,7 +148,7 @@ impl<S: Store> Inbox<S> {
         let Some(id) = self.slots.room(random) else { return Answer::Busy(Why::Full) };
         let Some(sealed) = seal.seal(id, &message.write()) else { return Answer::Busy(Why::Failed) };
         let clock = self.believed(now);
-        if !self.slots.add(id, clock, &sealed) {
+        if !self.slots.add(id, clock, seal.generation(), &sealed) {
             return Answer::Busy(Why::Failed);
         }
         self.limits.count(from, now.up);
@@ -177,6 +179,17 @@ impl<S: Store> Inbox<S> {
     /// At once. All its bytes are written over with zeros.
     pub fn delete(&mut self, id: u64) -> Done {
         self.slots.delete(id)
+    }
+
+    /// The highest generation of a key pair that a message here was closed with; 0: there is no message.
+    pub fn newest_key(&self) -> u32 {
+        self.slots.newest_key()
+    }
+
+    /// Deletes up to `most` messages of key pairs BEFORE this generation: nobody can open them any more. Never those of a later one: if there is
+    /// one, the key that is there is an old copy. `true`: nothing of them is left. Call it at the start and after a new pair, until it says so.
+    pub fn give_up(&mut self, before: u32, most: usize) -> bool {
+        self.slots.give_up(before, most)
     }
 
     /// Call it every few minutes: it deletes what is too old, forgets the addresses of the last hour, and finishes what a full or failing store

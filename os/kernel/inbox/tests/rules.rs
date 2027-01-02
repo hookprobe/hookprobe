@@ -17,12 +17,18 @@ fn disk(places: u32, apart: u32) -> Disk {
 /// Not a real one: turns the bytes and puts the number in front.
 struct Turn;
 impl Seal for Turn {
+    fn generation(&self) -> u32 {
+        1
+    }
     fn seal(&mut self, id: u64, message: &[u8]) -> Option<Vec<u8>> {
         Some(id.to_le_bytes().into_iter().chain(message.iter().map(|b| !b)).collect())
     }
 }
 struct Broken(Option<usize>);
 impl Seal for Broken {
+    fn generation(&self) -> u32 {
+        1
+    }
     fn seal(&mut self, _: u64, _: &[u8]) -> Option<Vec<u8>> {
         self.0.map(|n| vec![7; n])
     }
@@ -227,7 +233,7 @@ fn a_full_store_takes_nothing_and_loses_nothing() {
 
 #[test]
 fn sealed_bytes_that_do_not_fit() {
-    let room = SLOT_BLOCKS as usize * BLOCK - 40;
+    let room = SLOT_BLOCKS as usize * BLOCK - 44;
     let mut inbox = opened(disk(3, 1));
     assert_eq!(inbox.accept(&said(&wrote("x")), Some(from(1)), at(0), 1, &mut Broken(Some(room + 1))), Busy(Why::Failed));
     assert_eq!(inbox.accept(&said(&wrote("x")), Some(from(1)), at(0), 1, &mut Broken(Some(room))), Thanks);
@@ -238,6 +244,9 @@ fn sealed_bytes_that_do_not_fit() {
     let long = form(&"ж".repeat(100), &format!("{}@b.example", "a".repeat(244)), "personal data", &"😀".repeat(2000));
     struct Around;
     impl Seal for Around {
+        fn generation(&self) -> u32 {
+            1
+        }
         fn seal(&mut self, _: u64, m: &[u8]) -> Option<Vec<u8>> {
             Some([m, &[1; SEALING]].concat())
         }
@@ -301,7 +310,7 @@ fn a_store_that_does_not_fit() {
     let mut inbox = opened(disk(3, 1));
     assert_eq!(inbox.accept(&said(&wrote("x")), Some(from(1)), at(0), 1, &mut Turn), Thanks);
     let good = inbox.close();
-    let len = 40 + u16::from_le_bytes([good.data[0][6], good.data[0][7]]) as usize;
+    let len = 44 + u16::from_le_bytes([good.data[0][6], good.data[0][7]]) as usize;
     assert!(len <= BLOCK && good.data[0][4] == 1);
     // A newer program wrote it: a higher version, and a checksum that holds with it
     let signed = |version: u8| {
@@ -338,7 +347,7 @@ fn every_damaged_byte_is_noticed() {
     assert_eq!(inbox.answered(id, at(1)), Done::Yes);
     let good = inbox.close();
     let place = SLOT_BLOCKS as usize;
-    let len = 40 + u16::from_le_bytes([good.data[place][6], good.data[place][7]]) as usize;
+    let len = 44 + u16::from_le_bytes([good.data[place][6], good.data[place][7]]) as usize;
     assert!(len < BLOCK);
     for byte in 0..len {
         for bit in [1, 0x80] {
@@ -539,5 +548,46 @@ fn a_form_that_is_cut_at_every_length() {
         for end in ["%", "%4", "%e", "%%", "&%", "=%"] {
             assert!(matches!(said(&[&whole[..n], end.as_bytes()].concat()), Said::Wrong(_)), "{n} {end}");
         }
+    }
+}
+
+/// Closes with the pair of this generation.
+struct Pair(u32);
+impl Seal for Pair {
+    fn seal(&mut self, id: u64, message: &[u8]) -> Option<Vec<u8>> {
+        Turn.seal(id, message)
+    }
+    fn generation(&self) -> u32 {
+        self.0
+    }
+}
+
+#[test]
+fn only_messages_of_an_older_key_pair_are_given_up() {
+    let filled = || {
+        let mut inbox = opened(disk(9, 1));
+        assert_eq!(inbox.newest_key(), 0);
+        for (n, key) in [(1, 1), (2, 2), (3, 1), (4, 3), (5, 1)] {
+            assert_eq!(inbox.accept(&said(&wrote(&n.to_string())), None, at(0), n, &mut Pair(key)), Thanks);
+        }
+        // a time that is written later keeps the pair
+        let first = inbox.list().last().unwrap().id;
+        assert_eq!((inbox.answered(first, at(1)), inbox.newest_key()), (Done::Yes, 3));
+        inbox
+    };
+    let mut inbox = opened(filled().close());
+    assert!(inbox.give_up(1, 4) && inbox.taken().0 == 5, "nothing is older than the first");
+    assert!(!inbox.give_up(2, 2) && inbox.taken().0 == 3, "two at a time");
+    assert!(inbox.give_up(2, 2) && inbox.give_up(2, 2));
+    assert_eq!(texts(&mut inbox), ["4", "2"], "the later ones stay, also the one of a pair that is not there");
+    assert_eq!(texts(&mut opened(inbox.close())), ["4", "2"]);
+    // and the power goes at each step of it
+    for (cut, lands) in (1..=20).flat_map(|cut| LANDS.map(|l| (cut, l))) {
+        let mut inbox = opened(Disk { cut, lands, ..filled().close().again() });
+        let done = inbox.give_up(2, 9);
+        let mut inbox = opened(inbox.close().again());
+        assert!(!done || texts(&mut inbox) == ["4", "2"], "{cut} {lands:?}");
+        assert!(inbox.give_up(2, 9));
+        assert_eq!(texts(&mut inbox), ["4", "2"], "{cut} {lands:?}");
     }
 }

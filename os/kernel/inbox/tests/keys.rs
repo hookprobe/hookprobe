@@ -62,7 +62,7 @@ fn cuts() -> impl Iterator<Item = (usize, Lands)> {
     (1..=4).flat_map(|cut| LANDS.map(|l| (cut, l)))
 }
 fn made() -> Disk {
-    let (disk, ok) = with(empty(), |k| k.begin(&stretch("old key", lock(1)), lock(1), [3; 32]).is_some());
+    let (disk, ok) = with(empty(), |k| k.begin(&stretch("old key", lock(1)), lock(1), [3; 32], 0).is_some());
     assert!(ok);
     disk
 }
@@ -116,7 +116,7 @@ fn another_machine_or_a_changed_disk() {
     }
     let mut k = keeper(Disk { unreadable: true, ..good });
     assert_eq!(k.state(), State::Unread);
-    assert!(k.begin(&[0; 32], lock(1), [1; 32]).is_none(), "nothing is written over what could not be read");
+    assert!(k.begin(&[0; 32], lock(1), [1; 32], 0).is_none(), "nothing is written over what could not be read");
     assert!(Keeper::new(Disk { data: vec![[0; BLOCK]; 31], ..empty() }, ROOT).is_none());
 }
 
@@ -169,13 +169,13 @@ fn the_power_goes_at_every_step_of_a_change() {
 #[test]
 fn the_power_goes_while_the_pair_is_made() {
     for (cut, lands) in cuts() {
-        let (disk, ok) = with(Disk { cut, lands, ..empty() }, |k| k.begin(&stretch("old key", lock(1)), lock(1), [3; 32]).is_some());
+        let (disk, ok) = with(Disk { cut, lands, ..empty() }, |k| k.begin(&stretch("old key", lock(1)), lock(1), [3; 32], 0).is_some());
         assert!(!ok);
         let mut k = keeper(disk.again());
         assert_eq!(k.state(), if cut <= 2 { State::None } else { State::Ready }, "{cut}");
         // a start without the owner: the copy that is there is there twice, and one of them may break now
         assert!(k.mend());
-        let opened = if cut <= 2 { k.begin(&stretch("old key", lock(3)), lock(3), [3; 32]) } else { open(&mut k, "old key") };
+        let opened = if cut <= 2 { k.begin(&stretch("old key", lock(3)), lock(3), [3; 32], 0) } else { open(&mut k, "old key") };
         assert!(k.settle(&opened.unwrap()));
     }
 }
@@ -210,15 +210,15 @@ fn one_good_copy_is_written_over_the_other() {
 fn a_salt_is_used_once() {
     let mut k = keeper(made());
     let old = open(&mut k, "old key").unwrap();
-    assert!(k.change(&old, &stretch("new key", lock(1)), lock(1)).is_none() && k.begin(&stretch("new key", lock(1)), lock(1), [4; 32]).is_none());
+    assert!(k.change(&old, &stretch("new key", lock(1)), lock(1)).is_none() && k.begin(&stretch("new key", lock(1)), lock(1), [4; 32], 0).is_none());
     assert!(k.change(&old, &stretch("new key", lock(2)), lock(2)).is_some());
     // also of a copy that is damaged
     let mut bad = made();
     bad.data[1][9] ^= 1;
     bad.data[17][9] ^= 1;
     let mut k = keeper(bad);
-    assert!(k.state() == State::Damaged && k.begin(&stretch("new key", lock(1)), lock(1), [4; 32]).is_none());
-    assert!(k.begin(&stretch("new key", lock(2)), lock(2), [4; 32]).is_some());
+    assert!(k.state() == State::Damaged && k.begin(&stretch("new key", lock(1)), lock(1), [4; 32], 0).is_none());
+    assert!(k.begin(&stretch("new key", lock(2)), lock(2), [4; 32], 0).is_some());
 }
 
 #[test]
@@ -235,15 +235,28 @@ fn erased() {
 fn a_new_pair_after_the_owner_key_was_lost() {
     let sealed = seal(&mut keeper(made()), 5).unwrap();
     for (cut, lands) in cuts().chain([(usize::MAX, Lands::All)]) {
-        let (disk, ok) = with(Disk { cut, lands, ..made().again() }, |k| k.begin(&stretch("new key", lock(2)), lock(2), [4; 32]).is_some());
+        let (disk, ok) = with(Disk { cut, lands, ..made().again() }, |k| k.begin(&stretch("new key", lock(2)), lock(2), [4; 32], 0).is_some());
         assert_eq!(ok, cut == usize::MAX);
         let mut k = keeper(disk.again());
         let (owner, wrong) = if cut <= 2 { ("old key", "new key") } else { ("new key", "old key") };
         assert!(open(&mut k, wrong).is_none());
+        assert_eq!(k.generation(), Some(if cut <= 2 { 1 } else { 2 }), "the new pair counts as soon as one copy of it is whole, also if `begin` said no");
         let opened = open(&mut k, owner).unwrap();
         assert_eq!(opened.message(5, &sealed).is_some(), cut <= 2, "the old messages stay closed for the new pair");
         assert!(k.settle(&opened));
         let new = seal(&mut k, 6).unwrap();
         assert_eq!(opened.message(6, &new), Some(message()), "what comes in is closed for the pair that the owner opens");
     }
+}
+
+#[test]
+fn a_new_pair_comes_after_every_message_that_is_there() {
+    let mut bad = made();
+    for at in [0, 16] {
+        bad.data[at][9] ^= 1; // both copies: nothing says any more which pair it was
+    }
+    let mut k = keeper(bad);
+    assert_eq!((k.state(), k.generation()), (State::Damaged, None));
+    assert!(k.begin(&stretch("new key", lock(2)), lock(2), [4; 32], 7).is_some());
+    assert_eq!((k.generation(), k.closing(|_| true).unwrap().generation()), (Some(8), 8));
 }

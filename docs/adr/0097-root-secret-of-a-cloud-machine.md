@@ -223,6 +223,8 @@ A visitor can write to the owner of the website. heqk sends no e-mail: the messa
     itself, before its record: stretch the three keys at the start, write the copy for the new key, then the record, then make both copies the same.
   - **Another owner key keeps the pair.** Who knows the former key and has an old copy of both disks can still read messages that come in later. An owner whose key somebody else knows makes a new pair; the messages
     until then are lost with the old one.
+  - Each message names the key pair that closed it, by a number that rises with each new pair. At each start, and after a new pair, the machine deletes the messages of earlier pairs, also when the power went in
+    the middle of it. It never deletes those of a later pair: then the key on the disk is an old copy, and not the message.
   - A cloud machine has no factory reset yet. Once it has one, it wipes the two copies first, then the messages.
   - In the kernel the private half lives in memory for 15 minutes without use at most, and goes with the session and with a change of the owner key.
 - **Who loses the owner key loses the messages.** Also with a passkey, the owner key has to be typed to read them. Date, size and "answered" can be read without it; the name of the sender cannot.

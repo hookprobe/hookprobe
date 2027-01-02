@@ -567,7 +567,15 @@ def messages(m):
     with reach(control) as t:
         assert ask(t, "/api/messages", control)[0] == 401, "the list, for somebody who is not signed in"
     assert o.post("/api/messages/open", "owner_key=wrong")["refused"] == "re-authentication failed"
-    assert opens(o) is None and letters(o, 0)["open"], "the first key"
+    # somebody else with a wrong key, while this one is being stretched, takes nothing from it
+    other, went = Owner(control), []
+    first = threading.Thread(target=lambda: went.append(opens(o)))
+    first.start()
+    time.sleep(1)
+    assert other.post("/api/messages/open", "owner_key=wrong")["refused"] == "re-authentication failed"
+    assert first.is_alive() and not went, "the key was stretched before the other one asked: this proves nothing"
+    first.join()
+    assert went == [None] and letters(o, 0)["open"], f"the first key: {went}"
     assert sent() == (303, "/contact/sent/"), "a form"
     assert sent(pieces=7, origin=None) == (303, "/contact/sent/"), "a form in seven pieces"
     first = letters(o, 2)["list"][0]

@@ -58,6 +58,9 @@ impl Store for Plain {
 /// As long as the real one.
 struct Longer;
 impl Seal for Longer {
+    fn generation(&self) -> u32 {
+        1
+    }
     fn seal(&mut self, _: u64, message: &[u8]) -> Option<Vec<u8>> {
         let mut out = Vec::with_capacity(message.len() + SEALING);
         out.extend(message);
