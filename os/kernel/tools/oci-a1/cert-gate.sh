@@ -15,6 +15,8 @@
 #   packet in two halves; many visitors who ask nothing, and many connections that say nothing, do not keep the owner out
 #   a visitor sends a form: nobody can before the owner has made a key for it; then the owner reads it, and no other session; it is there after
 #   a restart; with a new system disk that has another owner key the former one opens it once more, and from then on the new one does (A2)
+#   the owner installs a program (feature `apps`, ADR 0095; its packages are made for this build): one that somebody else signed is refused, and what it
+#   keeps is there after an update of it, after a restart and with a new system disk, closed on the disk; taken away, nothing of it is left
 # With SRVGRAPH=1 too (feature `srvgraph`, ADR 0089 A8, a test build only): what the machine began by itself, as its owner reads it. Visitors and a scan
 #   leave nothing there, a wrong owner key many times over reaches the owner's alert hook, and one connection that nothing allows is there at once
 # Without SITE the features are those of the real image (and `vmgate`, because QEMU has no random numbers): all come in at the
@@ -25,7 +27,7 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 OUT=${1:?usage: cert-gate.sh <out-dir>}; mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
 if [ -z "${HEQK_EFI:-}" ]; then
-  HEQK_FEATURES=cloud,mcserve,wpa3,$([ "${SITE:-0}" = 1 ] && echo sitegate || echo visitors,vmgate)$([ "${SRVGRAPH:-0}" = 1 ] && echo ,srvgraph || true) BOOT=0 "$HERE/boot-heqk.sh" "$OUT/build"
+  HEQK_FEATURES=cloud,mcserve,wpa3,$([ "${SITE:-0}" = 1 ] && echo sitegate,apps || echo visitors,vmgate)$([ "${SRVGRAPH:-0}" = 1 ] && echo ,srvgraph || true) BOOT=0 "$HERE/boot-heqk.sh" "$OUT/build"
   HEQK_EFI=$OUT/build/efiboot/aarch64-unknown-uefi/release/efiboot.efi
 fi
 # an owner for this test
@@ -757,6 +759,89 @@ def messages_stay(i, key="owner.key", former=None):
     step(f"PASS the messages are there after {'a new system disk: the former owner key opens them once, then the new one; and a new key gives them up' if former else 'a restart'}")
 
 
+PROGRAM = "app-keep"   # `gen_app_packages` in build.rs: a page, 16 blocks of its own, and a call every 10 s
+
+
+def package(name):
+    return open(glob.glob(f"build/kernel/**/out/app/{name}.hqw", recursive=True)[0], "rb").read()
+
+
+def put_in(o, file):
+    """The owner brings a program, as Mission Control does it: what the device says at the end."""
+    u = o.post("/api/apps/begin", f"size={len(file)}&sha256={hashlib.sha256(file).hexdigest()}&owner_key={o.key}")
+    assert u["ok"], u
+    for at in range(0, len(file), u["chunk_max"]):
+        r = o.post(f"/api/apps/chunk?id={u['id']}&off={at}", file[at:at + u["chunk_max"]])
+        assert r["ok"], r
+    return o.post("/api/apps/finish", f"id={u['id']}")
+
+
+def says(o, path):
+    """A page of the program, asked for as its frame in Mission Control does: with the ticket and without the session. An update ends the ticket."""
+    for _ in range(2):
+        if not (at := getattr(o, "frame", None)):   # one of the 20 writes of a minute
+            opened = o.post("/api/apps/open", f"name={PROGRAM}")
+            assert opened["ok"], opened
+            at = o.frame = opened["path"]
+        with reach(o.name) as t:
+            status, body = ask(t, at + path, o.name, "Sec-Fetch-Dest: iframe\r\n")
+        if status != 404:
+            break
+        o.frame = None
+    assert status == 200, (path, status, body)
+    return body
+
+
+def agrees(o):
+    a = o.get("/api/apps")["apps"][0]
+    assert a["asks"]["rights"] == {"io_pages": 2, "web_kib": 8, "store_kib": 64, "timer_s": 10}, a
+    return o.post("/api/apps", f"op=agree&name={PROGRAM}&package={a['asks']['package']}&owner_key={o.key}")
+
+
+def program(m):
+    """The owner installs a program, and it keeps something (ADR 0095)."""
+    assert "[APPS] programs on the data disk: 0 installed, 0 running, " in m.text, "no place for programs"
+    o = Owner("a.example.org")
+    assert o.get("/api/apps") == {"available": True, "places": 4, "apps": []}, o.get("/api/apps")
+    with reach(o.name) as t:
+        assert ask(t, "/api/apps", o.name)[0] == 401, "the list, for somebody who is not signed in"
+    said = put_in(o, package("key"))
+    assert said.get("refused") == "its package is not signed by HookProbe" and o.get("/api/apps")["apps"] == [], said
+    said = put_in(o, package("keep"))
+    assert said["ok"] and said["state"] == "waits", said
+    assert not o.post("/api/apps/open", f"name={PROGRAM}")["ok"], "a page before the owner's yes"
+    said = agrees(o)
+    assert said["ok"] and said["state"] == "runs", said
+    # the first letter is the kernel's word about the block: 3 written, 1 nothing there, 0 here it is, with how it begins and ends
+    assert says(o, "get/a") == b"1--" and says(o, "put/a/x") == b"3--" and says(o, "get/a") == b"0xx"
+    end = time.time() + 180
+    while (clock := says(o, "get/p"))[:1] != b"0" or clock[2] != 1:   # it counts in there, and notes whether it was told the time
+        assert time.time() < end, f"its clock never called it, or without the time: {clock}"
+        time.sleep(3)
+    said = put_in(o, package("keep2"))
+    assert said["ok"] and said["state"] == "runs", said
+    assert o.get("/api/apps")["apps"][0]["now"]["version"] == 2 and says(o, "get/a") == b"0xx", "after its update"
+    step("PASS the owner installs a program: one that somebody else signed is refused, nothing runs before the yes; it keeps something, its clock calls it with the time, and an update finds what was kept")
+
+
+def program_stays(m, before, writes=None, key="owner.key"):
+    """It runs from the start, and block `before[0]` holds `before[1]`."""
+    assert "[APPS] programs on the data disk: 1 installed, 1 running, " in m.text, "the program did not start by itself"
+    o = Owner("a.example.org", key)
+    a = o.get("/api/apps")["apps"][0]
+    assert a["state"] == "runs" and a["now"]["version"] == 2, a
+    assert says(o, f"get/{before[0]}") == b"0" + before[1].encode() * 2, "what it kept"
+    if writes:
+        assert says(o, f"put/{writes[0]}/{writes[1]}") == b"3--"
+        step("PASS after a restart the program runs by itself and has what it kept")
+        return
+    said = o.post("/api/apps", f"op=remove&name={PROGRAM}&owner_key={o.key}")
+    assert said["ok"] and o.get("/api/apps")["apps"] == [], said
+    assert put_in(o, package("keep"))["state"] == "waits" and agrees(o)["state"] == "runs"
+    assert says(o, "get/a") == says(o, f"get/{before[0]}") == b"1--", "it still has what was there before it was taken away"
+    step("PASS with a new system disk the program runs and has what it kept; taken away and installed again it has nothing")
+
+
 def step(what):
     print(f"[cert-gate] {what}", flush=True)
 
@@ -848,6 +933,7 @@ if SITE:
     slow()
     changes(m)
     kept = messages(m)
+    program(m)
 m.stop()
 if SITE:
     # what lies on the disk: behind 2 MiB, the place for programs and the two places for pages (`hal::pagestore::place`)
@@ -858,6 +944,14 @@ if SITE:
     for said in LETTER["name"], LETTER["email"], "</b> is":
         assert said.encode() not in lies, f"{said} can be read on the disk"
     step("PASS the messages lie on the disk, and nothing of them can be read there")
+    with open("data.img", "rb") as f:
+        f.seek(2 * MIB)
+        packages = f.read(64 * MIB)
+        f.seek((2 + 64 + 65 + 64 + 64) * MIB)
+        lies = f.read(128 * MIB)
+    assert PROGRAM.encode() in packages and len(lies) - lies.count(0) > 2 * 4000, "the program and what it keeps do not lie there"
+    assert b"x" * 32 not in lies, "what the program keeps can be read on the disk"
+    step("PASS the program and what it keeps lie on the data disk, and what it keeps cannot be read there")
     turns = [int(us) for us in re.findall(r"\[SITE\] generation \d+: \d+ bytes came, at most (\d+) us at a time", m.text)]
     assert turns, "the console does not say how long the pieces of a website took"
     step(f"PASS {len(turns)} websites came in pieces, every second one backwards; the longest turn to write them: {max(turns)} us in this emulator")
@@ -874,6 +968,7 @@ if SITE:
     assert "generation 15" in m.text and "generation 14" not in m.text, "the old website after a restart"
     each(own, one)
     messages_stay(kept)
+    program_stays(m, "ax", "by")
 m.stop()
 
 m = Machine(3)
@@ -902,6 +997,7 @@ assert served("next.example.org", "authority.crt") == two, "another certificate 
 if SITE:
     each(own, two)
     messages_stay(kept, "next/owner.key", "owner.key")
+    program_stays(m, "by", key="next/owner.key")
 step("PASS a new system disk: the same key and the same certificate, and nobody has to do anything")
 m.stop()
 step("PASS")

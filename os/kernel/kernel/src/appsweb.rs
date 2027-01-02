@@ -124,7 +124,7 @@ fn answer(r: &Req, dest: &str, auth: &crate::mcauth::Auth, now_ms: u64, head: &m
 }
 
 /// `[P-app-web]`: from the button in Mission Control to the page, and every way to misuse either.
-#[cfg(not(feature = "cm5"))]
+#[cfg(not(any(feature = "cm5", feature = "cloud")))]
 pub fn selftest() -> bool {
     use crate::appsapi;
     use crate::apps::testdisk::{Disk, ROOM, SECTORS_KEPT, START};

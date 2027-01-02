@@ -8884,7 +8884,7 @@ pub extern "C" fn kmain() -> ! {
         let _ = lanaccess::selftest();
         let _ = datavol::selftest();
         #[cfg(not(feature = "cm5"))]
-        let _ = mempressure::selftest(); #[cfg(all(feature = "framefree", any(not(feature = "cloud"), feature = "vmgate")))] let _ = p_frame_free(); #[cfg(all(feature = "framefree", any(not(feature = "cloud"), feature = "vmgate")))] let _ = p_asid_reclaim(); #[cfg(all(feature = "apps", not(feature = "cm5")))] { let _ = apps::selftest() && apps::site_selftest(); let _ = apps::memory_selftest() & apps::store_selftest() & applive::selftest() & appsdata::selftest(); } // ADR 0061 M3/D3: [P-frame-free] + G60. The programs (ADR 0095) after it: it wants the same 1,000 pages twice, and they give thousands back
+        let _ = mempressure::selftest(); #[cfg(all(feature = "framefree", any(not(feature = "cloud"), feature = "vmgate")))] let _ = p_frame_free(); #[cfg(all(feature = "framefree", any(not(feature = "cloud"), feature = "vmgate")))] let _ = p_asid_reclaim(); #[cfg(all(feature = "apps", not(any(feature = "cm5", feature = "cloud"))))] { let _ = apps::selftest() && apps::site_selftest(); let _ = apps::memory_selftest() & apps::store_selftest() & applive::selftest() & appsdata::selftest(); } // ADR 0061 M3/D3: [P-frame-free] + G60. The programs (ADR 0095) after it: it wants the same 1,000 pages twice, and they give thousands back
         #[cfg(all(feature = "smpboot", feature = "netsvc"))]
         let _ = jobissue::selftest();
         #[cfg(all(feature = "smpboot", feature = "netsvc"))]
@@ -8992,7 +8992,7 @@ pub extern "C" fn kmain() -> ! {
         let _ = fwfiles::selftest();
         let _ = inspshed::selftest();
         #[cfg(feature = "netsvc")]
-        let _ = actionapi::selftest(); #[cfg(all(feature = "apps", not(feature = "cm5")))] let _ = appsapi::selftest(); #[cfg(all(feature = "apps", feature = "netsvc", not(feature = "cm5")))] let _ = appsweb::selftest();
+        let _ = actionapi::selftest(); #[cfg(all(feature = "apps", not(any(feature = "cm5", feature = "cloud"))))] let _ = appsapi::selftest(); #[cfg(all(feature = "apps", feature = "netsvc", not(any(feature = "cm5", feature = "cloud"))))] let _ = appsweb::selftest();
         let _ = apcred::selftest();
         let _ = mcmgmt::selftest();
         let _ = arch_aarch64::wan6eth::selftest();
@@ -23953,7 +23953,7 @@ fn p_asid_reclaim() -> bool {
 // KR-3 (3)+(4), ADR 0071 C1 (bench kr3): the Conductor delegation keys and the conductor_sign EL1 service. Declared last
 // so the shipping build's line numbers do not move.
 #[cfg(all(feature = "cloud", not(feature = "cm5")))]
-#[cfg_attr(not(feature = "mcserve"), allow(dead_code))] mod clouddisk; #[cfg(feature = "sitepages")] mod sitepages; #[cfg(feature = "visitors")] mod visitors; #[cfg(all(feature = "visitors", feature = "mcserve"))] mod siteapi; #[cfg(all(feature = "visitors", feature = "mcserve"))] mod messages; // the machine's own disk behind virtio-scsi (Oracle A1); the signed pages on it
+#[cfg_attr(not(feature = "mcserve"), allow(dead_code))] mod clouddisk; #[cfg(feature = "sitepages")] mod sitepages; #[cfg(feature = "visitors")] mod visitors; #[cfg(all(feature = "visitors", feature = "mcserve"))] mod siteapi; #[cfg(all(feature = "visitors", feature = "mcserve"))] mod messages; #[cfg(all(feature = "visitors", feature = "mcserve", feature = "apps"))] mod cloudapps; // the machine's own disk behind virtio-scsi (Oracle A1); the signed pages on it
 #[cfg(feature = "kr3")]
 mod condsign;
 

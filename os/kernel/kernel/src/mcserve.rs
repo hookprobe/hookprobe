@@ -916,7 +916,7 @@ pub fn run() -> ! {
     let _ = crate::itest::selftest(); // QEMU integration-test profile: virtio-rng entropy (or FAIL-CLOSED without it)
     #[cfg(feature = "qemu-itest")]
     let _ = crate::itest::volume_selftest(); // the per-VM sealed volume: VEK under the fw_cfg KEK, identity, at-rest / integrity / wrong-key / rotation
-    let _ = crate::el0as::report(); #[cfg(all(feature = "apps", not(any(feature = "appersist", feature = "cm5", feature = "cloud"))))] crate::appsapi::bring_up(); // ADR 0065 S0: every resident EL0 server loaded by now is in its own address space
+    let _ = crate::el0as::report(); #[cfg(all(feature = "apps", not(any(feature = "appersist", feature = "cm5", feature = "cloud"))))] crate::appsapi::bring_up(); #[cfg(all(feature = "apps", feature = "visitors", not(feature = "cm5")))] crate::cloudapps::bring_up(); // ADR 0065 S0: every resident EL0 server loaded by now is in its own address space
     #[cfg(feature = "hsh")]
     let _ = crate::hsh::selftest_web(0); // R6 = D: owner-signed HQMGMT1 envelopes on the web carrier
     let now_ms = || (cntpct().wrapping_sub(t0) / (frq / 1000).max(1)) as i64;
@@ -935,7 +935,7 @@ pub fn run() -> ! {
     #[cfg(feature = "qemu-itest")]
     let mut g19p = crate::itest::G19Probe::start(now_ms());
     loop {
-        let now = now_ms(); #[cfg(all(feature = "apps", not(any(feature = "appersist", feature = "cm5", feature = "cloud"))))] crate::appsapi::beat(crate::superv::now_ms());
+        let now = now_ms(); #[cfg(all(feature = "apps", not(any(feature = "appersist", feature = "cm5", feature = "cloud"))))] crate::appsapi::beat(crate::superv::now_ms()); #[cfg(all(feature = "apps", feature = "visitors", not(feature = "cm5")))] crate::cloudapps::beat(crate::superv::now_ms(), st.clock_synced.then(|| st.epoch_ms(cntpct()) / 1000));
         let mut budget = 64;
         while budget > 0 {
             budget -= 1;

@@ -32,6 +32,10 @@ on:
       - "os/kernel/el0-form/**"
       - "os/kernel/kernel/src/messages.rs"
       - "os/kernel/kernel/src/siteapi.rs"
+      - "os/kernel/kernel/src/app*.rs"
+      - "os/kernel/kernel/src/cloudapps.rs"
+      - "os/kernel/hal/src/app*.rs"
+      - "os/kernel/hal/src/gather.rs"
 
 permissions:
   contents: read

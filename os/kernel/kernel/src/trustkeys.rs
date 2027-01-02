@@ -2,10 +2,11 @@
 //! The slots for the dedicated verification keys of release gates TC-08 (signed EL0 workloads, HQW1 kind 1;
 //! ADR 0074's "vendor root") and TC-09 (signed models, HQMSIG1).
 //!
-//! **The committed keys apply to CM5 builds only.** A QEMU build reads both slots as empty whatever is committed
+//! **The committed keys apply to CM5 builds and to the image of a cloud machine.** A QEMU build reads both slots as empty whatever is committed
 //! here: its test packages are signed with the dev boot pair, and a filled slot would refuse them (found in review
 //! of #2820). So QEMU never exercises the committed keys; a CM5 image does, and the real keys need one check on
 //! metal when they are put in (a package signed with the new key admitted, one under the boot root refused).
+//! The emulator gate of a cloud machine (`sitegate`) takes a workload key made for that one build, so it needs nobody's key.
 //!
 //! **Today both slots are filled.** An empty slot would verify under the boot trust root, as before this file
 //! (interim, operator decision 2026-11-30). To put a key in, the operator replaces `None` by
@@ -50,22 +51,30 @@ pub enum Use {
     Model,
 }
 
-/// The gate's stand-in for a filled slot (never on the CM5).
-#[cfg(not(feature = "cm5"))]
+/// The gate's stand-in for a filled slot (never on a real machine).
+#[cfg(not(any(feature = "cm5", feature = "cloud")))]
 static mut TEST: Option<(Use, Pair)> = None;
 
+/// Where the committed keys count: in an image for a machine, and in no test build.
+const REAL: bool = cfg!(any(feature = "cm5", all(feature = "cloud", not(feature = "vmgate"))));
+
 fn slot(u: Use) -> Option<Pair> {
-    #[cfg(not(feature = "cm5"))]
+    #[cfg(all(feature = "sitegate", not(feature = "cm5")))]
+    if u == Use::Workload {
+        let k = crate::sitepages::test_key::TEST_KEY;
+        return Some(Pair { ed: k.ed, slh: k.slh });
+    }
+    #[cfg(not(any(feature = "cm5", feature = "cloud")))]
     // SAFETY: core 0 only, written by the gate around its own calls.
     if let Some((tu, p)) = unsafe { *core::ptr::addr_of!(TEST) } {
         if tu == u {
             return Some(p);
         }
     }
-    committed(u).filter(|_| cfg!(feature = "cm5")) // a QEMU build's packages are signed with the dev boot pair
+    committed(u).filter(|_| REAL) // a QEMU build's packages are signed with the dev boot pair
 }
 
-/// The key committed for `u`, in any build (`slot` applies it on the CM5 only).
+/// The key committed for `u`, in any build (`slot` applies it in an image for a machine only).
 pub fn committed(u: Use) -> Option<Pair> {
     match u {
         Use::Workload => WORKLOAD,
@@ -94,13 +103,13 @@ pub fn line() {
     let t = |u| match (dedicated(u), committed(u).is_some()) {
         (true, _) => "its own key",
         (false, false) => "the boot trust root (interim)",
-        (false, true) => "the boot trust root (a key is committed; it applies to CM5 builds only)",
+        (false, true) => "the boot trust root (a key is committed; a test build does not use it)",
     };
     kprint!(" [TRUST] signed workloads (kind 1) verify under {} (TC-08); signed models under {} (TC-09)\n", t(Use::Workload), t(Use::Model));
 }
 
 /// Run `f` with `pair` standing in `u`'s slot.
-#[cfg(not(feature = "cm5"))]
+#[cfg(not(any(feature = "cm5", feature = "cloud")))]
 pub fn with_test<R>(u: Use, pair: Pair, f: impl FnOnce() -> R) -> R {
     // SAFETY: core 0 only (as `slot`).
     unsafe { *core::ptr::addr_of_mut!(TEST) = Some((u, pair)) };
@@ -110,5 +119,5 @@ pub fn with_test<R>(u: Use, pair: Pair, f: impl FnOnce() -> R) -> R {
 }
 
 /// The boot trust root as a pair: the gate's stand-in key.
-#[cfg(not(feature = "cm5"))]
+#[cfg(not(any(feature = "cm5", feature = "cloud")))]
 pub const BOOT_PAIR: Pair = Pair { ed: boot_abi::verify::TRUSTED_ED25519_PUBKEY, slh: boot_abi::verify::TRUSTED_SLHDSA_PUBKEY };

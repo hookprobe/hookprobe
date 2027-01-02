@@ -126,14 +126,23 @@ fn main() {
         build_el0_crate(&dir, &std::env::var("OUT_DIR").unwrap(), "el0-form", "el0form-target", None, "el0_form.elf");
         println!("cargo:rerun-if-changed={}", std::path::Path::new(&dir).join("../inbox/src").display());
     }
-    // ADR 0095 (bench): the test program for the host of installed programs, and its signed packages
-    if std::env::var("CARGO_FEATURE_APPS").is_ok() && std::env::var("CARGO_FEATURE_CM5").is_err() {
-        build_el0_crate(&dir, &std::env::var("OUT_DIR").unwrap(), "el0-apptest", "el0apptest-target", None, "el0_apptest.elf");
-        gen_test_site(&dir, &std::env::var("OUT_DIR").unwrap());
-        gen_app_packages(&dir, &std::env::var("OUT_DIR").unwrap());
-    }
     if std::env::var("CARGO_FEATURE_VMGATE").is_ok() && std::env::var("CARGO_FEATURE_SITEPAGES").is_ok() {
         gen_signed_pages(&dir, &std::env::var("OUT_DIR").unwrap());
+    }
+    // ADR 0095 (bench): the test program for the host of installed programs, and its signed packages. For a cloud machine only its emulator
+    // gate has them, beside the image and not in it: its owner brings them in. They are signed with the key made for that build's website
+    let (cloud, gate) = (std::env::var("CARGO_FEATURE_CLOUD").is_ok(), std::env::var("CARGO_FEATURE_SITEGATE").is_ok());
+    if std::env::var("CARGO_FEATURE_APPS").is_ok() && std::env::var("CARGO_FEATURE_CM5").is_err() && (!cloud || gate) {
+        let out = std::env::var("OUT_DIR").unwrap();
+        build_el0_crate(&dir, &out, "el0-apptest", "el0apptest-target", None, "el0_apptest.elf");
+        let at = std::path::Path::new(&out);
+        let keys = if cloud {
+            Some((at.join("heqksign-target/release/heqk-sign"), at.join("pages/key"), at.join("pages/otherkey")))
+        } else {
+            gen_test_site(&dir, &out);
+            test_signer(&dir, &out)
+        };
+        gen_app_packages(&out, keys, if cloud { &["keep", "keep2", "key"] } else { &[] });
     }
     // ADR 0092 D1 (bench): el0-iam, everything that checks who somebody is, in a process of its own
     if std::env::var("CARGO_FEATURE_IAMSRV").is_ok() {
@@ -1196,8 +1205,8 @@ fn gen_signed_pages(kdir: &str, out_dir: &str) {
     std::fs::write(dir.join("key.rs"), format!("pub const TEST_KEY: Pair = Pair {{ ed: {:?}, slh: {:?} }};\n", half("ed25519.pk"), half("slhdsa.pk"))).expect("write key.rs");
 }
 
-/// ADR 0095 (bench `apps`): the test program in the packages of [P-app-host], signed with the boot key pair.
-fn gen_app_packages(kdir: &str, out_dir: &str) {
+/// ADR 0095 (bench `apps`): the test program in the packages of [P-app-host]. `keys`: the signer, the right key and a wrong one. `only`: not all of them.
+fn gen_app_packages(out_dir: &str, keys: Option<(std::path::PathBuf, std::path::PathBuf, std::path::PathBuf)>, only: &[&str]) {
     const BASE: u64 = 0xB200_0000; // hal::appabi::BASE_QEMU (the kernel refuses a drifted window)
     const WINDOW: u64 = 0x50_0000; // hal::appabi::WINDOW
     let dir = std::path::Path::new(out_dir).join("app");
@@ -1206,7 +1215,6 @@ fn gen_app_packages(kdir: &str, out_dir: &str) {
     let site = std::path::Path::new(out_dir).join("el0_pages.elf");
     let wx = dir.join("wx.elf");
     std::fs::write(&wx, wl_elf(BASE, &[(BASE, 7, 64, 64)])).expect("write wx.elf");
-    let keys = test_signer(kdir, out_dir);
     // name, program, rights, end of the window, the right key
     let jobs = [
         ("a", &real, "io=5,front=8", WINDOW, true),
@@ -1225,7 +1233,7 @@ fn gen_app_packages(kdir: &str, out_dir: &str) {
         ("site", &site, "io=5,front=64", WINDOW, true),
         ("b2", &real, "io=1", WINDOW, true), // the next version of `b`
     ];
-    for (name, elf, rights, window, trusted) in jobs {
+    for (name, elf, rights, window, trusted) in jobs.into_iter().filter(|j| only.is_empty() || only.contains(&j.0)) {
         let out = dir.join(format!("{name}.hqw"));
         let Some((signer, keydir, wrong)) = &keys else {
             std::fs::write(&out, b"").expect("write an empty package");

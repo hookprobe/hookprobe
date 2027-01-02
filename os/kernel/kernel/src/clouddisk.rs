@@ -566,7 +566,7 @@ pub fn website_writing() -> Option<(&'static mut hal::pagestore::Store, Writing<
     website_place().and_then(|(d, part, store)| Some((store, Writing::open(d, part)?)))
 }
 
-/// A part of the partition for programs, for the messages of a website: 512-byte blocks, counted from its beginning.
+/// A part of the partition for programs, for one thing that is kept there: 512-byte blocks, counted from its beginning.
 #[cfg(all(feature = "visitors", feature = "mcserve"))]
 pub struct Place {
     from: u64,
@@ -577,6 +577,19 @@ impl Place {
     fn at(&self, block: u32, bytes: usize) -> Option<u64> {
         (bytes % 512 == 0 && block as usize + bytes / 512 <= self.blocks as usize).then_some(self.from + block as u64)
     }
+    pub fn get(&self, block: u32, out: &mut [u8]) -> bool {
+        let Some(at) = self.at(block, out.len()) else { return false };
+        website_place().is_some_and(|(d, part, _)| d.read_blocks(part.first() + at, out).is_ok())
+    }
+    pub fn put(&self, block: u32, data: &[u8]) -> bool {
+        let Some(at) = self.at(block, data.len()) else { return false };
+        website_place().and_then(|(d, part, _)| Writing::open(d, part)).is_some_and(|w| w.d.write(w.first + at, data).is_ok())
+    }
+}
+/// Everything written in the partition for programs is there for good.
+#[cfg(all(feature = "visitors", feature = "mcserve"))]
+pub fn programs_flush() -> bool {
+    website_place().and_then(|(d, part, _)| Writing::open(d, part)).is_some_and(|w| w.d.flush().is_ok())
 }
 #[cfg(all(feature = "visitors", feature = "mcserve"))]
 impl inbox::Store for Place {
@@ -584,15 +597,13 @@ impl inbox::Store for Place {
         self.blocks
     }
     fn read(&mut self, block: u32, out: &mut [u8]) -> bool {
-        let Some(at) = self.at(block, out.len()) else { return false };
-        website_place().is_some_and(|(d, part, _)| d.read_blocks(part.first() + at, out).is_ok())
+        self.get(block, out)
     }
     fn write(&mut self, block: u32, data: &[u8]) -> bool {
-        let Some(at) = self.at(block, data.len()) else { return false };
-        website_place().and_then(|(d, part, _)| Writing::open(d, part)).is_some_and(|w| w.d.write(w.first + at, data).is_ok())
+        self.put(block, data)
     }
     fn flush(&mut self) -> bool {
-        website_place().and_then(|(d, part, _)| Writing::open(d, part)).is_some_and(|w| w.d.flush().is_ok())
+        programs_flush()
     }
 }
 
@@ -603,6 +614,14 @@ pub fn messages(keys: u32) -> Option<(Place, Place)> {
     website_place()?;
     let rest = u32::try_from(MESSAGES_ROOM).ok()?.checked_sub(keys)?;
     Some((Place { from: MESSAGES, blocks: keys }, Place { from: MESSAGES + keys as u64, blocks: rest }))
+}
+
+/// The places of the installed programs: their packages, and what they keep.
+#[cfg(all(feature = "visitors", feature = "mcserve", feature = "apps"))]
+pub fn programs() -> Option<(Place, Place)> {
+    use hal::pagestore::place::{KEPT, KEPT_END, PROGRAMS};
+    website_place().filter(|(_, part, _)| part.last() - part.first() + 1 >= KEPT_END)?;
+    Some((Place { from: PROGRAMS, blocks: u32::try_from(hal::appstore::SECTORS).ok()? }, Place { from: KEPT, blocks: u32::try_from(hal::appdata::SECTORS).ok()? }))
 }
 
 /// `[P-pages]` (feature `scsigate`, QEMU gate only): each start finds the package of the one before, and brings in the next while
