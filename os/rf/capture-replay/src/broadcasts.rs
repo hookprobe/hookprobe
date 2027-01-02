@@ -4,7 +4,9 @@
 //! ```text
 //! bytes of a recording → samples ─┬→ adsb-decoder's `pulses`                      → aircraft
 //!                                 ├→ iq-spectrum's `channel` → ais-decoder's `signal` → ships, 161.975 MHz
-//!                                 └→ the same                                     → ships, 162.025 MHz
+//!                                 ├→ the same                                     → ships, 162.025 MHz
+//!                                 ├→ iq-spectrum's `channel` → adsl-decoder's `signal` → light aircraft, 868.2 MHz
+//!                                 └→ the same                                     → light aircraft, 868.4 MHz
 //! bytes of a recording → samples ──→ dji-droneid-signal → dji-droneid-decoder      → drones
 //! ```
 //!
@@ -31,6 +33,10 @@ const AIRCRAFT_OFF_HZ: u64 = 1_000_000;
 /// The two channels ships broadcast on, and their spacing from the next ones.
 pub const SHIPS_HZ: [u64; 2] = [161_975_000, 162_025_000];
 const SHIP_SPACING_HZ: u32 = 25_000;
+/// The two channels light aircraft, gliders and some drones broadcast on near 868 MHz, and
+/// how far apart they are.
+pub const LIGHT_HZ: [u64; 2] = [868_200_000, 868_400_000];
+const LIGHT_SPACING_HZ: u32 = 200_000;
 /// The highest sample rate read, samples a second.
 pub const MOST_RATE_HZ: u32 = 20_000_000;
 const SUMS: usize = match pulses::Reader::<1>::kept(MOST_RATE_HZ) {
@@ -38,13 +44,14 @@ const SUMS: usize = match pulses::Reader::<1>::kept(MOST_RATE_HZ) {
     None => 0,
 };
 const LONGEST: usize = (MOST_RATE_HZ / SHIP_SPACING_HZ) as usize;
+const LIGHT_LONGEST: usize = (MOST_RATE_HZ / LIGHT_SPACING_HZ) as usize;
 
 /// One message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Heard {
-    /// When: the first pulse of an aircraft's frame, the end of a ship's message, on the
-    /// clock the recording's start is stated on. A ship's is good to a bit or so, a tenth
-    /// of a millisecond.
+    /// When: the first pulse of an aircraft's frame, the end of a ship's message or of a
+    /// light aircraft's packet, on the clock the recording's start is stated on. A ship's
+    /// is good to a bit or so, a tenth of a millisecond; a light aircraft's to a hundredth.
     pub at_us: u64,
     pub message: Message,
 }
@@ -55,6 +62,8 @@ pub enum Message {
     Aircraft(Squitter),
     /// `channel` is the place in [`SHIPS_HZ`].
     Ship { channel: usize, report: Report },
+    /// `channel` is the place in [`LIGHT_HZ`].
+    Light { channel: usize, packet: adsl_decoder::Packet },
 }
 
 /// Counts of what one recording held.
@@ -71,6 +80,11 @@ pub struct Counts {
     pub ship_positions: [u32; 2],
     /// Messages of the same length that are no position report, by channel.
     pub ship_other: [u32; 2],
+    /// Packets of light aircraft with a place the sender gave itself, by channel.
+    pub light_positions: [u32; 2],
+    /// Packets that are not that and whose check sequence holds: no place, a place somebody
+    /// relayed, or another payload of the same length.
+    pub light_other: [u32; 2],
 }
 
 struct Ships {
@@ -78,42 +92,71 @@ struct Ships {
     reader: signal::Reader,
 }
 
-/// Reads one recording. It holds some 90 kB; the example keeps it on the heap.
+struct Light {
+    channel: channel::Channel<LIGHT_LONGEST>,
+    reader: adsl_decoder::signal::Reader,
+}
+
+/// When the last of the samples a channel's output sample `last` was made from was taken,
+/// less the channel's delay.
+fn sample_in<const N: usize>(channel: &channel::Channel<N>, last: u64) -> u64 {
+    let every = (channel.setup().sample_rate_hz / channel.setup().output_hz) as u64;
+    ((last + 1) * every).saturating_sub(1 + channel.delay())
+}
+
+/// Reads one recording. It holds some 110 kB; the example keeps it on the heap.
 pub struct Listener {
     capture: Capture,
     correction: Option<Correction>,
     cut: Cut,
     aircraft: Option<pulses::Reader<SUMS>>,
     ships: [Option<Ships>; 2],
+    light: [Option<Light>; 2],
     counts: Counts,
 }
 
 impl Listener {
-    /// `None` if the recording covers neither service. Aircraft need 1090 MHz with 1 MHz
+    /// `None` if the recording covers none of the services. Aircraft need 1090 MHz with 1 MHz
     /// to either side inside the band and an even number of million samples a second;
     /// a ship channel needs itself inside the band and a sample rate that some whole
-    /// number of times 9600, from 38 400 to 192 000, divides.
+    /// number of times 9600, from 38 400 to 192 000, divides; a light aircraft's channel
+    /// needs 100 kHz to either side of it inside the band and a sample rate that some whole
+    /// number of times 200 000, from 400 000 to 2 000 000, divides.
     pub fn new(capture: Capture, correction: Option<Correction>) -> Option<Listener> {
         let rate = capture.sample_rate_hz;
         let covers = |hz: u64, off: u64| hz.abs_diff(capture.centre_hz) + off <= rate as u64 / 2;
         let aircraft = covers(AIRCRAFT_HZ, AIRCRAFT_OFF_HZ).then(|| pulses::Reader::new(rate)).flatten();
+        // samples of eight bits are raised to sixteen, which none of them can pass
+        let gain_bits = if capture.format.full_scale() < 128 { channel::MAX_GAIN_BITS } else { 0 };
+        let setup = |hz: u64, spacing_hz, output_hz| channel::Setup { sample_rate_hz: rate, offset_hz: (hz as i64 - capture.centre_hz as i64) as i32, spacing_hz, output_hz, gain_bits };
         let ships = SHIPS_HZ.map(|hz| {
             if !covers(hz, SHIP_SPACING_HZ as u64 / 2) {
                 return None;
             }
             // ten samples a bit if it can be, or as many more or fewer as there have to be
             let output_hz = [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 9, 8, 7, 6, 5, 4].into_iter().map(|per_bit| per_bit * signal::BIT_RATE).find(|hz| rate.is_multiple_of(*hz))?;
-            // samples of eight bits are raised to sixteen, which none of them can pass
-            let gain_bits = if capture.format.full_scale() < 128 { channel::MAX_GAIN_BITS } else { 0 };
-            let setup = channel::Setup { sample_rate_hz: rate, offset_hz: (hz as i64 - capture.centre_hz as i64) as i32, spacing_hz: SHIP_SPACING_HZ, output_hz, gain_bits };
-            Some(Ships { channel: channel::Channel::new(setup)?, reader: signal::Reader::new(output_hz)? })
+            Some(Ships { channel: channel::Channel::new(setup(hz, SHIP_SPACING_HZ, output_hz))?, reader: signal::Reader::new(output_hz)? })
         });
-        (aircraft.is_some() || ships.iter().any(Option::is_some)).then(|| Listener { capture, correction, cut: Cut::new(capture.format), aircraft, ships, counts: Counts::default() })
+        let light = LIGHT_HZ.map(|hz| {
+            if !covers(hz, LIGHT_SPACING_HZ as u64 / 2) {
+                return None;
+            }
+            // ten samples a chip if it can be
+            let output_hz = [10, 12, 14, 16, 18, 20, 8, 6, 4].into_iter().map(|per_chip| per_chip * adsl_decoder::signal::CHIP_RATE).find(|hz| rate.is_multiple_of(*hz))?;
+            Some(Light { channel: channel::Channel::new(setup(hz, LIGHT_SPACING_HZ, output_hz))?, reader: adsl_decoder::signal::Reader::new(output_hz)? })
+        });
+        let any = aircraft.is_some() || ships.iter().any(Option::is_some) || light.iter().any(Option::is_some);
+        any.then(|| Listener { capture, correction, cut: Cut::new(capture.format), aircraft, ships, light, counts: Counts::default() })
     }
 
     /// Whether aircraft are read, and each of the two ship channels.
     pub fn hears(&self) -> (bool, [bool; 2]) {
         (self.aircraft.is_some(), [self.ships[0].is_some(), self.ships[1].is_some()])
+    }
+
+    /// Whether each of the two channels of light aircraft is read.
+    pub fn hears_light(&self) -> [bool; 2] {
+        [self.light[0].is_some(), self.light[1].is_some()]
     }
 
     pub fn counts(&self) -> Counts {
@@ -128,7 +171,7 @@ impl Listener {
     /// The next bytes of the recording, in pieces of any length. `sink` is given each
     /// message once.
     pub fn push_bytes(&mut self, bytes: &[u8], mut sink: impl FnMut(Heard)) {
-        let Listener { capture, correction, cut, aircraft, ships, counts } = self;
+        let Listener { capture, correction, cut, aircraft, ships, light, counts } = self;
         let rate = capture.sample_rate_hz as u128;
         let time = |sample: u64| capture.start_us.saturating_add((sample as u128 * 1_000_000 / rate) as u64);
         cut.push(bytes, |raw| {
@@ -150,17 +193,30 @@ impl Listener {
             }
             for (at, ships) in ships.iter_mut().enumerate() {
                 let Some(Ships { channel, reader }) = ships else { continue };
-                let (every, delay) = ((channel.setup().sample_rate_hz / channel.setup().output_hz) as u64, channel.delay());
-                channel.push(&[sample], |s| {
+                let mut out = None;
+                channel.push(&[sample], |s| out = Some(s));
+                if let Some(s) = out {
                     reader.push(&[s], |r| {
                         match r.report {
                             Report::Other { .. } => counts.ship_other[at] += 1,
                             _ => counts.ship_positions[at] += 1,
                         }
-                        let last = ((r.last_sample + 1) * every).saturating_sub(1 + delay);
-                        sink(Heard { at_us: time(last), message: Message::Ship { channel: at, report: r.report } });
+                        sink(Heard { at_us: time(sample_in(channel, r.last_sample)), message: Message::Ship { channel: at, report: r.report } });
                     });
-                });
+                }
+            }
+            for (at, light) in light.iter_mut().enumerate() {
+                let Some(Light { channel, reader }) = light else { continue };
+                let mut out = None;
+                channel.push(&[sample], |s| out = Some(s));
+                if let Some(s) = out {
+                    reader.push(&[s], |r| {
+                        // the time is not used: this asks whether there is a place of its own
+                        let places = if r.packet.sighting(0).is_some() { &mut counts.light_positions } else { &mut counts.light_other };
+                        places[at] += 1;
+                        sink(Heard { at_us: time(sample_in(channel, r.last_sample)), message: Message::Light { channel: at, packet: r.packet } });
+                    });
+                }
             }
         });
     }
@@ -320,6 +376,25 @@ mod tests {
             let end = at + bits.len() as f64 / 9_600.0;
             (self, end)
         }
+        /// A light aircraft's packet from `at` seconds on, 50 kHz over or under its channel
+        /// for each chip, without the smoothing between chips; gives the time it ends too.
+        fn light(mut self, packet: &[u8], at: f64, hz: f64, height: f64) -> (Air, f64) {
+            let mut chips: Vec<bool> = [false, true].repeat(8);
+            for bit in [0x55].iter().chain(&adsl_decoder::signal::SYNC).chain(packet).flat_map(|byte| (0..8).rev().map(move |k| byte >> k & 1 == 1)) {
+                chips.extend([!bit, bit]);
+            }
+            let mut phase = 0.0;
+            for (n, s) in self.0.iter_mut().enumerate() {
+                let chip = (n as f64 / self.1 - at) * 1e5;
+                if chip >= 0.0 && (chip as usize) < chips.len() {
+                    phase += (hz + if chips[chip as usize] { 50_000.0 } else { -50_000.0 }) / self.1;
+                    let a = 2.0 * PI * phase;
+                    *s = (s.0 + height * a.cos(), s.1 + height * a.sin());
+                }
+            }
+            let end = at + chips.len() as f64 / 1e5;
+            (self, end)
+        }
         /// The bytes of a recording of it, with noise of this spread.
         fn recorded(&self, format: Format, noise: f64) -> Vec<u8> {
             let mut x = 7u64;
@@ -360,6 +435,26 @@ mod tests {
         let mut m = [0; 21];
         (m[0], m[3]) = (1 << 2, n);
         m
+    }
+
+    /// A light aircraft's packet: every field nought but the sender's number, and a relayed
+    /// place if asked for. Key number 3 of the second issue leaves it unscrambled.
+    fn light(n: u8, payload_type: u8, relayed: bool) -> Vec<u8> {
+        let mut p = vec![0x61, payload_type, (n & 3) << 6, n >> 2, 0, (relayed as u8) << 7];
+        p.resize(21, 0);
+        p.extend(&adsl_decoder::check_sequence(&p).to_be_bytes()[1..]);
+        p.insert(0, p.len() as u8);
+        p
+    }
+
+    fn lights(heard: &[Heard]) -> Vec<(usize, u32, bool)> {
+        heard
+            .iter()
+            .map(|h| match h.message {
+                Message::Light { channel, packet } => (channel, packet.sender.address, packet.relayed),
+                other => panic!("{other:?}"),
+            })
+            .collect()
     }
 
     fn numbers(heard: &[Heard]) -> Vec<(usize, u32)> {
@@ -406,6 +501,38 @@ mod tests {
     }
 
     #[test]
+    fn light_aircraft_on_both_channels_at_once_come_out_in_every_format_with_the_time_they_ended() {
+        // tuned 300 kHz low; a strong carrier on the next channel above, one packet on each
+        // channel at the same time, the second five times as weak, then a relayed place and a
+        // packet of another kind
+        let air = Air::new(2_400_000, 0.030).carrier(700_000.0, 0.4);
+        let (air, first) = air.light(&light(1, 2, false), 0.002, 300_000.0, 0.25);
+        let (air, second) = air.light(&light(2, 2, false), 0.0025, 500_000.0, 0.05);
+        let (air, third) = air.light(&light(3, 2, true), 0.012, 500_000.0, 0.1);
+        let (air, fourth) = air.light(&light(4, 1, false), 0.022, 300_000.0, 0.1);
+        for format in FORMATS {
+            let (out, counts) = heard(capture(format, 867_900_000, 2_400_000), &air.recorded(format, 0.01), 4_099);
+            assert_eq!(lights(&out), [(0, 1, false), (1, 2, false), (1, 3, true), (0, 4, false)], "{format:?}");
+            for (h, ends) in out.iter().zip([first, second, third, fourth]) {
+                let late = h.at_us as f64 - 5_000_000.0 - ends * 1e6;
+                assert!(late.abs() < 10.0, "{format:?}: {late}");
+            }
+            assert_eq!((counts.light_positions, counts.light_other), ([1, 1], [1, 1]));
+            assert_eq!((counts.ship_positions, counts.aircraft_positions), ([0, 0], 0));
+        }
+    }
+
+    #[test]
+    fn a_light_aircraft_is_read_at_every_rate_its_reader_can_be_given() {
+        for rate in [400_000, 600_000, 800_000, 1_000_000, 2_000_000, 2_400_000, 2_800_000, 3_200_000, 10_000_000, 20_000_000] {
+            let (air, ends) = Air::new(rate, 0.008).light(&light(9, 2, false), 0.001, 0.0, 0.3);
+            let (out, _) = heard(capture(Format::I16Le, 868_400_000, rate), &air.recorded(Format::I16Le, 0.01), usize::MAX);
+            assert_eq!(lights(&out), [(1, 9, false)], "{rate}");
+            assert!((out[0].at_us as f64 - 5_000_000.0 - ends * 1e6).abs() < 15.0, "{rate}: {} {ends}", out[0].at_us);
+        }
+    }
+
+    #[test]
     fn aircraft_come_out_of_a_recording_in_every_format_with_the_time_they_were_sent() {
         let frame = |n: u8, type_code: u8| {
             let mut f = [17 << 3 | 5, 0, 0x10, n, type_code << 3 | 1, 2, 3, 4, 5, 6, 7, 0, 0, 0];
@@ -440,10 +567,22 @@ mod tests {
         // rates the readers cannot use, a band with neither service, and too high a rate
         assert_eq!(hears(162_000_000, 2_048_000), None);
         assert_eq!(hears(1_090_000_000, 3_000_000), None);
-        assert_eq!(hears(868_000_000, 8_000_000), None);
+        assert_eq!(hears(915_000_000, 8_000_000), None);
+        // light aircraft: each channel at the very edge and one hertz past it, a rate the
+        // reader cannot use, and no other service with them
+        let light = |centre: u64, rate: u32| Listener::new(capture(Format::I8, centre, rate), None).map(|l| (l.hears(), l.hears_light()));
+        let only = |channels| Some(((false, [false, false]), channels));
+        assert_eq!(light(868_000_000, 8_000_000), only([true, true]));
+        assert_eq!(light(868_100_000, 800_000), only([true, true]));
+        assert_eq!(light(868_099_999, 800_000), only([true, false]));
+        assert_eq!(light(868_700_001, 800_000), None);
+        assert_eq!(light(868_500_001, 800_000), only([false, true]));
+        assert_eq!((light(868_100_000, 400_000), light(868_099_999, 400_000)), (only([true, false]), None));
+        assert_eq!((light(868_300_000, 2_048_000), light(868_300_000, 2_100_000)), (None, None));
+        assert_eq!((light(868_300_000, 20_000_000), light(868_300_000, 20_400_000)), (only([true, true]), None));
         assert_eq!((hears(1_090_000_000, 20_000_000).is_some(), hears(1_090_000_000, 22_000_000)), (true, None));
         assert_eq!((hears(0, 0), hears(u64::MAX, u32::MAX)), (None, None));
-        assert!((80_000..100_000).contains(&size_of::<Listener>()), "{}", size_of::<Listener>());
+        assert!((100_000..120_000).contains(&size_of::<Listener>()), "{}", size_of::<Listener>());
     }
 
     #[test]
@@ -527,7 +666,7 @@ mod tests {
         let mut x = 3u64;
         let noise: Vec<u8> = (0..400_000).map(|_| { x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (x >> 40) as u8 }).collect();
         for format in FORMATS {
-            for (centre, rate) in [(162_000_000, 2_400_000), (1_090_000_000, 2_000_000)] {
+            for (centre, rate) in [(162_000_000, 2_400_000), (1_090_000_000, 2_000_000), (868_300_000, 2_000_000)] {
                 let capture = Capture { start_us: u64::MAX, ..self::capture(format, centre, rate) };
                 assert_eq!(heard(capture, &noise, 999).0, []);
             }

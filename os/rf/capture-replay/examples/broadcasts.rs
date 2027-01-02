@@ -7,7 +7,7 @@
 //! ```
 //!
 //! Tuned to 162 000 000 Hz a recording holds both ship channels, tuned to
-//! 1 090 000 000 Hz the aircraft. At 15 360 000 samples a second it is searched for the
+//! 1 090 000 000 Hz the aircraft, tuned to 868 300 000 Hz light aircraft and gliders. At 15 360 000 samples a second it is searched for the
 //! DroneID broadcast of DJI aircraft, wherever it is tuned to. The file holds samples and nothing else, and what is
 //! stated on the command line is believed. `--correct` reads the file twice and takes the
 //! receiver's offset and the difference between its branches out the second time.
@@ -69,14 +69,16 @@ fn main() {
         return;
     }
     let Some(listener) = Listener::new(capture, correction) else {
-        stop("neither service can be read: 1090 MHz needs 1 MHz to either side in the band and an even number of million samples a second; 161.975 and 162.025 MHz need a sample rate that a multiple of 9600 from 38400 to 192000 divides");
+        stop("none of the services can be read: 1090 MHz needs 1 MHz to either side in the band and an even number of million samples a second; 161.975 and 162.025 MHz need a sample rate that a multiple of 9600 from 38400 to 192000 divides; 868.2 and 868.4 MHz need 100 kHz to either side and a sample rate that a multiple of 200000 from 400000 to 2000000 divides");
     };
     let mut listener = Box::new(listener);
     let (aircraft, ships) = listener.hears();
     println!("looked for: aircraft {aircraft}, ships at 161.975 MHz {}, ships at 162.025 MHz {}", ships[0], ships[1]);
+    println!("looked for: light aircraft at 868.2 MHz {}, at 868.4 MHz {}", listener.hears_light()[0], listener.hears_light()[1]);
     read_through(&path, |bytes| listener.push_bytes(bytes, |_| {}));
     let c = listener.counts();
     println!("samples: {} ({} ms), {} components not a number, {} bytes left over", c.samples, c.samples * 1_000 / sample_rate_hz as u64, c.not_numbers, listener.trailing_bytes());
     println!("aircraft: {} position reports, {} velocity reports, {} other frames", c.aircraft_positions, c.aircraft_velocities, c.aircraft_other);
     println!("ships: {} and {} position reports, {} and {} other messages of that length", c.ship_positions[0], c.ship_positions[1], c.ship_other[0], c.ship_other[1]);
+    println!("light aircraft: {} and {} position reports, {} and {} other packets of that length", c.light_positions[0], c.light_positions[1], c.light_other[0], c.light_other[1]);
 }
