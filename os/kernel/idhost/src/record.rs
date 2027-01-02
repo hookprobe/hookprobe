@@ -145,13 +145,23 @@ impl Record {
 
     /// Take every event of the host. `heard` is called with each of them, the oldest first.
     pub fn take<const U: usize, const K: usize, const Q: usize, const S: usize>(&mut self, host: &mut Host<U, K, Q, S>, time: Time, mut heard: impl FnMut(&Event)) {
-        while let Some(event) = host.event() {
+        while let Some(event) = self.take_one(host, time) {
             heard(&event);
-            self.add(event, time);
         }
-        for (all, more) in self.missed.iter_mut().zip(host.missed()) {
-            *all = all.saturating_add(more);
+    }
+
+    /// As [`Self::take`], for a caller that can hear of only one event in a call. Call it until there is none.
+    pub fn take_one<const U: usize, const K: usize, const Q: usize, const S: usize>(&mut self, host: &mut Host<U, K, Q, S>, time: Time) -> Option<Event> {
+        let event = host.event();
+        match event {
+            Some(event) => self.add(event, time),
+            None => {
+                for (all, more) in self.missed.iter_mut().zip(host.missed()) {
+                    *all = all.saturating_add(more);
+                }
+            }
         }
+        event
     }
 
     fn add(&mut self, event: Event, time: Time) {

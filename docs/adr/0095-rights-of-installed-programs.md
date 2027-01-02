@@ -23,7 +23,7 @@ that the kernel does not know, somebody has to say what it may do. Three rules f
 Rights stand in the manifest, under the package's signature. The kernel gives those and no others. A program has no way to ask for more while it runs.
 An unknown right refuses the whole package. A right that this kernel knows and cannot give yet does the same *(kernel's review)*: `Web` above 60 KiB is one today. A kernel from before this record refuses any package with rights, because it finds a reserved byte that is not zero.
 
-### D2. Six rights in format 1
+### D2. Six rights in format 1, and a seventh in A1
 
 | Right | Amount | What the kernel checks |
 |---|---|---|
@@ -62,7 +62,7 @@ The numbers are first values. The kernel session may lower them when it has meas
 | Clock | The first call comes one period after the start. The program is given the time, or 0 while the device does not know it |
 
 **Never a right in any format:** another program's data, keys, raw network frames, the rules, a change of settings, the update of the system.
-**Later, each with its own decision:** connections to the outside, reading events, a place in the home or car hub.
+**Later, each with its own decision:** reading events, a place in the home or car hub. A connection to the outside: **one, to one address that the owner has entered** (A1).
 
 ### D3. A program's web page is a stranger to Mission Control
 
@@ -119,6 +119,41 @@ made before there is a second kind of data.**
 
 Unchanged: HookProbe only (ADR 0074, decision 1). Programs signed by an owner or by other makers need their own record with a threat model. This record is written so
 that it can hold for them, and it does not allow them.
+
+## A1. The right `Line`: one connection to one address (2027-01-02)
+
+**Status:** the operator has decided that a program may have one connection to the outside, to the address that the owner enters, and to no other. How, below, is
+the software factory's proposal with the kernel session's rules; **nothing of it is built.** The number is taken here so that nobody takes it twice: **right 7,
+commands 7 and 8.** (`Pages`, handing pages to a website, is a separate proposal and is meant to get right 8.)
+
+**What for:** the sign-in of ADR 0092 on a cloud machine keeps its list of changes in an external database. The program that speaks to the database gets this right.
+It is an ordinary signed program, so it has its own memory, its own budget and no key of the sign-in.
+
+| | |
+|---|---|
+| Amount | 1. It needs `Io` |
+| Who opens it | The kernel, to the address in the owner's setting. The program never names an address and is not told one |
+| `CMD_LINE` (7) | What happened: opened, bytes came, so many of yours were taken, closed. With it the time, and at each opening 32 fresh random bytes. The answer: bytes to send |
+| `CMD_ASK` (8) | One question from the kernel, such as "keep this change". Its answer comes with a later call |
+
+**Rules**
+
+1. **The address** is a number, or a name that the kernel resolves and holds to. Never the machine itself, a loopback or a link-local address: a cloud provider's
+   address for machine data is one of those.
+2. One connection at a time, and a growing pause after a failure.
+3. **It opens only with a known time and good random numbers.** Without the time no certificate can be checked. There is no way around either.
+4. **A password** comes from the sealed settings with the message "opened". It never goes to a web page or into a log line.
+5. **The sign-in waits across many calls, so the wait has an end:** a fixed number of questions, a time limit, and "no" when it runs out.
+6. **What the program says is not believed.** The sign-in checks each change itself (ADR 0092 D9). A program that answers for another customer, with an old answer or
+   to another question is part of the tests.
+7. **Taking the program away** ends sign-in with accounts, closed and not open. The owner's own key goes on working.
+8. The watch over the machine's own connections is told about this one, so that it reports every other.
+
+**What is missing before a program can run on a cloud machine** *(kernel session, 2027-01-02)*: nothing starts programs there, they have no place on its data disk, and the
+limits for one call are the emulator's (2 s). The limits have to be measured on such a machine first, with the longest step of a TLS handshake. Nothing of `apps` has
+run on a real cloud machine yet.
+
+**Gates:** the program cannot reach another address; the line opens without time or random numbers in no case; each rule above has a test; the CM5's image is the same, byte for byte.
 
 ## The format
 

@@ -54,6 +54,10 @@ pub const CMD_START: u32 = 1;
 pub const START_FIRST: u8 = 0;
 pub const START_KEPT: u8 = 1;
 pub const START_NO_NOTE: u8 = 2;
+/// Added to `start`: the record of who did what goes into the store as well, sealed (ADR 0092 D9). Then `CMD_NEED` also gives its
+/// requests, a change counts as written only when it is on record, the kernel asks `CMD_EVENT` and `CMD_FLAW` once a second, and the
+/// missed events of `CMD_HEALTH` are in the record and not in the answer.
+pub const START_RECORDS: u8 = 0x80;
 /// -> `what:u8 job:u64` + the bytes to keep or to send. `what`: `NEED_*`.
 pub const CMD_NEED: u32 = 2;
 pub const NEED_HEAD: usize = 9;
@@ -92,7 +96,7 @@ pub const CMD_OWNER_CHANGE: u32 = 14;
 pub const CMD_ASK_CHANGE: u32 = 15;
 /// -> the bytes of the change this visitor is asked to approve (nothing: there is none)
 pub const CMD_ASKED: u32 = 16;
-/// `kind:u8` and the proof (`PROOF_*`) -> `second:u8 digest[32]`. `second` 1: another admin has to approve it as well.
+/// `kind:u8` and the proof (`PROOF_*`) -> `second:u8 digest[32]`. `second` 1: it waits for another admin, and the digest is zero.
 pub const CMD_APPROVE: u32 = 17;
 pub const PROOF_OWNER: u8 = 0; // signature[64]
 pub const PROOF_TOUCH: u8 = 1; // a touch
@@ -130,13 +134,92 @@ pub const CMD_CONFIRMED: u32 = 28;
 pub const CMD_OWNER_ASKED: u32 = 29;
 /// -> `user:u64`, the person whom the owner key alone may let in again (nothing: not known yet)
 pub const CMD_WAY_BACK: u32 = 30;
+/// `token[32]` -> the change that waits for a second admin, for an admin: `digest[32] by:u64 known:u8 opened_by:u64 opened_at:u64` + the
+/// operation as in `CMD_ASK_CHANGE`. `known` 1: who last opened the account of the person who becomes admin, and when; whoever did may
+/// hold it. Show all of it.
+pub const CMD_WAITS: u32 = 31;
+/// `token[32] digest[32]` (of what this admin was shown) -> `challenge[32]`
+pub const CMD_ASK_SECOND: u32 = 32;
+/// a touch -> as `CMD_APPROVE`
+pub const CMD_APPROVE_SECOND: u32 = 33;
+/// `token[32]`: whoever proposed it takes it back
+pub const CMD_TAKE_BACK: u32 = 34;
+/// The next five answer with a request for the store. The kernel sends it and judges or hands back the store's answer.
+/// `token[32]` + the name, for oneself
+pub const CMD_SET_NAME: u32 = 35;
+/// `token[32] user:u64`, for an admin
+pub const CMD_DROP_NAME: u32 = 36;
+/// `token[32] from:u64`: the names of the people from this number on, for who may ask `CMD_PEOPLE`
+pub const CMD_ASK_NAMES: u32 = 37;
+/// `token[32] from:u64`: the entries of the record from this number on, for an admin
+pub const CMD_ASK_RECORD: u32 = 38;
+/// `token[32] from:u64 at:u16` + the store's answer -> the `at`th item of it: `item:u8` (`ITEM_*`), and with `ITEM_GOOD` `user:u64` + the name
+pub const CMD_NAME: u32 = 39;
+/// The same for the record: `item:u8 ended:u8` and, with `ITEM_GOOD` or `ITEM_AFTER_A_GAP`, `number:u64 flaws:u8 missed:[u32; 4] changes:u64
+/// at:u64 before:u64`, and for each event `at:u64` + `EV_LEN` bytes. A time of 0 is not known. `ended` 1: with this item, or with the
+/// items before it, the record is whole up to the last entry that the store said it has kept.
+pub const CMD_ENTRY: u32 = 40;
+pub const ENTRY_HEAD: usize = 2 + 8 + 1 + 16 + 8 + 8 + 8;
+pub const ENTRY_EVENT: usize = 8 + EV_LEN;
+/// There are no more items in this answer.
+pub const ITEM_NONE: u8 = 0;
+pub const ITEM_GOOD: u8 = 1;
+/// Good, but one before it is missing.
+pub const ITEM_AFTER_A_GAP: u8 = 2;
+/// This customer's device did not write it.
+pub const ITEM_FOREIGN: u8 = 3;
+/// The store gave no page.
+pub const ITEM_NO_PAGE: u8 = 4;
+/// -> nothing, or `flaw:u8` (`FLAW_*`): something is wrong with the record itself. Each one is an alert. Ask until there is nothing.
+pub const CMD_FLAW: u32 = 41;
+/// Entries at its end are gone, or never reached the store.
+pub const FLAW_CUT: u8 = 1;
+/// It has an entry that this customer's device did not write.
+pub const FLAW_FOREIGN: u8 = 2;
+/// The store has not kept an entry for five minutes.
+pub const FLAW_LATE: u8 = 4;
+/// One more than the highest command.
+pub const CMDS: usize = 42;
 /// Set in the command: a page asks this by itself, nobody has done anything. The answer is the same, and the idle time of the session
 /// goes on. Only with a command that [`reads`]; with any other the answer is `ST_BAD_CMD`, and nothing happens.
 pub const BY_ITSELF: u32 = 1 << 31;
 /// The commands that only look at something for somebody who is signed in. Each input begins with the token.
 pub const fn reads(cmd: u32) -> bool {
-    matches!(cmd, CMD_WHO | CMD_KEYS | CMD_PEOPLE | CMD_CONFIRMED | CMD_OWNER_ASKED)
+    matches!(cmd, CMD_WHO | CMD_KEYS | CMD_PEOPLE | CMD_CONFIRMED | CMD_OWNER_ASKED | CMD_WAITS)
 }
+/// One person in the answer to `CMD_PEOPLE`: `user:u64 role:u8 confirmed:u64`.
+const PERSON_LEN: usize = 17;
+/// What `CMD_WAITS` says before the operation.
+const WAITS_HEAD: usize = 32 + 8 + 1 + 8 + 8;
+
+/// Can an answer to this command be this long? The kernel takes no other.
+pub fn answer_len(cmd: u32, status: u32, n: usize) -> bool {
+    match (status, cmd) {
+        (ST_NO, _) => n == NO_LEN,
+        (ST_BAD_INPUT | ST_BAD_CMD | ST_NOT_STARTED, _) => n == 0,
+        (ST_OK, CMD_WHO | CMD_SIGN_IN | CMD_ENTER) => n == WHO_LEN,
+        (ST_OK, CMD_OWNER) => n == 0 || n == 32,
+        (ST_OK, CMD_CONFIRMED | CMD_WAY_BACK) => n == 0 || n == 8,
+        (ST_OK, CMD_OWNER_ASKED) => n == 0 || n == 64,
+        (ST_OK, CMD_PEOPLE) => n <= OUT_MAX && n % PERSON_LEN == 0,
+        (ST_OK, CMD_KEYS) => n <= OUT_MAX,
+        (ST_OK, CMD_ASK_SIGN_IN | CMD_ASK_ENROL | CMD_ASK_NEW_KEY | CMD_NEW_KEY | CMD_OWNER_CHANGE | CMD_ASK_CHANGE | CMD_ASK_SECOND) => n == 32,
+        (ST_OK, CMD_EVENT) => n == 0 || n == EV_LEN,
+        (ST_OK, CMD_HEALTH) => n == HEALTH_LEN,
+        (ST_OK, CMD_APPROVE | CMD_APPROVE_SECOND) => n == 33,
+        (ST_OK, CMD_WAITS) => (WAITS_HEAD + 1..=OUT_MAX).contains(&n),
+        (ST_OK, CMD_SET_NAME | CMD_DROP_NAME | CMD_ASK_NAMES | CMD_ASK_RECORD) => n > 0 && n <= OUT_MAX,
+        (ST_OK, CMD_NAME) => n == 1 || n > 9 && n <= OUT_MAX,
+        (ST_OK, CMD_ENTRY) => n == 2 || n >= ENTRY_HEAD && n <= OUT_MAX && (n - ENTRY_HEAD) % ENTRY_EVENT == 0,
+        (ST_OK, CMD_FLAW) => n <= 1,
+        (ST_OK, CMD_REPLIED | CMD_WRITTEN | CMD_RESUME) => n == 1,
+        (ST_OK, CMD_NEED) => (NEED_HEAD..=OUT_MAX).contains(&n),
+        (ST_OK, CMD_ASKED | CMD_THE_END) => n <= OUT_MAX,
+        (ST_OK, _) => n == 0,
+        _ => false,
+    }
+}
+
 /// Self-test only: a crash on purpose, after the state was touched.
 pub const CMD_SELFTEST_FAULT: u32 = 99;
 

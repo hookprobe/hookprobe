@@ -181,8 +181,9 @@ What a breach of the database or the connector must not achieve, and what preven
   after a year. The reader is told when entries are missing at the beginning, in the middle or at the end. A change is in force when
   the store has it, and is called done when it is on record as well; when the store does not keep entries for five minutes, that is an
   alert. **Not noticed:** an end without a change in it that is cut while the device is off. **Not built:** the second machine.
-- **The connector** exists because heqk cannot open a secure outgoing connection yet. It passes records along and holds no key that signs
-  or decrypts them. It can go when heqk has a TLS client.
+- **The connector** passes records along and holds no key that signs or decrypts them. *(Operator, 2027-01-02:)* it runs on heqk itself, as a
+  signed program with one connection to the database and to nothing else (ADR 0095 A1), with no other machine in between. Until that is
+  built, it is a program on another machine.
 
 **Open before real users:**
 
@@ -214,6 +215,8 @@ enter the component table of D7 with the image that contains them.
 | Signing in, sessions, approvals | `os/kernel/iam` | Late, repeated, swapped and copied answers are refused; the limits of D6 to the second |
 | One customer's sign-in as a whole: sessions, the order of writes, the second admin, events, state for the component watch | `os/kernel/idhost` | The power cut at every step of a write, and again at every step of the restart: an approved change is always finished and always told; a store that is slow, silent, rolled back, changed by somebody else or refuses; fuzzing with the database in an attacker's hands |
 | The attacks of D8 | `os/kernel/idhost/src/watch.rs` | Each one at its limit and just below it; a made-up ordinary month raises none |
+| The sign-in server's commands: also the second admin, names, and the record in the store (2027-01-02) | `os/kernel/idsrv` | A day at a customer, byte for byte; every input cut at every length; a proposal shown whole, approved by the other admin only, or taken back; names and the record for admins only, also when an answer of the store comes late; missing, foreign and cut entries are named; every answer has a length that the kernel takes |
+| The note of each customer, for a machine with many of them (2027-01-02) | `os/kernel/hal/src/idnotes.rs` | The power cut at every write, also with half a write and with a disk that keeps only a part: the old note or the new one. Every changed sector is "damaged", never the note before it in silence. A disk that does not read is not an empty disk |
 | Records and names sealed with a key per customer | `os/kernel/idstore` | A record opens only in its place and with its key; the stored form agrees with a separate implementation |
 | The record of who did what | `os/kernel/idhost/src/record.rs`, table `entries` | A power cut at every step, a store that is away, cut or written to by somebody else, an hour of guessing, also from ever new addresses (about one entry a minute); a store that hides entries from the reader; a person inside who makes noise; the daily deletion on a real MySQL; fuzzing. An independent review found nine faults, all closed |
 | The connector to the database | Private repository since 2026-12-30: it belongs to the cloud service | Against a real MySQL. On the operator's database service: encrypted, and changing or deleting is denied |
