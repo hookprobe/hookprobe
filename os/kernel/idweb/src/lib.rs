@@ -95,7 +95,11 @@ pub enum Out {
     ByKey,
     /// No more accounts from this network today.
     TooMany,
+    /// Not ready: the caller asks the same once more.
     Busy,
+    /// Somebody else's change is open, or came first. The browser hears the same as with `Busy`, but this question leads nowhere any more: the
+    /// caller does not repeat it, and the person begins again.
+    Later,
 }
 impl Out {
     pub const fn status(self) -> u16 {
@@ -103,14 +107,15 @@ impl Out {
             Out::Refused => 403,
             Out::ByKey => 409,
             Out::TooMany => 429,
-            Out::Busy => 503,
+            Out::Busy | Out::Later => 503,
         }
     }
 }
 impl From<Fail> for Out {
     fn from(f: Fail) -> Out {
         match f {
-            Fail::Busy | Fail::Broken | Fail::No(No { why: WHY_NOT_LOADED | WHY_BUSY | WHY_WRITING, .. }) => Out::Busy,
+            Fail::Busy | Fail::Broken | Fail::No(No { why: WHY_NOT_LOADED | WHY_BUSY, .. }) => Out::Busy,
+            Fail::No(No { why: WHY_WRITING, .. } | No { why: WHY_CHANGE, detail: DETAIL_ORDER, .. }) => Out::Later,
             Fail::No(No { why: WHY_ANOTHER_WAITS, .. } | No { why: WHY_CHANGE, detail: DETAIL_OWNER_KEY, .. }) => Out::ByKey,
             Fail::Unknown | Fail::No(_) => Out::Refused,
         }
@@ -147,8 +152,8 @@ const REVIEW: u64 = 90 * DAY;
 
 pub const VISITS: usize = 128;
 pub const SESSIONS: usize = 256;
-/// Accounts that are being opened. Each takes a place of the sign-in server.
-pub const DRAFTS: usize = 4;
+/// Accounts that are being opened. Each takes a place of the sign-in server, about 70 KiB and as much again for what it was before the last call.
+pub const DRAFTS: usize = 16;
 /// One that is younger is put out for another one only when its network has several.
 const DRAFT_SECS: u64 = 120;
 
@@ -631,7 +636,7 @@ impl Desk {
             "/keys" => {
                 let (token, (_, role)) = me()?;
                 let people = iam.people(&token, now.alone);
-                let names = if people.len == 0 { NO_NAMES } else { self.names(&mut iam, &token, &people)? };
+                let names = if people.len == 0 { NO_NAMES } else { self.names(&mut iam, &token, &people, now.alone)? };
                 t.s("changes=").hex(&iam.list().ok_or(Out::Busy)?.0.to_be_bytes()).s("\nkeys=");
                 let mut b = [0; KEYS];
                 let flag = if now.alone { BY_ITSELF } else { 0 };
@@ -651,7 +656,7 @@ impl Desk {
                         copies = copies.saturating_add((flags & KEY_COPIES != 0) as u8);
                     }
                     t.s(if i == 0 { "" } else { "," }).num(user).s(".").num(role.into()).s(".").hex(&[all]).s(".").hex(&[copies]).s(".");
-                    self.name_of(&mut iam, &token, user, &names, t);
+                    self.name_of(&mut iam, &token, user, &names, now.alone, t);
                 }
                 confirmed(t, a, people.confirmed);
                 self.news(&mut iam, &token, role, &people, now.alone, t);
@@ -942,13 +947,14 @@ impl Desk {
     }
 
     /// The names of everybody, for whoever may see the list of people: they are in `self.page` then, and here is whose stands where.
-    fn names<S: Service>(&mut self, iam: &mut Iam<S>, token: &Token, people: &People) -> Res<Names> {
+    fn names<S: Service>(&mut self, iam: &mut Iam<S>, token: &Token, people: &People, alone: bool) -> Res<Names> {
+        let flag = if alone { BY_ITSELF } else { 0 };
         let digest = iam.s.digest(&[b"names", &iam.home, token]);
         let tag = digest.first_chunk().map_or(1, |b| u64::from_le_bytes(*b)).max(1);
         let mut b = [0; 64];
         let n = match iam.s.stored(tag, &mut self.page) {
             Stored::Nothing => {
-                let n = iam.ask(CMD_ASK_NAMES, |w| { w.raw(token).u64(0); }, &mut b)?;
+                let n = iam.ask(CMD_ASK_NAMES | flag, |w| { w.raw(token).u64(0); }, &mut b)?;
                 iam.s.send(&iam.home, tag, b.get(..n).unwrap_or_default());
                 return Err(Out::Busy);
             }
@@ -960,10 +966,10 @@ impl Desk {
         // One pass: each question is a call of the sign-in server with the whole page.
         let mut whose = [None; PEOPLE * 2];
         for (at, place) in (0u16..).zip(&mut whose) {
-            let Some((user, _)) = self.name(iam, token, at, n, &mut [0; 1 + 8 + 512]) else { break };
+            let Some((user, _)) = self.name(iam, token, at, n, alone, &mut [0; 1 + 8 + 512]) else { break };
             *place = user;
             let Some(user) = user else { continue };
-            if !people.each().any(|p| p.0 == user) {
+            if !alone && !people.each().any(|p| p.0 == user) {
                 if let Ok(n) = iam.ask(CMD_DROP_NAME, |w| { w.raw(token).u64(user); }, &mut b) {
                     iam.s.send(&iam.home, 0, b.get(..n).unwrap_or_default());
                 }
@@ -973,9 +979,9 @@ impl Desk {
     }
 
     /// The `at`th name of the page. `None`: there are no more. `Some(None, _)`: that one is not good.
-    fn name<'b, S: Service>(&self, iam: &mut Iam<S>, token: &Token, at: u16, n: usize, b: &'b mut [u8; 1 + 8 + 512]) -> Option<(Option<u64>, &'b [u8])> {
+    fn name<'b, S: Service>(&self, iam: &mut Iam<S>, token: &Token, at: u16, n: usize, alone: bool, b: &'b mut [u8; 1 + 8 + 512]) -> Option<(Option<u64>, &'b [u8])> {
         let page = self.page.get(..n)?;
-        let len = iam.ask(CMD_NAME, |w| { w.raw(token).u64(0).raw(&at.to_le_bytes()).var(page); }, b).ok()?;
+        let len = iam.ask(if alone { CMD_NAME | BY_ITSELF } else { CMD_NAME }, |w| { w.raw(token).u64(0).raw(&at.to_le_bytes()).var(page); }, b).ok()?;
         let mut r = R(b.get(..len)?);
         match r.u8()? {
             ITEM_NONE | ITEM_NO_PAGE => None,
@@ -984,9 +990,9 @@ impl Desk {
         }
     }
 
-    fn name_of<S: Service>(&self, iam: &mut Iam<S>, token: &Token, user: u64, (n, whose): &Names, t: &mut Text) {
+    fn name_of<S: Service>(&self, iam: &mut Iam<S>, token: &Token, user: u64, (n, whose): &Names, alone: bool, t: &mut Text) {
         let Some(at) = whose.iter().position(|w| *w == Some(user)).and_then(|at| u16::try_from(at).ok()) else { return };
-        if let Some((Some(of), name)) = self.name(iam, token, at, *n, &mut [0; 1 + 8 + 512]) {
+        if let Some((Some(of), name)) = self.name(iam, token, at, *n, alone, &mut [0; 1 + 8 + 512]) {
             if of == user {
                 t.hex(name);
             }

@@ -156,7 +156,7 @@ impl Srv {
         let v = Visitor::v6(ask.browser, ask.address);
         let by_itself = cmd & BY_ITSELF != 0;
         let cmd = cmd & !BY_ITSELF;
-        if by_itself && !reads(cmd) {
+        if by_itself && !by_itself_too(cmd) {
             return Err(Out::Command);
         }
         if cmd == CMD_START {
@@ -378,6 +378,7 @@ impl Srv {
                 let mut buf = [0u8; REQUEST];
                 let n = match cmd {
                     CMD_DROP_NAME => h.drop_name(&token, v, number, time, &mut buf),
+                    CMD_ASK_NAMES if by_itself => h.by_itself(&token, |h| h.ask_names(&token, v, number, time, &mut buf)),
                     CMD_ASK_NAMES => h.ask_names(&token, v, number, time, &mut buf),
                     _ => h.ask_record(&token, v, number, time, &mut buf),
                 }?;
@@ -391,7 +392,7 @@ impl Srv {
                 // the store took its time: may this person still see it?
                 let mut buf = [0u8; REQUEST];
                 if cmd == CMD_NAME {
-                    h.ask_names(&token, v, from, time, &mut buf)?;
+                    if by_itself { h.by_itself(&token, |h| h.ask_names(&token, v, from, time, &mut buf))? } else { h.ask_names(&token, v, from, time, &mut buf)? };
                     name(h, page, at, w);
                 } else {
                     h.ask_record(&token, v, from, time, &mut buf)?;
@@ -582,6 +583,7 @@ const _: () = {
     assert!(no_of(heqk_idhost::No::Ended(Ended::Idle)).why == WHY_ENDED && why_of(&Why::Writing).0 == WHY_WRITING);
     let (why, detail) = why_of(&Why::Change(Refused::OwnerKey));
     assert!(why == WHY_CHANGE && detail == DETAIL_OWNER_KEY);
+    assert!(why_of(&Why::Change(Refused::Order)).1 == DETAIL_ORDER);
 };
 
 /// The numbers of `hal::iamabi::No`.

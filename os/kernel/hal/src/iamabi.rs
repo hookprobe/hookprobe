@@ -189,6 +189,10 @@ pub const BY_ITSELF: u32 = 1 << 31;
 pub const fn reads(cmd: u32) -> bool {
     matches!(cmd, CMD_WHO | CMD_KEYS | CMD_PEOPLE | CMD_CONFIRMED | CMD_OWNER_ASKED | CMD_WAITS)
 }
+/// A page may ask these by itself ([`BY_ITSELF`]).
+pub const fn by_itself_too(cmd: u32) -> bool {
+    reads(cmd) || matches!(cmd, CMD_ASK_NAMES | CMD_NAME)
+}
 /// One person in the answer to `CMD_PEOPLE`: `user:u64 role:u8 confirmed:u64`.
 const PERSON_LEN: usize = 17;
 /// What `CMD_WAITS` says before the change.
@@ -352,6 +356,8 @@ pub const WHY_ANOTHER_WAITS: u8 = 8;
 /// The list does not allow this change. With `detail` [`DETAIL_OWNER_KEY`] it takes the owner key.
 pub const WHY_CHANGE: u8 = 24;
 pub const DETAIL_OWNER_KEY: u8 = 19;
+/// Of [`WHY_CHANGE`]: it is no longer the next change, because somebody else's came first.
+pub const DETAIL_ORDER: u8 = 2;
 impl No {
     pub fn read(b: &[u8]) -> Option<No> {
         let mut r = R(b);

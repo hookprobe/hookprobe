@@ -159,7 +159,7 @@ impl Service for World {
         self.all.contains_key(home).then_some(()).ok_or(Fail::Unknown)
     }
     fn ask(&mut self, home: &Home, cmd: u32, a: &Ask, input: &mut dyn FnMut(&mut W), out: &mut [u8]) -> Result<usize, Fail> {
-        self.names += (cmd == CMD_NAME) as u32;
+        self.names += (cmd & !BY_ITSELF == CMD_NAME) as u32;
         if self.away.take_if(|c| *c == cmd).is_some() {
             return Err(Fail::Broken);
         }
@@ -259,11 +259,13 @@ struct Test {
     d: Box<Desk>,
     /// Every request that was answered with a yes is sent once more, and wants a yes again, if it is one that the page may repeat.
     twice: bool,
+    /// The last answer was "not now", and the same again would be a no.
+    later: bool,
 }
 
 impl Test {
     fn new() -> Self {
-        Test { w: World { up: 10, ..World::default() }, d: Box::new(Desk::new()), twice: false }
+        Test { w: World { up: 10, ..World::default() }, d: Box::new(Desk::new()), twice: false, later: false }
     }
     /// Once, as it is.
     fn once(&mut self, b: &mut Browser, path: &str, fields: &Lines) -> Result<Said, u16> {
@@ -275,6 +277,7 @@ impl Test {
         let r = self.d.answer(&mut self.w, &heqk_idweb::Request { ask: &a, site: SITE, path, fields: &f, session: b.session.as_ref() }, &mut t);
         let n = t.len().unwrap();
         assert!(r.is_ok() || n == 0, "a no says nothing else");
+        self.later = r == Err(Out::Later);
         match r {
             Ok(Cookie::New(token)) => b.session = Some(token),
             Ok(Cookie::Ends) => b.session = None,
@@ -283,12 +286,12 @@ impl Test {
         }
         Ok(String::from_utf8(out[..n].to_vec()).unwrap().split_whitespace().map(|l| l.split_once('=').unwrap()).map(|(k, v)| (k.into(), v.into())).collect())
     }
-    /// As the kernel does it: the same again while it is "not now".
+    /// As the kernel does it: the same again while it is "not now", and not when it is [`Out::Later`].
     fn post(&mut self, b: &mut Browser, path: &str, fields: Lines) -> Result<Said, u16> {
         for _ in 0..60 {
             let r = self.once(b, path, &fields);
             self.w.work();
-            if r == Err(503) {
+            if r == Err(503) && !self.later {
                 continue;
             }
             if self.twice && r.is_ok() && matches!(path, "/approve" | "/me" | "/keys" | "/name" | "/withdraw" | "/sign-out") {
@@ -488,7 +491,7 @@ fn nothing_of_a_draft_lasts_and_there_are_few() {
     assert!(t.w.all.is_empty());
 }
 
-/// Four visitors from one address take all places. Everybody else gets one all the same, and keeps it.
+/// Visitors from one address take all places. Everybody else gets one all the same, and keeps it.
 #[test]
 fn a_crowd_does_not_keep_others_from_opening_an_account() {
     let many = |n: u8| Browser { id: [n; 16], ..browser(7) };
@@ -534,6 +537,57 @@ fn names_are_looked_through_once() {
     t.w.names = 0;
     assert_eq!(t.people(&mut ana).iter().filter(|p| !p.2.is_empty()).count(), 6);
     assert_eq!(t.w.names, 6 + 1 + 6);
+}
+
+/// A page that looks at the list by itself, every five minutes: the names are there each time, and it does not keep the admin in.
+#[test]
+fn a_list_that_is_left_open_keeps_nobody_in() {
+    for alone in [true, false] {
+        let mut t = Test::new();
+        let (home, mut ana) = t.open(1, 1, &pk(11), "Ana");
+        t.join(&mut ana, &pk(11), home, 1, 2, "Bob");
+        let ask = || if alone { vec![("alone", vec![1])] } else { vec![] };
+        let mut ended = None;
+        for n in 1..=6 {
+            t.w.up += 290;
+            match t.post(&mut ana, "/keys", ask()) {
+                Ok(said) => assert!(said["people"].contains(&hex(b"Ana")) && said["people"].contains(&hex(b"Bob"))),
+                Err(no) => {
+                    ended = Some((n, no));
+                    break;
+                }
+            }
+        }
+        assert_eq!(ended, alone.then_some((4, 403)), "after 15 minutes without a person, and only then");
+    }
+}
+
+/// Somebody else's change is on its way to the database: "not now", said once, because what was signed stands on a list that is no longer the newest.
+#[test]
+fn a_change_behind_another_one_is_not_now_and_not_asked_again() {
+    let mut t = Test::new();
+    let (home, mut ana) = t.open(1, 1, &pk(11), "Ana");
+    spare(&mut t, &mut ana, home, 1).unwrap();
+    t.by_owner(&mut ana, 1, vec![op("invite"), key(42)]).unwrap();
+    let person = t.w.all[&home].events.iter().rev().find(|e| e.what == WHAT_INVITED && e.kind == EV_CHANGED).unwrap().whom;
+    let mut eve = browser(2);
+    t.enrol(&mut eve, person, Some(home), 42, &pk(12)).unwrap();
+    let mut eve = t.enter(eve, "Eve");
+    t.w.up += 5;
+    let ask = |t: &mut Test, b: &mut Browser, n: u8| unhex(&t.ok(b, "/ask-change", vec![op("invite"), ("role", vec![1]), key(n)])["raw"]);
+    let (one, two) = (ask(&mut t, &mut ana, 50), ask(&mut t, &mut eve, 51));
+    // Ana's is taken and not written yet
+    assert!(matches!(t.once(&mut ana, "/approve", &touch(&pk(11).get(&sha(&one)))), Ok(_) | Err(503)));
+    let f = touch(&pk(12).get(&sha(&two)));
+    assert_eq!((t.once(&mut eve, "/approve", &f), t.later), (Err(503), false), "it is being written: once more in a moment");
+    assert_eq!((t.post(&mut eve, "/approve", f), t.later), (Err(503), true), "it is written, and never again with this one");
+    // and from the beginning it goes
+    t.w.up += 5;
+    let (one, two) = (ask(&mut t, &mut ana, 52), ask(&mut t, &mut eve, 51));
+    t.ok(&mut eve, "/approve", touch(&pk(12).get(&sha(&two))));
+    // the other way round, with the first one long written: the same
+    t.w.up += 5;
+    assert_eq!((t.post(&mut ana, "/approve", touch(&pk(11).get(&sha(&one)))), t.later), (Err(503), true));
 }
 
 /// "Not now" is no try: the same request once more gets in.
