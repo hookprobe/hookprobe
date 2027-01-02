@@ -216,6 +216,12 @@ impl<'a> PageBuilder<'a> {
         o.put(&[5])?;
         Some(PageBuilder(o))
     }
+    /// Goes on with a page that was begun in `buf`, `len` bytes long so far: for whoever has to let go of it between two records.
+    /// `None`: that is no page.
+    pub fn resume(buf: &'a mut [u8], len: usize) -> Option<Self> {
+        matches!(Reply::decode(buf.get(..len)?), Some(Reply::Page(_))).then_some(())?;
+        Some(PageBuilder(Out { buf, len }))
+    }
     /// `false`: no room, or not a record. The page stays as it was.
     pub fn add(&mut self, record: &[u8]) -> bool {
         let before = self.0.len;
@@ -322,6 +328,18 @@ mod tests {
         let Some(Reply::Page(page)) = Reply::decode(&b[..len]) else { panic!() };
         assert_eq!(page.map(|r| (r.len(), r[0])).collect::<Vec<_>>(), [(MAX_RECORD, 0), (MAX_RECORD, 1), (MAX_RECORD, 2), (1, 9)]);
         assert_eq!(Reply::decode(&b[..len - 1]), None);
+        // put down after each record and taken up again: the same page
+        let mut again = [0; MAX_REPLY];
+        let mut at = PageBuilder::new(&mut again).unwrap().finish();
+        for (size, byte) in [(MAX_RECORD, 0), (MAX_RECORD, 1), (MAX_RECORD, 2), (1, 9)] {
+            let mut p = PageBuilder::resume(&mut again, at).unwrap();
+            assert!(p.add(&vec![byte; size]));
+            at = p.finish();
+        }
+        assert_eq!((at, &again[..at]), (len, &b[..len]));
+        for bad in [0, len - 1, len + 1, MAX_REPLY + 1] {
+            assert!(PageBuilder::resume(&mut again, bad).is_none(), "{bad}");
+        }
         assert_eq!(Reply::decode(&[5, 0, 0]), None); // an empty record
         assert_eq!(Reply::decode(&[5]), Some(Reply::Page(Page(&[]))));
     }
