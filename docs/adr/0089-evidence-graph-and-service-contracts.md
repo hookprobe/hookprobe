@@ -1037,7 +1037,7 @@ a much sharper question than at home:
 again because nobody answered is the same start, known by its sequence number (both from the kernel session). A TCP SYN without ACK, any UDP, an echo request, and any other protocol
 inside IP count. Answers do not. **A frame that cannot be read is not passed over:** it counts as odd, "not readable".
 
-UDP counts always because a cloud machine as built today answers nobody over UDP. **HTTP/3, the storage service or HTP would end that** (`storsvc` and `htplive` send from the same loop and are in no cloud build): then this rule
+UDP counts always because a cloud machine as built today answers nobody over UDP. **HTTP/3, the storage service, HTP or the sensor service would end that** (`storsvc`, `htplive` and `sensorsvc` send from the same loop and are in no cloud build): then this rule
 has to change first, or whoever is answered would get in as a start. The kernel session says so before one of them goes into a cloud build.
 
 ### A8.5 · Limits, in plain words
@@ -1058,12 +1058,31 @@ has to change first, or whoever is answered would get in as a start. The kernel 
 | 2. Is the list in A8.2 whole, and is there one way out? | Kernel | **Yes to both, 2027-01-02** |
 | 2b. The isolated program: `el0-graph` with the feature `server`, in the same window, under a magic of its own. A file of 16,664 bytes, 31 KiB of memory beside stack and IO region | K-NIR | **Built 2027-01-02** for QEMU and the CM5's addresses; never started |
 | 3. A host for it and the feed, behind a feature of its own, in a test build | Kernel | Asked on 2027-01-02, with the operator's yes |
-| 4. "What your server connected to" in Mission Control | K-NIR | After 3 |
+| 4. "What your server tried to connect to" in Mission Control (`Outgoing.tsx`, on Observe) | K-NIR | **Built 2027-01-02 against a simulated server;** hidden until a device states `graph_outgoing` |
 | 5. In an image | Operator | A separate decision |
 
 **Proof of step 1** (`neuro-core/tests/srvgraph.rs`, overflow checks on, made-up traffic): a week with only the clock and the alert hook shows nothing odd; 200,000 answers to strangers leave no record; a first
 connection to an unknown place is there at once, and still there after 100,000 other addresses and 65,535 ports; 100,000 refused sign-ins push out neither a session nor a start; 300,000 damaged frames and as many
 random commands stop nothing. 25 faults were planted one at a time, and a test noticed each. **Not shown:** anything on a real machine, and no time was measured.
+
+### A8.7 · What the page reads (proposed to the kernel session, 2027-01-02)
+
+`GET /api/graph/outgoing`, for a signed-in owner. `/api/capabilities` states `"graph_outgoing": true` where the route exists.
+
+```json
+{ "since": 1767000000, "clock": true, "complete": true,
+  "records": [
+    { "address": "203.0.113.66", "protocol": "tcp", "port": 4444, "purpose": null, "expected": false,
+      "count": 12, "first": 1767000000, "last": 1767000600, "clock": true, "session": null, "source": null } ] }
+```
+
+- `protocol`: `tcp`, `udp`, `icmp`, `ip-<number>` for any other, `unread` for a frame that could not be read.
+- `purpose`: `time`, `address`, `alert`, `log`, `update`, `program`, or `null` for an odd one.
+- `address`: `null` when the device does not know it any more. `port`: `null` for several ports, and where there is none.
+- `session`: as in `/api/graph/access`, with `source`, the address where it had signed in. Both `null` for a part of heqk.
+- `since`: when the watching began, which is the last start of the machine or of the graph.
+- `complete`: false as soon as a record was pushed out or refused, a declaration found no place, a start could not be told to the graph, or the graph began again.
+  **The page says "only places that are allowed" for a complete answer alone.** A record that it cannot read makes the answer incomplete, too.
 
 ## State of the work against D10's gates (2026-12-20)
 

@@ -21,6 +21,7 @@ import { incidents, startInvestigateLive } from '../store/investigateLive';
 import { detectionSource, named } from '../store/deviceNames';
 import { incidentHref, traceHref } from '../store/routes';
 import { byKey } from '../store/rowKeys';
+import Outgoing from './Outgoing';
 import AppShell from './AppShell';
 import Drawer from './Drawer';
 
@@ -137,6 +138,7 @@ const ObserveApp: Component = () => {
           </div>
         </div>
 
+        <Outgoing />
         <div class="obs-grid">
           <nav class="pcard obs-sources" aria-label="Sources">
             <p class="l0-label" style={{ padding: '0 var(--hp-space-8) var(--hp-space-8)' }}>Sources</p>
