@@ -113,3 +113,28 @@ v6 reads packet captures; the test has an access log. `weblog_alerts.py` changes
 4. The alert file holds addresses. It stays on the machine with the log, nobody prints or reads it before the labels are fixed, and it is deleted with the log. Only totals leave that machine.
 
 **Still to be asked of the operator:** the start of the week, by server and dates, and who starts the two programs on the machine with the log. The latest start is about 20 January. Until then nobody opens or copies a log.
+
+## 7. The test week is dropped (2027-01-02)
+
+**Status: the held-out test of section 5 was not run. v6 stays unproven and is not proposed for the kernel.**
+
+The data session reports the operator's answer to "Shall we skip the January web rules test?" as "Yes, skip it". No new log was opened, copied or listed for this section.
+
+**Why.** Before any start, the data session read how the server writes its log. Two things make the test as prepared impossible there:
+
+- The log's line format does not fit the two programs of section 6. Both would stop.
+- The log holds no query strings (the part of an address after `?`) and no Referer. A rule cannot see what is written there, and the reader could not see it either.
+
+**What this says about the look of section 2.** The web access log of December was very probably written the same way. I did not open it again; I read my own commands of 27 December, which show its shape but not whether any entry held a `?`. If it held none:
+
+- The web-access figures of section 3 (v5 caught 3 of 7) rest on paths only.
+- These parts of v6 were never seen in a real web access log, only in made-up tests: H1 signatures in a query, H6 on passwords in the address, and the `rest_route=` form of H7.
+- The finding on guessed WordPress folders (26 sources) came from the firewall log. Whether its entries held query strings I cannot say.
+
+**A mistake of mine.** Section 6 and `weblog_alerts.py` were written for the common log formats, although the record of my own commands showed another. I had not looked there first. The two programs stay on main unchanged; they fit a log in "combined" or "common" format and nothing else.
+
+**What stays**
+
+- The rules of section 5 and the counting rules of section 6 stay fixed for a later test.
+- A later test needs a new plan, the operator's yes, a log that holds the full address of each request, and its own deletion date.
+- The deletion of the December data is unchanged: all of it by 2027-01-31, after a last yes that names the files.
