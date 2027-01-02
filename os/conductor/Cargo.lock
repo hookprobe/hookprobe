@@ -684,6 +684,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "hsde-trust"
+version = "0.0.26"
+dependencies = [
+ "hsde-query",
+ "hsde-store",
+]
+
+[[package]]
 name = "hsp-client"
 version = "0.0.26"
 dependencies = [

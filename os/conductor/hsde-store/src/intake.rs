@@ -51,10 +51,12 @@ pub enum Kind {
     SignIn = 3,
     Flow = 4,
     Name = 5,
+    /// Somebody asked the store something, or was refused (`hsde-trust`).
+    Question = 6,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 5] = [Kind::Detection, Kind::Action, Kind::SignIn, Kind::Flow, Kind::Name];
+    pub const ALL: [Kind; 6] = [Kind::Detection, Kind::Action, Kind::SignIn, Kind::Flow, Kind::Name, Kind::Question];
 
     /// Saved at once.
     pub const fn urgent(self) -> bool {
@@ -283,7 +285,7 @@ impl<const N: usize> Lane<N> {
 
 type Losses = [[Option<Loss>; WHYS]; SOURCES];
 
-/// All of the way in. `N` is the length of each kind's lane. It is large (about 530 bytes for each `N`), so it belongs in a
+/// All of the way in. `N` is the length of each kind's lane. It is large (about 620 bytes for each `N`), so it belongs in a
 /// `static` and not on a stack.
 pub struct Intake<const N: usize> {
     lanes: [Lane<N>; KINDS],

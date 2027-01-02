@@ -9,10 +9,10 @@ use sensor_update::{Start, Stored};
 use unit_firmware::first::{choose, confirm, give_up, take, Refused, Store, Verifier, HEADER};
 
 const BODY: usize = 100;
-const SLOT: usize = HEADER + BODY;
-const STARTS: u8 = 3;
+pub const SLOT: usize = HEADER + BODY;
+pub const STARTS: u8 = 3;
 
-struct TestKeys;
+pub struct TestKeys;
 impl Verifier for TestKeys {
     fn holds(&self, message: &[u8; 32], ed25519: &[u8; ED25519_SIG_LEN], slhdsa: &[u8; SLHDSA_SIG_LEN]) -> bool {
         // both, and the cheaper first
@@ -38,7 +38,7 @@ impl Store for Copies<'_> {
 }
 
 /// Image `i` as it lies in a slot. Its version counter is `i`.
-fn put(slot: &mut [u8; SLOT], i: usize) {
+pub fn put(slot: &mut [u8; SLOT], i: usize) {
     slot[..4].copy_from_slice(&(i as u32).to_le_bytes());
     slot[4..8].copy_from_slice(&(BODY as u32).to_le_bytes());
     slot[8..HEADER].copy_from_slice(&SIGNED[64 + i * EACH..][..EACH]);

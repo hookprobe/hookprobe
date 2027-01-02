@@ -5,6 +5,7 @@
  * (store/bundle.ts) and the device applies it live as a trial; the Keep banner (ConfigBanners) finishes it.
  */
 import { type Component, Show, createSignal, onCleanup, onMount } from 'solid-js';
+import { whyFailed } from '../store/actions';
 import { refreshConfig, confirmConfig, configView } from '../store/configState';
 import { approveRequest } from '../store/approve';
 import { refreshAnchor } from '../store/anchor';
@@ -29,7 +30,7 @@ const WifiSheet: Component<{ onClose: () => void; preview?: boolean }> = (props)
   const [keepMsg, setKeepMsg] = createSignal('');
   const keep = async () => {
     try { setKeepMsg(await confirmConfig()); setKept(true); }
-    catch (e) { const m = e instanceof Error ? e.message : String(e); if (m !== 'Cancelled.') setKeepMsg(`Not kept: ${m}`); }
+    catch (e) { const m = whyFailed(e); if (m !== 'Cancelled.') setKeepMsg(`Not kept: ${m}`); }
   };
   const [err, setErr] = createSignal('');
   let box: HTMLDivElement | undefined;
@@ -68,7 +69,7 @@ const WifiSheet: Component<{ onClose: () => void; preview?: boolean }> = (props)
       setShared({ ssid: form().ssid, psk: form().psk, security: securityOf(form()) });
       setPsk(''); setPppoe(''); setKey('');
       void refreshConfig();
-    } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
+    } catch (e) { setErr(whyFailed(e)); }
     finally { setBusy(false); }
   };
 

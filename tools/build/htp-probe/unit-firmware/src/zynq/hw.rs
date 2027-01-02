@@ -56,6 +56,26 @@ const KEPT_MAGIC: u32 = 0x4B45_5054;
 #[link_section = ".noinit"]
 static mut KEPT: [u32; 3] = [0; 3];
 
+/// Memory that outlasts a restart as [`KEPT`] does, in place of a unit's flash.
+#[cfg(feature = "zynq-update")]
+#[link_section = ".noinit"]
+static mut LASTING: [u8; super::slots::SIZE] = [0; super::slots::SIZE];
+
+/// [`LASTING`], once in each life. Before the first start it holds anything.
+#[cfg(feature = "zynq-update")]
+pub fn lasting() -> Option<&'static mut [u8; super::slots::SIZE]> {
+    static mut TAKEN: bool = false;
+    // SAFETY: one core and no interrupts, so nothing runs beside this. TAKEN, which a restart zeroes, lets one call in each
+    // life through, so this is the only reference; any bytes are a value of the type.
+    unsafe {
+        if read_volatile(addr_of!(TAKEN)) {
+            return None;
+        }
+        write_volatile(addr_of_mut!(TAKEN), true);
+        Some(&mut *addr_of_mut!(LASTING))
+    }
+}
+
 const REASONS: [Reason; 5] = [Reason::PowerOn, Reason::Watchdog, Reason::Commanded, Reason::Update, Reason::Fault];
 
 /// Room for the firmware's state outside the stack, which would otherwise hold a copy or two of it for good.

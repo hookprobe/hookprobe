@@ -13,12 +13,15 @@ publish = false  # first-party: never published to crates.io (ADR 0063 G4)
 [features]
 # The emulated program. It carries TEST keys and made-up random numbers, so nothing builds it without asking for it.
 zynq-bench = ["dep:ed25519-compact"]
+# The same, with slots for an update image and a first stage that checks them, with TEST keys.
+zynq-update = ["zynq-bench", "dep:fips205"]
 # The emulated measurement of heqk's hybrid signature check, with TEST keys.
 zynq-sign = ["dep:ed25519-compact", "dep:fips205"]
 
 [dependencies]
 htp-noise = { path = "../../../../os/kernel/htp-noise", default-features = false, features = ["noise"] }
 evidence-time = { path = "../../../../os/rf/evidence-time" }
+image-fetch = { path = "../../../../os/rf/image-fetch" }
 sensor-ingest = { path = "../../../../os/rf/sensor-ingest" }
 sensor-unit = { path = "../../../../os/rf/sensor-unit" }
 sensor-update = { path = "../../../../os/rf/sensor-update" }

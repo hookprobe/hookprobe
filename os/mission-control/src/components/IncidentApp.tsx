@@ -17,7 +17,7 @@ import { type Component, For, Show, createEffect, createMemo, createSignal, onMo
 import { substrate, setCopilotOpen, setCopilotQuery } from '../store/mock';
 import { healthChecked } from '../store/health';
 import { HOLD_MEANS, NO_HOLD_IPV6, promptAndRun } from '../store/actions';
-import { formatTime, mitreName, mitreLabel, mitreTactic, type IncidentTimelineEvent, type ProcessTreeNode } from '../store/api';
+import { formatTime, mitreName, mitreLabel, mitreTactic, whyUnread, type IncidentTimelineEvent, type ProcessTreeNode } from '../store/api';
 import {
   detail, detailStatus, detailError, fetchIncidentDetail, mitreForRelatedEvents,
   timelineEvents, timelineStatus, fetchIncidentTimeline,
@@ -175,7 +175,7 @@ const IncidentApp: Component = () => {
           <Answer text={msg()} />
 
           <Show when={sample() || detailStatus() !== 'error'} fallback={
-            <div class="l0-card"><p>This incident could not be loaded.</p><p class="pcard-note">{detailError()}</p><a class="hp-btn" href="/investigate/queue">Back to the queue</a></div>
+            <div class="l0-card"><p>This incident could not be loaded.</p><p class="pcard-note">{whyUnread(detailError())}</p><a class="hp-btn" href="/investigate/queue">Back to the queue</a></div>
           }>
             <div class="inc-layout">
               <section style={{ display: 'flex', 'flex-direction': 'column', gap: '16px', 'min-width': 0 }}>

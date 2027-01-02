@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # os/rf — receive-only RF sensing: decision cores
 
-Drone detection in three layers, joined by one evidence record. Written for heqk: thirty-three
+Drone detection in three layers, joined by one evidence record. Written for heqk: thirty-four
 `no_std` Rust crates with no dependencies, no allocation and no `unsafe`. No Linux, no host
 daemon, no vendor SDK. Nothing here transmits.
 
@@ -11,9 +11,9 @@ kernel calls some of the crates, and only with bench features that the shipping 
 refuses: `ridtap` runs `rid-ingest`, `radio-environment`, the ship, aircraft and
 light-aircraft decoders and `navigation-health`; `evtime` runs `evidence-time`; `sensorsvc`
 runs `sensor-ingest`. Outside the kernel, the skeleton of a sensor unit's firmware
-(`tools/build/htp-probe/unit-firmware`) runs `sensor-unit`, `unit-link` and `evidence-time`
-on an emulated Cortex-A9. All of that has run in QEMU on made-up input and on no device (backlog
-R0-1, R0-3, T-1, I-1 and B-2).
+(`tools/build/htp-probe/unit-firmware`) runs `sensor-unit`, `unit-link`, `evidence-time`,
+`image-fetch` and `sensor-update` on an emulated Cortex-A9. All of that has run in QEMU on made-up input and on no device (backlog
+R0-1, R0-3, T-1, I-1, B-2 and B-3).
 
 | Crate | Layer | What it does | Protocol knowledge |
 |---|---|---|---|
@@ -46,6 +46,7 @@ R0-1, R0-3, T-1, I-1 and B-2).
 | [`sensor-ingest/`](sensor-ingest/) | — | The decision core of the sensor-ingest service: reads one record a sensor unit sent and takes it, or refuses it as malformed, replayed, out of quota or naming another sensor; keeps the operational conditions those facts show (backlog I-1, to ADR 0099; the record layout is a proposal) | An Ethernet sensor unit, which does not exist |
 | [`sensor-unit/`](sensor-unit/) | — | The telemetry side of a sensor unit's firmware, the part with no hardware in it: a fixed buffer that drops its oldest observation and counts it, record numbering, heartbeat and health cadence, the unit's own rate limit, bursts that wait sent together as one record with a list, and the checks before a command from the node is handed to the firmware, the node's time among them; tested end to end against `sensor-ingest` (backlog B-2, the part before the handshake and sealing; not firmware) | An Ethernet sensor unit, which does not exist |
 | [`unit-link/`](unit-link/) | — | When a sensor unit's firmware calls its node, how long it waits before it calls again, when it takes an open channel for lost, and whether its watchdog may be fed (backlog B-2) | None needed |
+| [`image-fetch/`](image-fetch/) | — | How the bytes of an update image its node offered reach a sensor unit: the unit asks for one block at a time, again if it does not come, and the node answers (backlog B-3; the layout is a proposal) | None needed |
 | [`sensor-command/`](sensor-command/) | — | The six commands a node may send a sensor unit, as bytes: the unit's strict reader, the node's writer and its numbering (the layout is a proposal) | An Ethernet sensor unit, which does not exist |
 | [`sensor-update/`](sensor-update/) | — | Which image a sensor unit starts: two slots, a trial that must be confirmed, a version floor that only rises, a recovery image when neither slot can run (backlog B-3, the part with no cryptography in it; the signature check is the caller's). `store` keeps that state in two copies, so a write cut short by a power loss is not read as a whole one | An Ethernet sensor unit, which does not exist |
 | [`node-exchange/`](node-exchange/) | — | What two enrolled nodes tell each other about what their receivers measured: a band's occupancy, a noise floor or an occupied span over one window, and nothing that names a device. A buffer that keeps records through a break in the link and says what it had to overwrite; a table that takes each once, in order, as declared by the peer and never as observed; and for how long a span of each node was surely on air at once, with both nodes' time uncertainty against it, which proposes that both heard one transmission and joins nothing; and how the two nodes' clocks lie to each other, measured over their channel with no source of common time; and one node's whole side, which asks for the clocks, keeps a span until its place is known and needs neither node to have been told the time; and what a node keeps across a restart, as bytes for two copies of a store it does not have, with one life of a node that sends only what that store lets it, and places for the records it took that give one up only when both copies stand past it, all three as one value that names the one thing to write next (backlog M-1, listed after the sealed export, which waits on ratification; the record layout is a proposal) | None needed |
@@ -186,10 +187,12 @@ in-memory hand-off type that follows the schema's rules; it is **not** the secti
 - `unit-link`: when to call, when to give a channel up and when to stop feeding a watchdog,
   and no more; every time is the caller's to state and none is measured; run on an emulated
   Cortex-A9 in `tools/build/htp-probe/unit-firmware`, where no watchdog restarts the board.
+- `image-fetch`: the layout is a proposal; checks no byte it carries; one block in flight; no fuzz
+  target; run on the host and on an emulated Cortex-A9 by the firmware skeleton only.
 - `sensor-command`: the layout is a proposal (the contract names the commands and fixes no
   bytes); no service sends a command, and only the firmware skeleton reads one, in
   emulation; an update offer names an
-  image and nothing defines how the image reaches the unit. The unit's time from its node
+  image, and `image-fetch` proposes how it reaches the unit. The unit's time from its node
   is shown in a simulation with a made-up oscillator and link, and its bound rests on a
   drift figure nobody has measured.
 - `sensor-update`: the decision only. It checks no signature and touches no key; the

@@ -139,17 +139,27 @@ fn status(state: UpdateState, slot: u8, version_counter: u32) -> UpdateStatus {
 /// The decision of the first stage, from what is stored and what the verifier found in
 /// slot 0 and slot 1.
 pub fn at_start(stored: Stored, slots: [Found; 2]) -> Decision {
+    at_start_asking(stored, |slot| slots[slot as usize])
+}
+
+/// The same decision, for a verifier that is slow: `found` is asked about a slot (0 or 1)
+/// only when the decision turns on it, and about each slot at most once. A kept image that
+/// starts is the only one checked; so is an image on trial that starts. **Nothing is
+/// learned about a slot that was not asked about**, and the decision does not say which
+/// were.
+pub fn at_start_asking(stored: Stored, mut found: impl FnMut(u8) -> Found) -> Decision {
     if !stored.readable() {
         return Decision { start: Start::Recovery, stored, report: None };
     }
-    let runnable = |slot: u8| match slots[slot as usize] {
+    let above_floor = |found: Found| match found {
         Found::Verified { version_counter } if version_counter >= stored.floor => Some(version_counter),
         _ => None,
     };
     let mut next = stored;
     let mut report = None;
     if let Some(trial) = stored.trial {
-        match (slots[trial.slot as usize], runnable(trial.slot)) {
+        let image = found(trial.slot);
+        match (image, above_floor(image)) {
             (_, Some(version_counter)) if trial.starts_left > 0 => {
                 next.trial = Some(Trial { starts_left: trial.starts_left - 1, ..trial });
                 return Decision {
@@ -168,9 +178,9 @@ pub fn at_start(stored: Stored, slots: [Found; 2]) -> Decision {
         next.trial = None;
     }
     let other = 1 - stored.active;
-    let start = if let Some(version_counter) = runnable(stored.active) {
+    let start = if let Some(version_counter) = above_floor(found(stored.active)) {
         Start::Slot { slot: stored.active, version_counter, on_trial: false }
-    } else if let Some(version_counter) = runnable(other).filter(|_| !stored.unproven) {
+    } else if let Some(version_counter) = (!stored.unproven).then(|| found(other)).and_then(above_floor) {
         // The kept image is gone and the other slot holds one that left the factory
         // there or was kept once, and is not older than anything that was kept.
         next.active = other;
@@ -257,6 +267,45 @@ pub fn abandon(stored: Stored, running: Start) -> (Stored, Option<UpdateStatus>)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every stored state with small numbers, readable or not, and everything a verifier
+    /// can find: which slots are asked about, in which order, and that the answer about a
+    /// slot that was not asked about would have changed nothing.
+    #[test]
+    fn a_slot_is_checked_only_when_the_decision_turns_on_it() {
+        let any = [Found::Refused, Found::Verified { version_counter: 1 }, Found::Verified { version_counter: 2 }, Found::Verified { version_counter: 3 }];
+        let trials = (0..3).flat_map(|slot| (0..3).map(move |starts_left| Some(Trial { slot, starts_left, offered: 2 })));
+        let trials: Vec<_> = trials.chain([None]).collect();
+        let mut asked_none_one_two = [0; 3];
+        for (active, unproven, trial) in (0..3).flat_map(|a| [false, true].map(|u| (a, u))).flat_map(|(a, u)| trials.iter().map(move |t| (a, u, *t))) {
+            let stored = Stored { active, floor: 2, trial, unproven };
+            for slots in any.iter().flat_map(|a| any.map(|b| [*a, b])) {
+                let mut asked = Vec::new();
+                let decision = at_start_asking(stored, |slot| {
+                    asked.push(slot);
+                    slots[slot as usize]
+                });
+                asked_none_one_two[asked.len()] += 1;
+                let runs = |slot: u8| matches!(slots[slot as usize], Found::Verified { version_counter: 2.. });
+                let expected = match trial {
+                    _ if !stored.readable() => vec![],
+                    Some(t) if t.starts_left > 0 && runs(t.slot) => vec![t.slot],
+                    Some(t) => vec![t.slot, active],
+                    None if runs(active) || unproven => vec![active],
+                    None => vec![active, 1 - active],
+                };
+                assert_eq!(asked, expected, "{stored:?} {slots:?}");
+                for other in (0..2).filter(|s| !asked.contains(s)) {
+                    for answer in any {
+                        let mut changed = slots;
+                        changed[other as usize] = answer;
+                        assert_eq!(at_start(stored, changed), decision, "{stored:?} {slots:?}");
+                    }
+                }
+            }
+        }
+        assert!(asked_none_one_two.iter().all(|n| *n > 0), "{asked_none_one_two:?}");
+    }
 
     /// There are two slots. The first number past them would be read out of bounds.
     #[test]

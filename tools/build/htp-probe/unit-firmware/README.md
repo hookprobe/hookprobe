@@ -53,8 +53,30 @@ or a failed self-test, goes back; an older genuine image is not taken, and is no
 recovery image is); one copy of the stored state is enough, and with none the recovery image starts.
 
 **No image is run.** An image here is a few bytes, and a scene shows which one would be started. Not there: the jump into an
-image, loading a bitstream, a recovery image, flash, a place for the state that a running image cannot write, and the
-firmware's own side (taking an image from its node and confirming it). The layout of a slot is a proposal.
+image, loading a bitstream, a recovery image, flash, and a place for the state that a running image cannot write. The layout
+of a slot is a proposal.
+
+## An update, from the offer to the trial
+
+The main loop takes an offer, fetches the image a block at a time (`os/rf/image-fetch`, in a stream of its own) beside the
+records, and compares its hash with the offer. The board stages it, and after a restart the first stage decides. Host tests,
+over the real channel with TEST keys:
+
+- kept after the next handshake, also with two blocks in three lost; given up after a failed self-test;
+- an image with one bit changed arrives whole and is refused at the start; bytes that are not the offered ones are not staged;
+- an older image and one too long are not fetched; another offer takes the place of the one under way;
+- a break of the link does not start the fetch over.
+
+On the emulated core, with the same channel and keys, one good image is fetched, started on trial and kept, and after it one
+with a bit changed is fetched and refused at the start:
+
+```bash
+tools/build/htp-probe/unit-firmware/bench.sh z update
+```
+
+The slots and the state are in memory that outlasts the program's restart, in place of flash. No image is run here either:
+the same firmware says it is the image that was chosen. `linked` is called at every handshake, and a board on trial tests itself there; how a unit tests itself is
+not defined.
 
 ## The signature check
 
@@ -77,6 +99,6 @@ The figures of all three programs are in section 5.1 of
 - **The boot counter is kept in memory**, so it starts over with the emulator. A unit needs storage that only counts up.
 - **A handshake holds up the loop.** Nothing is acquired while it is computed, so a receiver's ring has to hold that long.
 - **Register addresses are those of QEMU's models**, not checked against the maker's manual.
-- No Ethernet, no receiver, no start from flash, no memory protection, and no update: a command that offers one is passed to
-  the board, which does nothing with it.
+- No Ethernet, no receiver, no start from flash, no memory protection, and an update goes
+  to memory.
 - Times, rates and sizes in the bench are made up.

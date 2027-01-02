@@ -52,6 +52,9 @@ export const [engines, setEngines] = createSignal<EngineRow[]>([]);
 export const [enginesStatus, setEnginesStatus] = createSignal<LiveStatus>('loading');
 
 /** All the device keeps (DET_CAP in mcstate.rs). It answers fewer, without saying so, when they do not fit its buffer. */
+/** Whether the device has sent its detections. Before that, "none" is not known. */
+export const detectKnown = (): boolean => detectStatus() === 'live' || detections().length > 0;
+
 const LIMIT = 256;
 
 /** Read the list again (the trace page does this on a timer: a stream that dropped may have missed a row). */

@@ -133,7 +133,7 @@ Every event has: `id` (device, start number, counter), `kind`, `schema`, `tenant
 - Tenant and class come from the queue, not from the event. A writer that only infers brings no detection.
 - An event leaves memory only after the save is confirmed.
 - **"At once" has one limit (decided by the operator 2026-12-29):** the first alert, action or sign-in is saved at once. While more follow, all of them are saved together once a second. Without this a flood of alerts could wear out the disk. A power cut then costs at most the last second of them, and only during such a series.
-- Memory: 528 bytes for each slot in the lanes, five kinds and the names that wait together. 1,024 slots are 0.54 MB.
+- Memory: 616 bytes for each slot in the lanes, six kinds and the names that wait together. 1,024 slots are 0.63 MB. (Until 2027-01-02 it was five kinds and 0.54 MB; the sixth is "somebody asked", section 7.)
 
 **Saving the newest events is built too** (`hsde-store::log`, 2026-12-29, on the build host):
 
@@ -329,16 +329,16 @@ The kernel session asked what HSDE reads and what it erases at once. It reads **
   - After days switched off an event can be in the log for longer than 8 days (up to 9.6 while it was being built, 7.0 in the last run).
   - A chapter that went for its age or for want of room is no longer reachable, but its old blocks can be opened until the next round changes the keys.
   - A round covers all tenants of the machine.
-  - Chapters made without a trusted time count from the last known one. When the clock comes back and that was more than a year ago, all of them go at once.
+  - Chapters made without a trusted time count from the last known one. When the clock comes back and that was more than a year ago, all of them go as soon as it is believed (section 7).
 
 **What a year costs** (2026-12-31, `hsde-store/tests/year.rs`, on the build host). One home of the recorded size: 30 devices, 33,900 events a day, about 330 new places a day, 12.4 million events in 365 days. The events are made up, the disk is in memory, and pages are counted, not timed. The cipher's time is reckoned from the kernel's figures for a CM5.
 
 | Events in a chapter, at most | Memory | Disk for the year | Bytes an event | Largest single step writes | A round for one device: pages written | Done after |
 |---|---|---|---|---|---|---|
-| 4,096 | 2.5 MB | 211 MB | 17.1 | 17 pages | 288,087 | 51 hours |
-| 8,192 | 3.6 MB | 168 MB | 13.5 | 17 | 105,358 | 26 hours |
-| **16,384** | **4.9 MB** | **151 MB** | **12.2** | **17** | **57,756** | **13 hours** |
-| 65,536 | 14.4 MB | 126 MB | 10.2 | 17 | 37,706 | 3.5 hours |
+| 4,096 | 2.6 MB | 211 MB | 17.1 | 17 pages | 288,087 | 51 hours |
+| 8,192 | 3.7 MB | 168 MB | 13.5 | 17 | 105,358 | 26 hours |
+| **16,384** | **5.0 MB** | **151 MB** | **12.2** | **17** | **57,756** | **13 hours** |
+| 65,536 | 14.5 MB | 126 MB | 10.2 | 17 | 37,706 | 3.5 hours |
 
 - **For a home, 16,384 is the best of these.** The memory is for the chapters, the intake (1,024 slots) and the list of chapters. The log's ring (8,192 pages, 32 MB) comes on top on the disk. A ring of 1,024 pages needs 5% more disk for the chapters and works as well. Questions need their own memory, which is not in it.
 - **Smaller chapters are not cheaper:** the list of all chapters is written with each change, and with 4,096 events it is most of what a round writes.
@@ -494,7 +494,7 @@ the save interval matters more than the packing. Estimate with 26 blocks: every 
 **eMMC.** A block write took about 4 ms on the CM5 (HomePods, 2026-12-21), about 1 MB a second. With each event written twice (newest part,
 then segment) that is a ceiling near 17,000 events a second with nothing else on the disk (estimate). **NVMe is needed for more, and is not measured.**
 
-For a home the first draft's 64 MB is too much. **Target: 16 MB,** with smaller segments (8,192 events). Counted on the build host: 4.9 MB, and 1.1 MB for a question over a year (sections 4 and 5).
+For a home the first draft's 64 MB is too much. **Target: 16 MB,** with smaller segments (8,192 events). Counted on the build host: 5.0 MB, and 1.1 MB for a question over a year (sections 4 and 5).
 
 **Memory, first budget (estimate):**
 
@@ -513,20 +513,39 @@ Whether a CM5 has this beside the model, storage and Wi-Fi is a question to the 
 
 | Attack or fault | Answer | Test |
 |---|---|---|
-| Bad event from the network | Length, kind and ranges checked once, at the door | Fuzz target |
-| Flood of events | Bounded queue with a share for each kind; alerts have their own. **What is dropped is counted and shown** | Flood test: alerts still arrive |
-| Very many different addresses, to blow up lists | A column stops using a list above a limit | Worst-case data |
-| Expensive question | Budget, cancel | Budget test for each question |
-| One tenant reads another | Tenant from the caller's right, never from the question; own key | Every question against two tenants |
-| Damaged segment or index | Checksum and encryption tag; left out, **reported in the answer** | Every byte changed |
-| Damaged or old catalogue | HPSF's roots; counters only go up | HPSF's power-cut test |
-| Service taken over | It can falsify its own data and nothing else: no keys for signing or booting, no device, no network | Rights checked by the kernel's gate |
-| Clock jumps | Order by `received`; `occurred` carries its trust | Jumps back and forward |
-| Disk full | Oldest segments go first, by policy; otherwise new events are refused, counted and shown | Full-disk test |
+| Bad event from the network | Length, kind and ranges checked once, at the door | Fuzz target `hsde_intake`; `a_record_written_by_hand` |
+| Flood of events | Bounded queue with a share for each kind; alerts have their own. **What is dropped is counted and shown** | `a_flood_of_one_kind_takes_no_room_from_an_alert`, `a_flood_of_one_device_takes_no_room_from_the_others`, `every_number_is_accounted_for` |
+| Very many different addresses, to blow up lists | A column stops using a list above a limit | `a_list_knows_exactly_who_is_there` |
+| Expensive question | The pages are known before the start; above the budget it is refused. One page a step, and a run can be dropped at any of them | `what_does_not_fit_is_refused_or_told`, `a_question_reads_only_what_it_needs` |
+| One tenant reads another | Tenant from the caller's right, never from the question; own key | `each_tenant_gets_its_own`, `nothing_of_another_tenant_shows`, `no_page_stands_in_for_another` |
+| Damaged segment or index | Checksum and encryption tag; left out, **reported in the answer** | `every_byte_of_every_page_is_covered`, `damage_is_an_error_or_a_whole_event` |
+| Damaged or old catalogue | HPSF's roots; counters only go up | `a_damaged_catalogue`, `an_old_page_of_the_ring_put_back`, HPSF's power-cut test |
+| Service taken over | It can falsify its own data and nothing else: no keys for signing or booting, no device, no network | **Open:** the kernel's gate, when there is a service |
+| Clock jumps, or the time is forged | Order by `received`; `occurred` carries its trust. **A clock that jumped is not believed for 20 hours,** so it cannot make the year go for its age (since 2027-01-02) | `a_clock_that_goes_back_does_not`, `a_clock_that_jumps` |
+| Disk full | Oldest segments go first, by policy; otherwise new events are refused, counted and shown | `a_full_volume_is_not_the_end`, `who_makes_room`, `a_full_ring` |
+
+**A forged time could delete a year (found and closed 2027-01-02, build host only).** Whatever is older than a year goes, and "now" came from the clock without a doubt. The network can set that clock. One answer that says "in two years" would have had every chapter deleted within the hour.
+
+- In one run the time has to go on evenly, an hour more or less. After a start it must lie less than 14 days after the last sealing.
+- Any other time has to hold for 20 hours without a break. Until then the store counts on from the time it knew. After a start it has none, so nothing goes for its age.
+- After a long time switched off, what was there before gets chapters of its own, so that new events do not go too early.
+- `Keeper::doubts` says that the owner should be asked, and `Keeper::confirm` takes the answer. **A machine that was off for more than a week or two and never runs for 20 hours in one go needs that answer;** until then old events stay longer than a year.
+- Nothing about it is saved, and the layout on the disk is unchanged. Somebody who keeps up a wrong time for 20 hours still gets through.
+- Somebody who asked to be taken out does not wait for the clock.
 
 **Not covered:** somebody who controls the kernel; reading memory of a running device; what a tenant's own admin exports.
 
 **Audit:** who asked what kind of question, for which tenant and time, is an event itself.
+
+**The door is built** (`hsde-trust`, 2027-01-02, on the build host). A person gets a right only from it:
+
+- **The tenant comes from the sign-in.** A question has no field for it.
+- **Roles are those of ADR 0008,** each including the ones before it. A table says which role each kind of event needs, and it begins with "nobody". **Which role may see what was decided by the operator on 2027-01-02:** a viewer sees alerts, actions and connections; an analyst and a responder also the names of places; the admin also who signed in and who asked.
+- **No right without a record.** Person, role, form, kinds and time go into the intake before the right is given, refusals too. Without room for the record there is no answer. What was looked for is not recorded, because it can be somebody's address.
+- **The right covers what was asked:** these kinds, this time, and not the devices that the owner has erased.
+- **30 questions a minute for each person, 8 people in the same minute.** The first above that is recorded, not each one, so nobody fills the disk with records or holds the others up. Both numbers are chosen, not measured.
+- Every form of question is tested against two tenants over one log. 35 deliberate faults, all noticed.
+- **Not covered:** a power cut can cost the records of the last minute, as with every ordinary event. Whether the sign-in is genuine is decided before the door. Programs that ask (ADR 0095) have no way in yet.
 **Deletion:** by key, for a tenant. For one person: segments that hold them are written anew without them; until then a mark hides them.
 
 ## 8. Several nodes (Phase 7, outline only)

@@ -95,7 +95,7 @@ const GetOnlineApp: Component = () => {
             <article class="l0-card">
               <Show when={n()?.wifi} fallback={
                 <>
-                  <span class="go-link-name">No Wi-Fi network</span>
+                  <span class="go-link-name">{n()?.available === false ? 'No Wi-Fi network' : 'Wi-Fi'}</span>
                   <p class="l0-card-sub">{n()?.available === false ? 'This device is not running a Wi-Fi network.' : 'Checking…'}</p>
                 </>
               }>

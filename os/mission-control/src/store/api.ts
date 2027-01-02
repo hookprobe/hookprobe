@@ -25,14 +25,25 @@ export const API_BASE = (import.meta.env.PUBLIC_API_BASE as string | undefined) 
 /** Set when the device answers 401: the session ended, which is not the same as "no device". */
 export const [signedOut, setSignedOut] = createSignal(false);
 
+/** A read that brought nothing: the device did not answer, or it answered with an error. Its text is for the console and for
+ *  code that looks for a status; a page shows `whyUnread`, or `whyFailed` (store/actions.ts) where the owner wanted something done. */
+export class NotRead extends Error {}
+
 export async function fetchJson<T>(path: string): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, { headers: { accept: 'application/json' } });
+  const res = await fetch(`${API_BASE}${path}`, { headers: { accept: 'application/json' } }).catch((e: Error) => { throw new NotRead(e.message); });
   if (res.status === 401) setSignedOut(true);
   if (!res.ok) {
-    throw new Error(`${path} -> HTTP ${res.status}`);
+    throw new NotRead(`${path} -> HTTP ${res.status}`);
   }
   setSignedOut(false);
-  return res.json() as Promise<T>;
+  return res.json().catch((e: Error) => { throw new NotRead(e.message); }) as Promise<T>;
+}
+
+/** The small line under "… unavailable", from the text of a `NotRead`. */
+export function whyUnread(text: string | null): string | undefined {
+  if (!text) return undefined;
+  const status = text.match(/ HTTP (\d{3})$/)?.[1];
+  return status === '401' ? 'Your sign-in has ended. Sign in again.' : status ? `HTTP ${status}` : 'The device did not answer.';
 }
 
 let stream: EventSource | null = null;

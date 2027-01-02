@@ -2,30 +2,41 @@
 //! The main loop of a sensor unit's firmware, with everything that is hardware behind [`Board`] (backlog B-2, a skeleton).
 //!
 //! ```text
-//! each turn:  step the link ─▶ take one datagram ─▶ acquire ─▶ seal and send what is due ─▶ feed the watchdog, if all was in time
+//! each turn:  step the link ─▶ take one datagram ─▶ acquire ─▶ seal and send what is due, records before requests ─▶ feed the watchdog, if all was in time
 //! ```
 //!
 //! The parts are used as they are: telemetry, `os/rf/sensor-unit`; link and watchdog policy, `os/rf/unit-link`; clock,
-//! `os/rf/evidence-time`; channel, `os/kernel/htp-noise`. Nothing of a protocol is written again here.
+//! `os/rf/evidence-time`; the bytes of an update, `os/rf/image-fetch`; channel, `os/kernel/htp-noise`. Nothing of a protocol is written again here.
 //!
 //! The deep paths are kept out of each other's stack frames (`#[inline(never)]`): merged into one they need far more stack.
 //!
-//! No heap and no `unsafe` in this library. It decides nothing about an update and holds no key of its own.
+//! No heap and no `unsafe` in this library. It holds no key of its own, and of an update it knows only that the bytes are
+//! those that were offered: whether they are genuine is for [`first`], at the next start.
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
 pub mod first;
 pub mod frame;
 
+use boot_abi::sha256::Hasher;
 use evidence_time::{Clock, Reading, Source};
 use htp_noise::entropy::EntropySource;
+use image_fetch::{Fetch, Image};
 use htp_noise::{htp_hs, htp_rec, HsReasm, InitiatorPending, InitiatorRandomness, KeyPair, RecordRx, RecordTx, RekeyPolicy, ResponderPub};
-use sensor_ingest::{Observation, Reason, TimeSource, UnitTime, MAX_RECORD};
+use sensor_ingest::{Observation, Reason, TimeSource, UnitTime, UpdateState, UpdateStatus, MAX_RECORD};
 use sensor_unit::{Action, Firmware, Poll, Tables, Unit};
 use unit_link::{Link, Step, Watch};
 
-/// The longest datagram in either direction: a handshake's.
-pub const DATAGRAM_MAX: usize = htp_hs::EXTRA + htp_noise::HS_DGRAM_MAX;
+/// The longest datagram in either direction: a part of a handshake, or a block of an image in its record.
+pub const DATAGRAM_MAX: usize = {
+    let handshake = htp_hs::EXTRA + htp_noise::HS_DGRAM_MAX;
+    let block = htp_rec::OVERHEAD + image_fetch::HEADER_LEN + image_fetch::MAX_BLOCK;
+    if handshake > block {
+        handshake
+    } else {
+        block
+    }
+};
 
 /// What is measured on a bench.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,8 +61,26 @@ pub trait Board: EntropySource {
     fn receive(&mut self, into: &mut [u8]) -> Option<usize>;
     /// What the receiver has measured since the last call, at most a fixed number.
     fn acquire(&mut self, take: impl FnMut(u64, &Observation<'_>));
-    /// A command the unit took. A restart and a time answer do not come here.
+    /// A command the unit took. A restart, a time answer and an offered image do not come here.
     fn apply(&mut self, action: Action);
+    /// An image is on offer. [`UpdateState::Offered`]: there is a slot with room for it, what has to be stored before its
+    /// first byte is stored, and it may come. Any other state is what the node is told instead. A board without slots: `None`.
+    fn image_begin(&mut self, _version_counter: u32, _length: u32) -> Option<UpdateStatus> {
+        None
+    }
+    /// The next bytes of it, in order. `false`: they could not be written, and the image is given up.
+    fn image_write(&mut self, _offset: u32, _bytes: &[u8]) -> bool {
+        false
+    }
+    /// All of it was written, and it is the one that was offered. What the node is told.
+    fn image_end(&mut self, _version_counter: u32) -> Option<UpdateStatus> {
+        None
+    }
+    /// The channel is open, so a handshake was completed. A board that runs an image on trial tests itself and keeps it or
+    /// gives it up here. What the node is told.
+    fn linked(&mut self) -> Option<UpdateStatus> {
+        None
+    }
     fn feed_watchdog(&mut self);
     fn mark(&mut self, _: Mark) {}
 }
@@ -63,6 +92,9 @@ pub struct Setup {
     pub node: ResponderPub,
     /// The stream of the channel the records and commands travel in.
     pub stream: u8,
+    /// The stream an update image comes in. Not [`Setup::stream`].
+    pub image_stream: u8,
+    pub image: image_fetch::Config,
     pub telemetry: sensor_unit::Config,
     pub firmware: Firmware,
     pub tables: Tables,
@@ -76,6 +108,13 @@ struct Call {
     pending: InitiatorPending,
     index: u32,
     parts: HsReasm,
+}
+
+/// An image on its way.
+struct Coming {
+    fetch: Fetch,
+    version_counter: u32,
+    hash: Hasher,
 }
 
 struct Channel {
@@ -97,11 +136,15 @@ pub struct Main<const N: usize> {
     watch: Watch<3>,
     call: Option<Call>,
     channel: Option<Channel>,
+    coming: Option<Coming>,
 }
 
 impl<const N: usize> Main<N> {
     /// `None`: a value of the set-up cannot work.
     pub fn new(setup: Setup, boot: u32, reason: Reason, now_us: u64) -> Option<Self> {
+        if setup.stream == setup.image_stream {
+            return None;
+        }
         Some(Main {
             unit: Unit::new(setup.telemetry, setup.firmware, boot, reason, now_us).ok()?,
             link: Link::new(setup.link)?,
@@ -109,6 +152,7 @@ impl<const N: usize> Main<N> {
             watch: Watch::new([setup.turn_within_us; 3], now_us),
             call: None,
             channel: None,
+            coming: None,
             setup,
         })
     }
@@ -174,6 +218,9 @@ impl<const N: usize> Main<N> {
         }
         self.call = None;
         self.unit.link_down();
+        if let Some(c) = &mut self.coming {
+            c.fetch.link_down();
+        }
     }
 
     fn ask(&mut self, board: &mut impl Board, lot: u32) {
@@ -218,6 +265,10 @@ impl<const N: usize> Main<N> {
             return None;
         };
         self.link.heard(now);
+        if stream == self.setup.image_stream {
+            self.image(board, &plain[..n]);
+            return None;
+        }
         if stream != self.setup.stream {
             return None;
         }
@@ -238,9 +289,47 @@ impl<const N: usize> Main<N> {
                 None
             }
             Action::Restart => Some(Action::Restart),
+            Action::ConsiderUpdate { version_counter, length, measurement } => {
+                self.offered(board, version_counter, Image { length, measurement });
+                None
+            }
             action => {
                 board.apply(action);
                 None
+            }
+        }
+    }
+
+    /// The offer of the image that is coming already changes nothing; that of another one takes its place.
+    fn offered(&mut self, board: &mut impl Board, version_counter: u32, image: Image) {
+        if self.coming.as_ref().is_some_and(|c| c.version_counter == version_counter && *c.fetch.image() == image) {
+            return;
+        }
+        self.coming = None;
+        let Some(fetch) = Fetch::new(self.setup.image, image) else { return };
+        let Some(status) = board.image_begin(version_counter, image.length) else { return };
+        self.unit.set_update(status);
+        if status.state == UpdateState::Offered {
+            self.coming = Some(Coming { fetch, version_counter, hash: Hasher::new() });
+        }
+    }
+
+    /// A datagram of the image stream.
+    fn image(&mut self, board: &mut impl Board, d: &[u8]) {
+        let Some(c) = &mut self.coming else { return };
+        let Ok(block) = c.fetch.on_block(d) else { return };
+        if !board.image_write(block.offset, block.bytes) {
+            self.coming = None;
+            return;
+        }
+        c.hash.update(block.bytes);
+        if !block.last {
+            return;
+        }
+        let Some(c) = self.coming.take() else { return };
+        if c.hash.finish() == c.fetch.image().measurement {
+            if let Some(status) = board.image_end(c.version_counter) {
+                self.unit.set_update(status);
             }
         }
     }
@@ -274,6 +363,9 @@ impl<const N: usize> Main<N> {
         self.call = None;
         self.unit.link_up();
         board.mark(Mark::Opened);
+        if let Some(status) = board.linked() {
+            self.unit.set_update(status);
+        }
         true
     }
 
@@ -285,13 +377,23 @@ impl<const N: usize> Main<N> {
         // the unit's own rate ends this
         loop {
             let now = board.now_us();
-            let Poll::Record { len, .. } = self.unit.poll(stated(&self.clock, now), &mut record) else { return true };
+            let Poll::Record { len, .. } = self.unit.poll(stated(&self.clock, now), &mut record) else { break };
             board.mark(Mark::Seal(len));
             let n = htp_rec::seal_tx(&mut c.tx, c.node, self.setup.stream, &record[..len], &mut sealed, ms(now));
             board.mark(Mark::Sealed(len));
             let Some(n) = n else { return false };
             board.send(&sealed[..n]);
         }
+        let now = board.now_us();
+        match self.coming.as_mut().map(|i| i.fetch.step(now)) {
+            Some(image_fetch::Step::Ask(request)) => {
+                let Some(n) = htp_rec::seal_tx(&mut c.tx, c.node, self.setup.image_stream, &request, &mut sealed, ms(now)) else { return false };
+                board.send(&sealed[..n]);
+            }
+            Some(image_fetch::Step::Failed) => self.coming = None,
+            Some(image_fetch::Step::Nothing) | None => {}
+        }
+        true
     }
 }
 

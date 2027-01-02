@@ -39,8 +39,14 @@ pub mod place {
     /// Messages from a form on the website, and before them the key pair that closes them (crate `inbox`).
     pub const MESSAGES: u64 = PAGES + SECTORS;
     pub const MESSAGES_ROOM: u64 = 64 * MIB;
-    /// Behind everything.
+    /// Behind everything that a website needs.
     pub const END: u64 = MESSAGES + MESSAGES_ROOM;
+    /// The notes of the customers ([`crate::idnotes`]), with room to grow. Only a machine with accounts needs them, so they have an end of their own.
+    pub const NOTES: u64 = END;
+    pub const NOTES_ROOM: u64 = 64 * MIB;
+    pub const NOTES_END: u64 = NOTES + NOTES_ROOM;
+    #[cfg(test)]
+    const _: () = assert!(crate::idnotes::SECTORS <= NOTES_ROOM && NOTES_END <= crate::gpt::PROGRAMS_MIB * MIB);
     #[cfg(any(test, feature = "apps"))]
     const _: () = assert!(crate::appstore::SECTORS <= PROGRAMS_ROOM);
     #[cfg(any(test, feature = "scsi"))]

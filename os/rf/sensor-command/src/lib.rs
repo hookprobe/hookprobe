@@ -61,7 +61,7 @@
 //! - **The secure channel.** Commands come and go as plain bytes for the channel to
 //!   seal and open.
 //! - **The image.** An offer names an image. How its bytes reach the unit is not
-//!   defined in the contract and not here; the unit verifies the image itself.
+//!   defined in the contract and not here (`image-fetch` proposes a way); the unit verifies the image itself.
 //!
 //! `no_std`, no heap, no floating point.
 

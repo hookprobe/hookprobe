@@ -8,17 +8,18 @@
 //! The kernel does not trust what comes out of here. It checks the form of each answer, and the answer about a session has
 //! to fit the line the kernel wrote at sign-in (`hal::iamabi::Line`).
 //!
-//! Not here yet: the approval by a second admin, names, and the sealed record of the cloud service. A change that needs a
-//! second admin is therefore withdrawn, and `CMD_APPROVE` says so.
+//! With `START_RECORDS` the record of who did what goes into the store as well (`heqk_idhost::record`). A device that keeps its
+//! own record does without.
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing, clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::arithmetic_side_effects)]
 
 use hal::iamabi::*;
 use heqk_iam::{Ended, Refusal, Time, Visitor, Why};
+use heqk_idhost::record::{Check, Flaw, Record, MAX_PLAIN};
 use heqk_idhost::{watch::Finding, Accepted, Alarm, Event, Health, Host, Job, Need, What, Written, MAX_NOTE};
 use heqk_idlog::{Op, Proof, Role, Site, Touch, OWNER};
-use heqk_idstore::CustomerKey;
+use heqk_idstore::{CustomerKey, Reply, MAX_NAME};
 
 /// 16 people with 32 passkeys, 16 open questions, 64 sessions.
 type Customer = Host<16, 32, 16, 64>;
@@ -27,7 +28,7 @@ type Customer = Host<16, 32, 16, 64>;
 pub const SESSIONS: usize = 64;
 
 // The longest answer of the store with its head fits in, and the longest note or request with its head out.
-const _: () = assert!(ASK_LEN + 11 + heqk_idstore::MAX_REPLY <= IN_MAX && NEED_HEAD + MAX_NOTE <= OUT_MAX);
+const _: () = assert!(ASK_LEN + 44 + heqk_idstore::MAX_REPLY <= IN_MAX && NEED_HEAD + MAX_NOTE <= OUT_MAX);
 
 pub struct Srv {
     host: Customer,
@@ -35,6 +36,9 @@ pub struct Srv {
     /// The job that is open, and the number the kernel knows it by.
     job: Option<(u64, Job)>,
     jobs: u64,
+    /// With `START_RECORDS`, and its own open job.
+    record: Option<Record>,
+    entry: Option<(u64, Job)>,
 }
 
 impl Default for Srv {
@@ -100,6 +104,14 @@ fn read(h: &mut Customer, cmd: u32, r: &mut R, w: &mut W, v: Visitor, time: Time
                 w.u64(a.by).u64(a.time).u64(from).u64(from.saturating_add(heqk_idlog::OWNER_FINISH_SECS)).raw(&a.key);
             }
         }
+        CMD_WAITS => {
+            let token = has(r.arr())?;
+            has(r.end())?;
+            let p = h.waits(&token, v, time)?;
+            let (by, at) = p.opened.unwrap_or((0, 0));
+            w.raw(&p.digest).u64(p.change.author).u8(p.opened.is_some() as u8).u64(by).u64(at);
+            write_operation(&p.change.op, w);
+        }
         _ => return Err(Out::Command),
     }
     Ok(())
@@ -108,7 +120,7 @@ fn read(h: &mut Customer, cmd: u32, r: &mut R, w: &mut W, v: Visitor, time: Time
 impl Srv {
     /// Large: only for a static.
     pub const fn new() -> Self {
-        Srv { host: Host::empty(), started: false, job: None, jobs: 0 }
+        Srv { host: Host::empty(), started: false, job: None, jobs: 0, record: None, entry: None }
     }
 
     /// One command. The status, and how many bytes of `out` are the answer.
@@ -156,6 +168,19 @@ impl Srv {
             CMD_NEED => {
                 has(r.end())?;
                 let mut buf = [0u8; MAX_NOTE];
+                if let Some(record) = &mut self.record {
+                    if let Some((j, n)) = record.need(h, time, &mut buf) {
+                        self.jobs = self.jobs.wrapping_add(1);
+                        self.entry = Some((self.jobs, j));
+                        w.u8(NEED_SEND).u64(self.jobs).raw(buf.get(..n).unwrap_or(&[]));
+                        return Ok(());
+                    }
+                    // the next change waits until this one is on record
+                    if record.holds() {
+                        w.u8(NEED_NOTHING).u64(0);
+                        return Ok(());
+                    }
+                }
                 let (what, job, n) = match h.need(time, &mut buf) {
                     Need::Nothing => (NEED_NOTHING, None, 0),
                     Need::Tell => (NEED_TELL, None, 0),
@@ -179,6 +204,11 @@ impl Srv {
                 let (n, answered) = (has(r.u64())?, has(r.u8())?);
                 let reply = has(r.var())?;
                 has(r.end())?;
+                if let (Some(record), Some((_, job))) = (&mut self.record, self.entry.take_if(|(open, _)| *open == n)) {
+                    record.replied(h, job, (answered == 1).then_some(reply), time);
+                    w.u8(0);
+                    return Ok(());
+                }
                 let more = match self.job {
                     Some((open, job)) if open == n => h.replied(job, (answered == 1).then_some(reply), time),
                     _ => false,
@@ -188,8 +218,18 @@ impl Srv {
             }
             CMD_EVENT => {
                 has(r.end())?;
-                if let Some(e) = h.event() {
+                let event = match &mut self.record {
+                    Some(record) => record.take_one(h, time),
+                    None => h.event(),
+                };
+                if let Some(e) = event {
                     event_of(&e).write(w);
+                }
+            }
+            CMD_FLAW => {
+                has(r.end())?;
+                if let Some(f) = self.record.as_mut().and_then(|record| record.flaw(h, time)) {
+                    w.u8(flaw_of(f));
                 }
             }
             CMD_HEALTH => {
@@ -201,7 +241,8 @@ impl Srv {
                     Health::Stopped(a) => (3, alarm_of(&a).0, alarm_of(&a).1),
                 };
                 w.u8(health).u8(alarm).u64(number).u64(h.changes());
-                for n in h.missed() {
+                let missed = if self.record.is_some() { Default::default() } else { h.missed() };
+                for n in missed {
                     w.raw(&n.to_le_bytes());
                 }
             }
@@ -294,11 +335,60 @@ impl Srv {
                 has(r.end())?;
                 match h.approve(v, &proof, time)? {
                     Accepted::Writing(digest) => w.u8(0).raw(&digest),
-                    Accepted::WaitsForSecond => {
-                        h.drop_proposal();
-                        w.u8(1).raw(&[0; 32])
-                    }
+                    Accepted::WaitsForSecond => w.u8(1).raw(&[0; 32]),
                 };
+            }
+            CMD_ASK_SECOND => {
+                let (token, shown) = (has(r.arr())?, has(r.arr())?);
+                has(r.end())?;
+                w.raw(&h.ask_second(&token, v, &shown, time)?);
+            }
+            CMD_APPROVE_SECOND => {
+                let t = has(touch(&mut r))?;
+                has(r.end())?;
+                match h.approve_second(v, &t, time)? {
+                    Accepted::Writing(digest) => w.u8(0).raw(&digest),
+                    Accepted::WaitsForSecond => w.u8(1).raw(&[0; 32]),
+                };
+            }
+            CMD_TAKE_BACK => {
+                let token = has(r.arr())?;
+                has(r.end())?;
+                h.take_back(&token, v, time)?;
+            }
+            CMD_SET_NAME => {
+                let (token, name) = (has(r.arr())?, has(r.var())?);
+                has(r.end())?;
+                has(core::str::from_utf8(name).ok().filter(|n| is_name(n)))?;
+                let mut buf = [0u8; REQUEST];
+                let n = h.set_name(&token, v, name, time, &mut buf)?;
+                w.raw(buf.get(..n).unwrap_or(&[]));
+            }
+            CMD_DROP_NAME | CMD_ASK_NAMES | CMD_ASK_RECORD => {
+                let (token, number) = (has(r.arr())?, has(r.u64())?);
+                has(r.end())?;
+                let mut buf = [0u8; REQUEST];
+                let n = match cmd {
+                    CMD_DROP_NAME => h.drop_name(&token, v, number, time, &mut buf),
+                    CMD_ASK_NAMES => h.ask_names(&token, v, number, time, &mut buf),
+                    _ => h.ask_record(&token, v, number, time, &mut buf),
+                }?;
+                w.raw(buf.get(..n).unwrap_or(&[]));
+            }
+            CMD_NAME | CMD_ENTRY => {
+                let (token, from, at) = (has(r.arr())?, has(r.u64())?, has(r.arr())?);
+                let at = usize::from(u16::from_le_bytes(at));
+                let page = has(r.var())?;
+                has(r.end())?;
+                // the store took its time: may this person still see it?
+                let mut buf = [0u8; REQUEST];
+                if cmd == CMD_NAME {
+                    h.ask_names(&token, v, from, time, &mut buf)?;
+                    name(h, page, at, w);
+                } else {
+                    h.ask_record(&token, v, from, time, &mut buf)?;
+                    entry(h, self.record.as_ref(), page, from, at, time, w);
+                }
             }
             CMD_WITHDRAW => {
                 has(r.end())?;
@@ -307,7 +397,11 @@ impl Srv {
             CMD_WRITTEN => {
                 let digest = has(r.arr())?;
                 has(r.end())?;
-                w.u8(match h.written(&digest) {
+                let written = match &self.record {
+                    Some(record) => record.written(h, &digest),
+                    None => h.written(&digest),
+                };
+                w.u8(match written {
                     Written::Unknown => 0,
                     Written::NotYet => 1,
                     Written::WillBe => 2,
@@ -342,7 +436,7 @@ impl Srv {
         let (origin, note) = (has(r.var())?, has(r.var())?);
         has(r.end())?;
         let origin = has(core::str::from_utf8(origin).ok())?;
-        let start = match kind {
+        let start = match kind & !START_RECORDS {
             START_FIRST if note.is_empty() => Start::First,
             START_KEPT => Start::Kept(note),
             START_NO_NOTE if note.is_empty() => Start::NoNote(random),
@@ -352,7 +446,70 @@ impl Srv {
             return Err(Out::No(No { why: NO_START, detail: 0, user: 0 }));
         }
         self.started = true;
+        self.record = (kind & START_RECORDS != 0).then(Record::new);
         Ok(())
+    }
+}
+
+/// The longest request about names and the record: a name with its head.
+const REQUEST: usize = 1 + 16 + 8 + MAX_NAME;
+
+/// A name that looks like what it is: no control characters, and none that turn the direction of the text around it.
+fn is_name(n: &str) -> bool {
+    !n.trim().is_empty() && !n.chars().any(|c| c.is_control() || matches!(c, '\u{200E}' | '\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2066}'..='\u{2069}'))
+}
+
+fn name(h: &Customer, page: &[u8], at: usize, w: &mut W) {
+    let Some(Reply::Page(mut page)) = Reply::decode(page) else {
+        w.u8(ITEM_NO_PAGE);
+        return;
+    };
+    let mut plain = [0u8; MAX_NAME];
+    match page.nth(at).map(|item| h.name(item, &mut plain)) {
+        None => w.u8(ITEM_NONE),
+        Some(None) => w.u8(ITEM_FOREIGN),
+        Some(Some((user, n))) => w.u8(ITEM_GOOD).u64(user).raw(plain.get(..n).unwrap_or(&[])),
+    };
+}
+
+/// The items before this one are read again: what is missing is known only from all of them.
+fn entry(h: &Customer, record: Option<&Record>, page: &[u8], from: u64, at: usize, time: Time, w: &mut W) {
+    let ended = |check: &Check| record.is_some_and(|r| check.ended(r)) as u8;
+    let mut check = Check::new(from);
+    let Some(Reply::Page(page)) = Reply::decode(page) else {
+        w.u8(ITEM_NO_PAGE).u8(0);
+        return;
+    };
+    let mut plain = [0u8; MAX_PLAIN];
+    for (i, item) in page.enumerate() {
+        let e = h.recorded(item, &mut plain);
+        let follows = e.as_ref().is_some_and(|e| check.follows(e, time.clock));
+        if i < at {
+            continue;
+        }
+        let Some(e) = e else {
+            w.u8(ITEM_FOREIGN).u8(ended(&check));
+            return;
+        };
+        let flaws = e.flaws().fold(0, |all, f| all | flaw_of(f));
+        w.u8(if follows { ITEM_GOOD } else { ITEM_AFTER_A_GAP }).u8(ended(&check)).u64(e.number).u8(flaws);
+        for n in e.missed {
+            w.raw(&n.to_le_bytes());
+        }
+        w.u64(e.changes).u64(e.at.unwrap_or(0)).u64(e.before.unwrap_or(0));
+        for (at, event) in e.events() {
+            event_of(&event).write(w.u64(at.unwrap_or(0)));
+        }
+        return;
+    }
+    w.u8(ITEM_NONE).u8(ended(&check));
+}
+
+fn flaw_of(f: Flaw) -> u8 {
+    match f {
+        Flaw::Cut => FLAW_CUT,
+        Flaw::Foreign => FLAW_FOREIGN,
+        Flaw::Late => FLAW_LATE,
     }
 }
 
@@ -379,6 +536,24 @@ fn operation<'b>(r: &mut R<'b>) -> Option<Op<'b>> {
         OP_KEEP_OWNER => Op::KeepOwner,
         _ => return None,
     })
+}
+
+/// As [`operation`] reads it. A passkey is never what waits for a second admin.
+fn write_operation(op: &Op, w: &mut W) {
+    match *op {
+        Op::Invite { role, ref key, until } => w.u8(OP_INVITE).u8(role as u8).raw(key).u64(until),
+        Op::RemoveKey { user, id } => w.u8(OP_REMOVE_KEY).u64(user).var(id),
+        Op::SetRole { user, role } => w.u8(OP_ROLE).u64(user).u8(role as u8),
+        Op::Lend { user, role, until } => w.u8(OP_LEND).u64(user).u8(role as u8).u64(until),
+        Op::Recover { user, ref key, until } => w.u8(OP_RECOVER).u64(user).raw(key).u64(until),
+        Op::RemoveUser { user } => w.u8(OP_REMOVE).u64(user),
+        Op::Review => w.u8(OP_REVIEW),
+        Op::HardwareOnly => w.u8(OP_HARDWARE_ONLY),
+        Op::NewOwner { ref key } => w.u8(OP_NEW_OWNER).raw(key),
+        Op::AskOwner { ref key } => w.u8(OP_ASK_OWNER).raw(key),
+        Op::KeepOwner => w.u8(OP_KEEP_OWNER),
+        Op::Enrol { .. } | Op::AddKey { .. } => w.u8(0),
+    };
 }
 
 /// `No::why` when the server cannot start with what it was given: another customer's note, or it runs already.

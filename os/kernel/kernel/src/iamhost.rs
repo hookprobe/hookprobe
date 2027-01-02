@@ -17,7 +17,7 @@
 //!
 //! A role that goes up ends that person's sessions: they sign in again and get a line with the new role.
 //!
-//! What is not here yet: the note, the store, the routes and the clock with a second source. Nobody signs in with this.
+//! What is not here yet: the note (`hal::idnotes` keeps it), the store, the routes and the clock with a second source. Nobody signs in with this.
 //! `[P-iamsrv]` gives the server the day the host tests wrote (`idsrv/tests/day.bin`) and wants the same answers, byte for
 //! byte. It runs at every boot of a build with the feature, also on the CM5, where it says how long the calls take.
 
@@ -73,12 +73,12 @@ struct Host {
     /// Self-test: the question after a crash crashes as well.
     probe_fault: bool,
     /// The longest call in ticks, by command.
-    worst: [u64; 32],
+    worst: [u64; CMDS],
     input: [u8; IN_MAX],
     output: [u8; OUT_MAX],
 }
 static mut HOST: Host =
-    Host { srv: None, tried: false, lines: Lines::new(), c: Counts { calls: 0, crashes: 0, emptied: 0, misfits: 0, malformed: 0 }, probe_fault: false, worst: [0; 32], input: [0; IN_MAX], output: [0; OUT_MAX] };
+    Host { srv: None, tried: false, lines: Lines::new(), c: Counts { calls: 0, crashes: 0, emptied: 0, misfits: 0, malformed: 0 }, probe_fault: false, worst: [0; CMDS], input: [0; IN_MAX], output: [0; OUT_MAX] };
 
 fn host() -> &'static mut Host {
     // SAFETY: core 0 only (the serving loop and the boot self-tests); no reference is held across a call of this module.
@@ -248,32 +248,6 @@ impl Server {
             off += n;
         }
         (how == crate::Excursion::Exited && status != ST_PANIC).then_some((status, len))
-    }
-}
-
-/// One person in the answer to `CMD_PEOPLE`: `user:u64 role:u8 confirmed:u64`.
-const PERSON_LEN: usize = 17;
-
-/// Can an answer to this command be this long?
-fn answer_len(cmd: u32, status: u32, n: usize) -> bool {
-    match (status, cmd) {
-        (ST_NO, _) => n == NO_LEN,
-        (ST_BAD_INPUT | ST_BAD_CMD | ST_NOT_STARTED, _) => n == 0,
-        (ST_OK, CMD_WHO | CMD_SIGN_IN | CMD_ENTER) => n == WHO_LEN,
-        (ST_OK, CMD_OWNER) => n == 0 || n == 32,
-        (ST_OK, CMD_CONFIRMED | CMD_WAY_BACK) => n == 0 || n == 8,
-        (ST_OK, CMD_OWNER_ASKED) => n == 0 || n == 64,
-        (ST_OK, CMD_PEOPLE) => n <= OUT_MAX && n % PERSON_LEN == 0,
-        (ST_OK, CMD_KEYS) => n <= OUT_MAX,
-        (ST_OK, CMD_ASK_SIGN_IN | CMD_ASK_ENROL | CMD_ASK_NEW_KEY | CMD_NEW_KEY | CMD_OWNER_CHANGE | CMD_ASK_CHANGE) => n == 32,
-        (ST_OK, CMD_EVENT) => n == 0 || n == EV_LEN,
-        (ST_OK, CMD_HEALTH) => n == HEALTH_LEN,
-        (ST_OK, CMD_APPROVE) => n == 33,
-        (ST_OK, CMD_REPLIED | CMD_WRITTEN | CMD_RESUME) => n == 1,
-        (ST_OK, CMD_NEED) => (NEED_HEAD..=OUT_MAX).contains(&n),
-        (ST_OK, CMD_ASKED | CMD_THE_END) => n <= OUT_MAX,
-        (ST_OK, _) => n == 0,
-        _ => false,
     }
 }
 

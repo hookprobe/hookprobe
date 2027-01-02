@@ -98,7 +98,7 @@ const AdministrationApp: Component = () => {
       setRolledStaged(r.staged); setUpMsg({ ok: true, text: r.text });
     } catch (e) {
       setStep(null);
-      setUpMsg({ ok: false, text: e instanceof Error ? e.message : String(e) });
+      setUpMsg({ ok: false, text: whyFailed(e) });
       void refreshUploads(); // the refusal is in the device's own audit trail; show it
     }
   };
@@ -113,7 +113,7 @@ const AdministrationApp: Component = () => {
       // Signed with your signing key (R6 = D); the target generation must be one the device reports.
       const r = await rollbackPack(type, target);
       setRolledStaged(r.staged); setMsg(r.text);
-    } catch (e) { setMsg(e instanceof Error ? e.message : String(e)); }
+    } catch (e) { setMsg(whyFailed(e)); }
   };
 
   const rotate = async () => {
@@ -143,7 +143,7 @@ const AdministrationApp: Component = () => {
     try {
       const r = await postSigned<{ ok: boolean; refused?: string; note?: string }>('/api/factory-reset', { confirm: 'ERASE', reason: reason.trim(), permanent: 'true' }, { msg: MSG.FACTORY_RESET });
       setMsg(r.ok ? (r.note ?? 'Factory reset sealed. The device restarts.') : refusedText(r.refused, 'Refused by the device'));
-    } catch (e) { setMsg(e instanceof Error ? e.message : String(e)); }
+    } catch (e) { setMsg(whyFailed(e)); }
   };
 
   return (

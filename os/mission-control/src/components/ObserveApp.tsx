@@ -13,10 +13,10 @@ import { substrate, deviceStats } from '../store/mock';
 import { CAMERA, SAMPLE_NOW } from '../store/sampleClock';
 import { healthChecked } from '../store/health';
 import { formatTime, formatBytes, severityLabel } from '../store/api';
-import { flows, devices, refetch as refetchObs } from '../store/obsLive';
-import { dnsLive, startDnsLive, QTYPE, VERDICT_LABEL } from '../store/dnsLive';
-import { detections, startDetectLive } from '../store/detectLive';
-import { tlsClients, refetchTls, sniText } from '../store/tlsLive';
+import { flows, flowsStatus, devices, devicesKnown, refetch as refetchObs } from '../store/obsLive';
+import { dnsLive, dnsState, startDnsLive, QTYPE, VERDICT_LABEL } from '../store/dnsLive';
+import { detections, detectKnown, startDetectLive } from '../store/detectLive';
+import { tlsClients, tlsKnown, refetchTls, sniText } from '../store/tlsLive';
 import { incidents, startInvestigateLive } from '../store/investigateLive';
 import { detectionSource, named } from '../store/deviceNames';
 import { incidentHref, traceHref } from '../store/routes';
@@ -105,6 +105,9 @@ const ObserveApp: Component = () => {
     for (const e of all()) c[e.src] = (c[e.src] ?? 0) + 1;
     return c;
   });
+  /** Which lists the device has sent. Before that, a source shows no number, and an empty table is not "nothing". */
+  const sent = (s: Src | 'All'): boolean => sample() || (s === 'Connections' ? flowsStatus() === 'live' : s === 'DNS' ? dnsState() === 'live' : s === 'Detections' ? detectKnown() : s === 'Devices' ? devicesKnown()
+    : s === 'TLS' ? tlsKnown() : sent('Connections') && sent('Detections') && sent('Devices'));
   const shown = createMemo(() => {
     const needle = q().trim().toLowerCase();
     return all().filter((e) => (src() === 'All' || e.src === src()) && (!needle || `${e.entity} ${e.sum} ${e.src}`.toLowerCase().includes(needle)));
@@ -144,7 +147,7 @@ const ObserveApp: Component = () => {
             <p class="l0-label" style={{ padding: '0 var(--hp-space-8) var(--hp-space-8)' }}>Sources</p>
             <For each={['All', ...SOURCES] as (Src | 'All')[]}>{(s) => (
               <button class={`shell-rail-item${src() === s ? ' is-active' : ''}`} aria-pressed={src() === s} onClick={() => setSrc(s)} style={{ 'justify-content': 'space-between' }}>
-                <span>{s}</span><span class="l0-num" style={{ 'font-weight': 400, 'font-size': '12px' }}>{counts()[s] ?? 0}</span>
+                <span>{s}</span><span class="l0-num" style={{ 'font-weight': 400, 'font-size': '12px' }}>{counts()[s] || (sent(s) ? 0 : '—')}</span>
               </button>
             )}</For>
           </nav>
@@ -159,7 +162,7 @@ const ObserveApp: Component = () => {
               <table class="l0-table obs-table">
                 <thead><tr><th scope="col">Time</th><th scope="col">Source</th><th scope="col">Entity</th><th scope="col">Severity</th><th scope="col">Summary</th></tr></thead>
                 <tbody>
-                  <Show when={shown().length > 0} fallback={<tr><td colSpan={5} class="l0-muted">{substrate() || sample() ? 'Nothing matches.' : 'Loading…'}</td></tr>}>
+                  <Show when={shown().length > 0} fallback={<tr><td colSpan={5} class="l0-muted">{all().length > 0 || sent(src()) ? 'Nothing matches.' : 'Loading…'}</td></tr>}>
                     {/* Keyed, so an update changes text and never takes a focused button away. */}
                     <For each={rowKeys()}>{(key) => (
                       <Show when={rowByKey().get(key)}>{(e) => (

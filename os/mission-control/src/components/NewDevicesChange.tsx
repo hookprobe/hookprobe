@@ -5,6 +5,7 @@
  * Approve writes: the approvals first and the setting last, so nobody at home is cut off by a power cut between them.
  */
 import { type Component, For, Show, createSignal } from 'solid-js';
+import { whyFailed } from '../store/actions';
 import { applyNewDevices, newDevices, previewNewDevices, verifyNewDevices } from '../store/newDevices';
 import { ownerRules } from '../store/ownerRules';
 import { APPROVE_MAX, firstTicks, planLines, planWarnings, refusedBecause, restartText, type KnownDevice, type NewDevicesAnswer, type NewSetting } from '../store/newDevicesPlan';
@@ -37,7 +38,7 @@ const NewDevicesChange: Component<{ nameOf: (mac: string) => string | undefined;
       const a = await previewNewDevices(value, macs);
       if (mine === asked) then(a);
     } catch (e) {
-      if (mine === asked) setError(e instanceof Error ? e.message : String(e));
+      if (mine === asked) setError(whyFailed(e));
     } finally {
       if (mine === asked) setAsking(false);
     }

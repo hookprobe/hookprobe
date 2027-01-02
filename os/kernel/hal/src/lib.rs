@@ -1210,6 +1210,9 @@ pub mod storabi;
 /// The call ABI of `el0-iam`, the isolated sign-in server (bench feature `iamsrv`, ADR 0092 D1). The host tests always build it.
 #[cfg(any(test, feature = "iamsrv"))]
 pub mod iamabi;
+/// The note of each customer, outside the database (ADR 0092 D9). Nothing uses it yet.
+#[cfg(any(test, feature = "iamsrv"))]
+pub mod idnotes;
 /// P4 model phase 2 (PR #1838): segment geometry from the HNX header and the GB3 worker-arena planner (pure).
 /// Behind the `model` feature (the host tests always build it).
 #[cfg(any(test, feature = "model"))]

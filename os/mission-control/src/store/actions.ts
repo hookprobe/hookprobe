@@ -4,8 +4,11 @@
  * Origin, the per-session CSRF token and a strictly increasing sequence number.
  */
 import { createSignal } from 'solid-js';
-import { fetchJson } from './api';
+import { fetchJson, NotRead } from './api';
+import { untilAnswered } from './timing';
 import { approve } from './approve';
+import { healthChecked } from './health';
+import { substrate } from './mock';
 import { refusedText } from './refused';
 
 export interface ActiveAction { id: number; kind: string; target: string; expires_in_s: number }
@@ -20,6 +23,8 @@ export const protectiveActions = (): ActiveAction[] => (actionsView()?.active ??
 export async function refreshActions(): Promise<void> {
   try { setActionsView(await fetchJson<ActionsView>('/api/actions')); } catch { /* not a heqk device */ }
 }
+/** For a page that reads them once: until the device has answered, "none" is not known. */
+export const startActions = (): void => untilAnswered(refreshActions, () => !!actionsView() || (healthChecked() && !substrate()));
 
 interface Session { csrf: string; next_seq: number; max_ttl_s: number }
 
@@ -41,10 +46,11 @@ export async function post<T = { ok: boolean; refused?: string }>(path: string, 
 type Kind = 'ack' | 'hold_ip' | 'isolate' | 'shield_allow' | 'shield_pause';
 type Result = { ok: boolean; refused?: string };
 
-/** Why a write failed, in words the page can show. */
+/** Why something that the owner wanted was not done, in words the page can show. Every write reads the session first, so a read that
+ *  failed means that nothing was sent. Any other error has a sentence of its own. */
 export function whyFailed(e: unknown): string {
   const m = e instanceof Error ? e.message : String(e);
-  if (e instanceof NoAnswer) return m;
+  if (!(e instanceof NotRead)) return m;
   if (/ HTTP 401$/.test(m)) return 'Your sign-in has ended, so nothing was done. Sign in again.';
   return `Nothing was done: the device cannot be reached (${m}).`;
 }

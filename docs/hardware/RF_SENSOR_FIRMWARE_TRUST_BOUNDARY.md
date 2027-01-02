@@ -90,6 +90,7 @@ Out of scope for version 0: side channels on the cryptography, and emissions sec
 | Direction of connection | The unit calls its node; the unit accepts nothing unsolicited |
 | Record types, unit to node | Boot report, heartbeat, health, observation, update status |
 | Command types, node to unit | Select a band plan by index into a table inside the signed image; select a gain mode; request self-test; offer an update image; restart; time synchronisation |
+| Update image | Not fixed here. `os/rf/image-fetch` proposes: in a stream of its own, the unit asks for one block at a time and compares the hash with the offer; the first stage checks the signatures. Host tests and emulation only |
 | Identification | Sensor key reference, boot counter, sequence number on every record |
 | Time | Monotonic counter, wall-clock estimate, uncertainty, synchronisation source |
 | Size and rate limits | A maximum record size and a maximum rate per sensor, enforced on both sides; values to be set from bench measurements |

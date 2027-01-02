@@ -39,7 +39,7 @@ vendor. The weighted score (README slider) is recomputed nightly by `tools/relea
 | REL-05 | 72 h soak | op / bench | **candidate PASS, final owed**: 72 h on `cand-23c611eb8` done+metal (847 samples, 0 faults; probe defect fixed in #1635, 12 h re-check 0 probe resets). The gate item is the FINAL soak on the release build (`metal-evidence/soak-72h.md`), still MISSING | metal-evidence/20261127-rel05-soak72-cand-23c611eb8.md |
 | REL-06 | thermal in the enclosure | bench | blocked | not run |
 | REL-07 | client scale | bench | blocked | 2 bench clients only |
-| REL-08a | Wi-Fi TX-stall root cause | vendor | blocked (mitigated: heal ladder 51/51 on metal) | 20261113-mb15-selfheal.md |
+| REL-08a | Wi-Fi TX stall contained (the cause inside the vendor firmware is not known) | eng | pass: 12 of 12 injected hard freezes ended within 8 s on metal (2027-01-01) | 20270101-rel08a-hard-freeze.md |
 | REL-08b | CYW43455 PMKID use-after-free | vendor / op | blocked (Infineon production firmware; CMP-02) | rel08 doc; 20261114-mb25-mb27.md (7.45.314 test fw: no trap) |
 | REL-09 | factory reset erases owner data | eng | done+metal | 20261110-batch38-47.md |
 | NET-01 | DNS under saturating download | eng | done+metal | metal-evidence/dns-under-load.md |

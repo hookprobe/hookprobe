@@ -127,7 +127,8 @@ allowed this bench before accepting ADR 0099 (2027-01-02), and nothing here deci
 - **For B-3, measured the same day on the same emulated core:** heqk's signature check, with TEST keys. SLH-DSA is
   affordable there, and hashing the image costs more from about 330 KiB on. A skeleton of the
   first stage refuses changed images and rollbacks there and falls back to recovery; it runs no image and CI does not build
-  it. B-3 itself waits for the key decision.
+  it. The firmware fetches an offered image from its node over the channel and tries it, in host tests and
+  on the emulated core (`os/rf/image-fetch`; the layout is a proposal). B-3 itself waits for the key decision.
 
 **R0-4, U-6, U-3, U-4 and U-5, 2026-12-31: V2 (QEMU) with made-up input, inside the same bench feature; not validated on
 hardware, and nothing live feeds any of them.** `el0-ridtap` runs the `os/rf` libraries and answers with counts.

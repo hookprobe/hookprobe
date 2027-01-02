@@ -8,6 +8,7 @@
  * threw the outcome away.
  */
 import { type Component, Show, createResource, untrack } from 'solid-js';
+import { whyFailed } from '../store/actions';
 import { previewOwnerChange, applyOwnerChange, verifyOwnerChange, type OwnerChange } from '../store/ownerRules';
 import PlanDiff from './PlanDiff';
 
@@ -16,7 +17,7 @@ const OwnerChangePlan: Component<{ change: OwnerChange; title?: string; onDone?:
   const [preview] = createResource(() => previewOwnerChange(change));
   return (
     <Show when={!preview.loading} fallback={<p class="pcard-note" role="status">Asking the device what this would change…</p>}>
-      <Show when={!preview.error} fallback={<p class="plan-diff-warn" role="alert">{String((preview.error as Error)?.message ?? preview.error)}</p>}>
+      <Show when={!preview.error} fallback={<p class="plan-diff-warn" role="alert">{whyFailed(preview.error)}</p>}>
         <PlanDiff
           title={props.title ?? 'Proposed change'}
           lines={preview()!.lines}

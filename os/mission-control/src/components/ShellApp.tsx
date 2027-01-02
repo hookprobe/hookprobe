@@ -10,6 +10,7 @@
 import { type Component, For, Show, createSignal } from 'solid-js';
 import AppShell from './AppShell';
 import AdminTabs from './AdminTabs';
+import { whyFailed } from '../store/actions';
 import { fetchJson } from '../store/api';
 import { envelopeFor, MSG } from '../store/envelope';
 import { approve } from '../store/approve';
@@ -53,7 +54,7 @@ const ShellApp: Component = () => {
         print(`hsh> ${line}`, text.replace(/\s+$/, ''), ''); return;
       }
     } catch (e) {
-      print(`hsh> ${line}`, `error: ${e instanceof Error ? e.message : String(e)}`, '');
+      print(`hsh> ${line}`, `error: ${whyFailed(e)}`, '');
     } finally { setBusy(false); }
   };
 

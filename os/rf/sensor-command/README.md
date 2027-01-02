@@ -51,7 +51,7 @@ conditions, and the time in the time fields of every record.
 - **Not the secure channel.** Commands come and go as plain bytes for the channel to seal
   and open.
 - **An offer names an image; it does not carry one.** How an image's bytes reach the unit is
-  not defined in the contract and not here.
+  not defined in the contract; [`image-fetch`](../image-fetch/) proposes a way.
 - **Nothing on a device calls this.** No service sends a command, and only the
   firmware skeleton reads one, in emulation (`tools/build/htp-probe/unit-firmware`).
 

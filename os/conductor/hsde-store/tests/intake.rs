@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 use hsde_store::intake::*;
 
-const ALL: [Kind; 5] = Kind::ALL;
+const ALL: [Kind; 6] = Kind::ALL;
 fn w(source: u8) -> Writer {
     Writer::new(source, 7, true, &ALL)
 }
@@ -27,7 +27,7 @@ fn a_record_written_by_hand() {
     let e = Event { kind: Kind::Flow, schema: 1, clock: Clock::Network, start: 9, seq: 5, occurred: 77, device: 12, body: [1, 2, 3, 4, 5, 6, 7, 8] };
     assert_eq!(Event::read(&r), Some(e));
     assert_eq!(e.write(), r);
-    for (at, v) in [(0, 0), (0, 6), (1, 0), (1, 2), (2, 3), (3, 1), (28, 1), (31, 1), (8, 0)] {
+    for (at, v) in [(0, 0), (0, 7), (1, 0), (1, 2), (2, 3), (3, 1), (28, 1), (31, 1), (8, 0)] {
         let mut b = r;
         b[at] = v;
         assert_eq!(Event::read(&b), None, "byte {at} = {v}");
@@ -237,7 +237,7 @@ fn every_device_above_its_share_is_named() {
     };
     flood(&mut i, 0, 4);
     let c = i.cut(1);
-    assert_eq!((c.events, i.many().count()), (80, 0));
+    assert_eq!((c.events, i.many().count()), (96, 0));
     flood(&mut i, 0, 2);
     i.saved(c, 1);
     flood(&mut i, 4, 7);
@@ -249,7 +249,7 @@ fn every_device_above_its_share_is_named() {
         }
     }
     assert_eq!(i.many().copied().collect::<Vec<_>>(), want);
-    assert_eq!((c.events, want.len()), (80, 40));
+    assert_eq!((c.events, want.len()), (96, 48));
 }
 
 /// Random events, floods, faults and failed saves against plain lists: every number is in exactly one place.
@@ -324,5 +324,5 @@ fn every_number_is_accounted_for() {
 #[test]
 fn the_size_that_the_documentation_names() {
     let each = (size_of::<Intake<1025>>() - size_of::<Intake<1>>()) / 1024;
-    assert_eq!(each, 528);
+    assert_eq!(each, 616);
 }
