@@ -391,13 +391,13 @@ mod tests {
         let mut x = 0x9e37_79b9_7f4a_7c15u64;
         let mut b = [0; MAX_REPLY];
         let (mut requests, mut replies) = (0, 0);
-        for _ in 0..200_000 {
+        for round in 0..400_000 {
             let mut v = vec![];
             for _ in 0..x % 9 {
                 x ^= x << 13;
                 x ^= x >> 7;
                 x ^= x << 17;
-                v.extend(x.to_be_bytes().map(|b| if b < 160 { b % 12 } else { b }));
+                v.extend(x.to_be_bytes().map(|b| if b < 160 { b % [9, 12][round % 2] } else { b }));
             }
             x = x.wrapping_add(1);
             if let Some(q) = Request::decode(&v) {
