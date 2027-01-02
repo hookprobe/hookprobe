@@ -3,9 +3,12 @@
 //!
 //! - `GET /api/site`: what is shown now, what is on its way, and how the last one ended.
 //! - `POST /api/site/begin` (`size=<bytes>&generation=<number>&owner_key=`), then `POST /api/site/chunk?id=&off=` with at most `chunk_max`
-//!   raw bytes in order, then `POST /api/site/finish` (`id=`). Only a signed-in owner, from Mission Control's own page.
+//!   raw bytes, then `POST /api/site/finish` (`id=`). Only a signed-in owner, from Mission Control's own page.
 //!
-//! **Nothing of it is kept in memory:** each piece goes to the half of the disk that is not shown. One website at a time is on its way; a
+//! Pieces may come over several connections at a time, up to [`AHEAD`] of them before their turn: one after the other each costs a whole way
+//! there and back (4.5 minutes for 14.5 MB at 33 ms, measured). A piece that is here already is not an error, its answer may have been lost.
+//!
+//! **Nothing of it is kept in memory but those few pieces:** each goes to the half of the disk that is not shown. One website at a time is on its way; a
 //! new beginning gives the last one up and says so (`replaced`). While one is being checked none can begin, so there is never more than
 //! one proof at a time.
 //!
@@ -16,8 +19,9 @@ use crate::clouddisk::website_writing;
 use crate::httpreq::form_get;
 use crate::mcstate::JsonBuf;
 use crate::visitors::Not;
+use crate::httpreq::UPLOAD_CHUNK_MAX;
 use hal::pagestore::{Check, Checked, Incoming, Refusal, MOST};
-use heqk_site::signed;
+use heqk_site::{early::Early, signed};
 
 pub const NOT_HERE: &str = "no room for a website on this machine";
 pub const NO_KEY: &str = "this version of HookProbe OS knows no key for websites yet";
@@ -25,6 +29,8 @@ pub const NO_UPLOAD: &str = "no such upload: begin again";
 pub const NOT_NEXT: &str = "this piece is not the next one";
 pub const CHECKING: &str = "a website is being checked: wait until that is over";
 pub const DISK: &str = "the disk did not answer";
+/// So many pieces may be on their way at a time.
+pub const AHEAD: usize = 8;
 /// So long an upload waits for its next piece.
 const IDLE_MS: u64 = 10 * 60 * 1000;
 
@@ -35,6 +41,8 @@ struct Coming {
     size: u64,
     got: u64,
     at_ms: u64,
+    /// The longest time that the pieces of one request took to write, in ticks.
+    longest: u64,
     to: Incoming,
 }
 
@@ -56,6 +64,12 @@ struct State {
     shown: Option<(u64, [Name; heqk_site::NAMES])>,
     /// The last one that was finished, and why it is not shown.
     last: Option<(u64, Option<&'static str>)>,
+}
+
+static mut EARLY: Early<AHEAD, UPLOAD_CHUNK_MAX> = Early::new();
+fn early() -> &'static mut Early<AHEAD, UPLOAD_CHUNK_MAX> {
+    // SAFETY: as in `state`
+    unsafe { &mut *core::ptr::addr_of_mut!(EARLY) }
 }
 
 static mut STATE: State = State { now: Now::Nothing, begun: 0, shown: None, last: None };
@@ -115,6 +129,7 @@ pub fn begin(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<(u6
     let (store, mut disk) = website_writing().ok_or(NOT_HERE)?;
     let replaced = matches!(s.now, Now::Coming(_));
     s.now = Now::Nothing; // whatever happens now, the store may have forgotten it
+    early().clear();
     let to = store.begin(&mut disk, generation, size).map_err(refused)?;
     s.begun += 1;
     let mut m = [0u8; 20];
@@ -122,7 +137,7 @@ pub fn begin(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<(u6
     m[4..12].copy_from_slice(&c.now_ms.to_le_bytes());
     m[12..].copy_from_slice(&s.begun.to_le_bytes());
     let id = u64::from_le_bytes(*boot_abi::sha256::digest(&m).first_chunk().unwrap_or(&[0; 8]));
-    s.now = Now::Coming(Coming { id, session, generation, size, got: 0, at_ms: c.now_ms, to });
+    s.now = Now::Coming(Coming { id, session, generation, size, got: 0, at_ms: c.now_ms, longest: 0, to });
     Ok((id, replaced))
 }
 
@@ -135,21 +150,34 @@ fn mine<'a>(now: &'a mut Now, id: &str, c: &Ctx, session: [u8; 4]) -> Result<&'a
     }
 }
 
-/// `POST /api/site/chunk`: how much is here now.
+/// `POST /api/site/chunk`: how much is on the disk now, without what waits for its turn.
 pub fn chunk(c: &Ctx, query: &str, body: &[u8]) -> Result<u64, &'static str> {
     let session = own_page(c)?;
     let given = |k: &str| query.split('&').find_map(|kv| kv.strip_prefix(k)).unwrap_or("");
     let s = state();
     let u = mine(&mut s.now, given("id="), c, session)?;
-    if given("off=").parse() != Ok(u.got) || body.is_empty() || body.len() as u64 > u.size - u.got {
-        return Err(NOT_NEXT);
+    let off = given("off=").parse::<u64>().ok().filter(|off| !body.is_empty() && off.checked_add(body.len() as u64).is_some_and(|end| end <= u.size)).ok_or(NOT_NEXT)?;
+    if off + body.len() as u64 <= u.got {
+        return Ok(u.got); // sent again; what is on the disk is proven at the end
+    }
+    if off != u.got {
+        if !early().keep(u.got, off, body) {
+            return Err(NOT_NEXT);
+        }
+        u.at_ms = c.now_ms;
+        return Ok(u.got);
     }
     let (_, mut disk) = website_writing().ok_or(NOT_HERE)?;
-    if let Err(r) = u.to.write(&mut disk, body) {
-        s.now = Now::Nothing;
-        return Err(refused(r));
+    let (mut next, began) = (Some(body), crate::clock::ticks());
+    while let Some(piece) = next {
+        if let Err(r) = u.to.write(&mut disk, piece) {
+            s.now = Now::Nothing;
+            return Err(refused(r));
+        }
+        (u.got, u.at_ms) = (u.got + piece.len() as u64, c.now_ms);
+        next = early().take(u.got);
     }
-    (u.got, u.at_ms) = (u.got + body.len() as u64, c.now_ms);
+    u.longest = u.longest.max(crate::clock::ticks().wrapping_sub(began));
     Ok(u.got)
 }
 
@@ -161,6 +189,7 @@ pub fn finish(c: &Ctx, body: &[u8]) -> Result<(), &'static str> {
     if u.got != u.size {
         return Err("the website is not complete");
     }
+    kprint!(" [SITE] generation {}: {} bytes came, at most {} us at a time\n", u.generation, u.size, u.longest.saturating_mul(1_000_000) / crate::clock::freq().max(1));
     let (_, mut disk) = website_writing().ok_or(NOT_HERE)?;
     let Now::Coming(u) = core::mem::replace(&mut s.now, Now::Nothing) else { return Err(NO_UPLOAD) };
     s.now = Now::Checking { check: u.to.finish(&mut disk).map_err(refused)?, generation: u.generation, session };

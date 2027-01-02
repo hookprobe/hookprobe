@@ -2221,7 +2221,7 @@ fn site_change(req: &Req, auth: &mut crate::mcauth::Auth, now_ms: u64, scratch: 
     let c = crate::actionapi::Ctx { session: req.session, origin: req.origin, host: req.host, csrf: req.csrf, now_ms };
     let r = match req.path {
         "/api/site/begin" => site::begin(&c, req.body, auth).map(|(id, replaced)| json(scratch, |w| {
-            let _ = write!(w, "{{\"ok\":true,\"id\":\"{:016x}\",\"chunk_max\":{},\"replaced\":{}}}", id, crate::httpreq::UPLOAD_CHUNK_MAX, replaced);
+            let _ = write!(w, "{{\"ok\":true,\"id\":\"{:016x}\",\"chunk_max\":{},\"ahead\":{},\"replaced\":{}}}", id, crate::httpreq::UPLOAD_CHUNK_MAX, site::AHEAD, replaced);
         })),
         "/api/site/chunk" => site::chunk(&c, req.query, req.body).map(|n| json(scratch, |w| {
             let _ = write!(w, "{{\"ok\":true,\"received\":{}}}", n);
