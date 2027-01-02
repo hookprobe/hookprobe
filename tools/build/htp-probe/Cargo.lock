@@ -280,6 +280,7 @@ dependencies = [
  "hsp-wire",
  "htp-noise",
  "htp-wire",
+ "image-fetch",
  "sensor-command",
  "sensor-ingest",
  "sensor-unit",
@@ -306,6 +307,10 @@ dependencies = [
  "ctutils",
  "typenum",
 ]
+
+[[package]]
+name = "image-fetch"
+version = "0.0.26"
 
 [[package]]
 name = "inout"
@@ -585,6 +590,7 @@ dependencies = [
  "evidence-time",
  "fips205",
  "htp-noise",
+ "image-fetch",
  "sensor-ingest",
  "sensor-unit",
  "sensor-update",

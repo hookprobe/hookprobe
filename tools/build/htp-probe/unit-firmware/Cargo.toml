@@ -19,6 +19,7 @@ zynq-sign = ["dep:ed25519-compact", "dep:fips205"]
 [dependencies]
 htp-noise = { path = "../../../../os/kernel/htp-noise", default-features = false, features = ["noise"] }
 evidence-time = { path = "../../../../os/rf/evidence-time" }
+image-fetch = { path = "../../../../os/rf/image-fetch" }
 sensor-ingest = { path = "../../../../os/rf/sensor-ingest" }
 sensor-unit = { path = "../../../../os/rf/sensor-unit" }
 sensor-update = { path = "../../../../os/rf/sensor-update" }

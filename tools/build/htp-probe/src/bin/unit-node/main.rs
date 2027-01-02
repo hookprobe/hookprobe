@@ -16,7 +16,7 @@ use hal::sensorsvc::{STREAM, TEST_SETUP};
 use htp_noise::entropy::{EntropyError, EntropySource};
 use htp_noise::{htp_hs, htp_rec, HsReasm, RecordRx, RecordTx, RekeyPolicy, ResponderRandomness, ResponderStatic};
 use sensor_command::{encode, Issuer, Order, MAX_COMMAND};
-use sensor_ingest::{Body, Detail, Ingest, Limits, Reason, TimeSource, Verdict};
+use sensor_ingest::{Body, Detail, Ingest, Limits, Reason, TimeSource, UpdateState, Verdict};
 use std::io::{Read, Write};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
@@ -58,6 +58,8 @@ enum Scene {
     Hanging,
     /// Told to start again.
     Restarting,
+    /// Offered an image, and told to start again once it has it. Not one of the scenes of `run`.
+    Updating,
     Done,
 }
 
@@ -85,6 +87,10 @@ struct Node {
     boots: Vec<(u32, Reason)>,
     /// A stated time that did not hold the node's own.
     wrong_times: u32,
+    /// The image on offer: its version counter, its bytes and what the offer says of them.
+    image: (u32, Vec<u8>, [u8; 32]),
+    /// What the unit said of it.
+    updates: Vec<(UpdateState, u32)>,
 }
 
 /// Common time in the bench is this much after the node's clock.
@@ -108,6 +114,8 @@ impl Node {
             not_opened: 0,
             boots: Vec::new(),
             wrong_times: 0,
+            image: (0, Vec::new(), [0; 32]),
+            updates: Vec::new(),
         }
     }
 
@@ -159,8 +167,16 @@ impl Node {
         }
         let Some(c) = &mut self.channel else { return self.not_opened += 1 };
         let mut plain = [0u8; htp_rec::BODY_MAX];
-        let Ok((STREAM, n)) = htp_rec::open_rx(&mut c.rx, c.own, d, &mut plain, 0) else {
-            return self.not_opened += 1;
+        let n = match htp_rec::open_rx(&mut c.rx, c.own, d, &mut plain, 0) {
+            Ok((STREAM, n)) => n,
+            Ok((IMAGE_STREAM, n)) => {
+                let (mut block, mut sealed) = ([0u8; htp_rec::BODY_MAX], [0u8; DATAGRAM_MAX]);
+                let (_, image, measurement) = &self.image;
+                let Some(n) = image_fetch::serve(&plain[..n], measurement, image, &mut block) else { return };
+                let n = htp_rec::seal_tx(&mut c.tx, c.unit, IMAGE_STREAM, &block[..n], &mut sealed, 0).expect("a sealed block");
+                return out.push(sealed[..n].to_vec());
+            }
+            _ => return self.not_opened += 1,
         };
         let Verdict::Accepted(a) = self.table.on_record(0, &plain[..n], now_us) else { return };
         c.taken += 1;
@@ -185,10 +201,21 @@ impl Node {
             Body::Heartbeat(_) => {
                 order = Some(Order::Time { echo_seq: header.seq, wall_us: WALL_US + now_us, uncertainty_us: 1_000, source: TimeSource::Sntp })
             }
+            Body::Update(u) => {
+                self.updates.push((u.state, u.version_counter));
+                if self.scene == Scene::Updating && u.state == UpdateState::Verifying {
+                    order = Some(Order::Restart);
+                }
+            }
             Body::Observation(o) if matches!(o.detail, Detail::Bursts { .. }) => self.lists += 1,
             _ => {}
         }
         match self.scene {
+            // again and again, as a node does that cannot know whether the first offer arrived
+            Scene::Updating if order.is_none() && taken % 20 == 1 && self.image.0 > 0 => {
+                let (version_counter, image, measurement) = &self.image;
+                order = Some(Order::OfferUpdate { version_counter: *version_counter, length: image.len() as u32, measurement: *measurement });
+            }
             Scene::Here if taken == 10 => {
                 // a record of the unit's sent back to it, one with a bit changed, and noise
                 let mut changed = d.to_vec();
@@ -283,6 +310,10 @@ fn run(firmware: &str, console: &str, qemu: &str) -> Result<(), String> {
 #[path = "../../../unit-firmware/src/zynq/signed.rs"]
 #[cfg_attr(not(test), allow(dead_code))]
 mod signed;
+#[path = "../../../unit-firmware/src/zynq/test_keys.rs"]
+#[cfg_attr(not(test), allow(dead_code))]
+mod carried;
+use carried::IMAGE_STREAM;
 
 fn sign(file: &str) -> Result<(), String> {
     use fips205::traits::{SerDes, Signer};

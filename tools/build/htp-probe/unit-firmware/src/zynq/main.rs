@@ -14,7 +14,7 @@ use htp_noise::entropy::{EntropyError, EntropySource};
 use htp_noise::{KeyPair, ResponderPub};
 use sensor_ingest::{Detail, Health, Observation, OpSet, Reason, Unit};
 use sensor_unit::{Action, Firmware, Tables};
-use test_keys::{KEY_REF, MEASUREMENT, NODE, STREAM, UNIT_SEED};
+use test_keys::{IMAGE_STREAM, KEY_REF, MEASUREMENT, NODE, STREAM, UNIT_SEED};
 use unit_firmware::{frame, Board, Main, Mark, Setup, DATAGRAM_MAX};
 
 const MS: u64 = 1_000;
@@ -108,6 +108,8 @@ fn setup() -> Option<Setup> {
         key: KeyPair::from_seed(ed25519_compact::Seed::new(UNIT_SEED)),
         node: ResponderPub::from_provisioned(*x, k)?,
         stream: STREAM,
+        image_stream: IMAGE_STREAM,
+        image: image_fetch::Config { block: 1024, answer_within_us: 100 * MS, tries: 5, gap_us: 10 * MS },
         telemetry: sensor_unit::Config {
             key_ref: KEY_REF,
             max_record: 320,
