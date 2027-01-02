@@ -3,7 +3,7 @@
 //!
 //! **What is here today:** [`pack`], the packing of one block of numbers, [`probe`], a speed test of it that a CM5 can run
 //! (phase 1b of its road), and of phase 2 [`intake`], the way in for events, and [`log`], the newest events on the disk in a
-//! lasting layout. Of phase 3 [`segment`], the packed form of older events, [`partly`], which pages of it a question has read, and [`chapter`],
+//! lasting layout. Of phase 3 [`segment`], the packed form of older events, [`partly`], which pages of it a question has read, [`ahead`], several pages with one request, and [`chapter`],
 //! what is missing in the stretch of the log they came from; [`catalogue`] keeps chapters and lets go of them; [`named`] keeps what the numbers in events stand for; [`round`]
 //! takes people out for good; [`keeper`] says when each of these is due.
 //!
@@ -14,6 +14,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+pub mod ahead;
 pub mod catalogue;
 pub mod chapter;
 pub mod intake;
