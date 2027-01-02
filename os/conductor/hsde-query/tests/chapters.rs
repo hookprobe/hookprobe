@@ -27,6 +27,11 @@ impl Store for Mem {
         Ok(())
     }
 }
+impl SeveralKeys for Mem {
+    fn several_keys(&mut self, first: u64, out: &mut [Page]) -> Result<usize, ()> {
+        Ok((first..).zip(out).map_while(|(k, to)| self.0.get(&k).map(|p| *to = *p)).count())
+    }
+}
 
 struct Rng(u64);
 impl Rng {
@@ -241,12 +246,13 @@ fn go(run: Result<Run, Stop<()>>, log: &Log, m: &mut Mem, kept: Option<&mut Kept
         return on(run, log, m, Some((&**c, d)), steps);
     }
     let mut room = vec![[0xee; PAGE]; d.ahead];
-    let mut ahead = Ahead::new(std::mem::take(d), &mut room);
-    let a = on(run, log, m, Some((&**c, &mut ahead)), steps);
-    *d = ahead.under;
+    let mut newest = room.clone();
+    let (mut ahead, mut log_ahead) = (Ahead::new(std::mem::take(d), &mut room), Ahead::new(Mem(std::mem::take(&mut m.0)), &mut newest));
+    let a = on(run, log, &mut log_ahead, Some((&**c, &mut ahead)), steps);
+    (*d, *m) = (ahead.under, log_ahead.under);
     a
 }
-fn on<S: Shelf<Error = ()>>(run: Result<Run, Stop<()>>, log: &Log, m: &mut Mem, mut kept: Option<(&Shelved, &mut S)>, steps: &mut u64) -> Result<Answer, Stop<()>> {
+fn on<S: Shelf<Error = ()>>(run: Result<Run, Stop<()>>, log: &Log, m: &mut impl Store<Error = ()>, mut kept: Option<(&Shelved, &mut S)>, steps: &mut u64) -> Result<Answer, Stop<()>> {
     let (mut run, mut b) = (run?, [0; PAGE]);
     if let Some((c, d)) = &mut kept {
         while !run.older(c, *d)? {

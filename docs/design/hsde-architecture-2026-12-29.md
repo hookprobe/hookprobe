@@ -440,20 +440,22 @@ The kernel session asked what HSDE reads and what it erases at once. It reads **
     - A page that cannot be read costs what needs it, often a few blocks and at most what the chapter has; before, it was always the whole chapter. The answer says so. **Damage in a page that no question reads is not noticed by questions.** An erasing round still reads every chapter whole.
     - In short chapters the saving is small, because several columns share a page. The last day comes from the log, which is read whole.
     - Tested with the 21,600 random questions and those after random starts: the same answers as the log. In 4,140 runs one page that was read was taken away: each time the answer said that something is missing. With other bytes in the pages that were not read, no answer changed. 48 deliberate faults: 47 noticed, one changes nothing.
-  - **Several pages with one request (2027-01-02, `hsde-store::ahead`, on the build host).** Read one by one, every page is a request of its own, and a question needs 8,928 to 18,920 of them over a year. The planning figure for an NVMe disk is 10,000 single reads a second, so the waiting would cost more than the cipher. Whoever misses a page now gets the next ones of the same chapter with it. The layout did not change, and no question had to.
+  - **Several pages with one request (2027-01-02, `hsde-store::ahead`, on the build host).** Read one by one, every page is a request of its own, and a question needs 8,928 to 18,920 of them over a year. The planning figure for an NVMe disk is 10,000 single reads a second, so the waiting would cost more than the cipher. Whoever misses a page now gets the next ones of the same chapter with it, and since later the same day the next ones of the log too. The layout did not change, and no question had to.
 
     | Over the year, requests to the disk | One page | 8 pages | 16 pages | 32 pages |
     |---|---|---|---|---|
-    | Connections a day | 12,581 | 5,178 | 2,219 | 1,454 |
-    | Connections of each device | 14,291 | 5,178 | 2,219 | 1,454 |
-    | Which devices used one place that few use | 8,928 | 2,998 | 2,219 | 1,454 |
-    | The same for a place that one device always uses | 14,140 | 6,228 | 3,132 | 1,454 |
-    | The newest 100 connections to that place | 18,920 | 7,352 | 4,493 | 1,454 |
+    | Connections a day | 12,581 | 4,576 | 1,574 | 787 |
+    | Connections of each device | 14,291 | 4,576 | 1,574 | 787 |
+    | Which devices used one place that few use | 8,928 | 2,396 | 1,574 | 787 |
+    | The same for a place that one device always uses | 14,140 | 5,626 | 2,487 | 787 |
+    | The newest 100 connections to that place | 18,920 | 6,750 | 3,848 | 787 |
+    | One device by the hour, the last day (the log alone) | 689 | 87 | 44 | 22 |
 
-    - With 32 pages it is one request for each of the 765 chapters, and 689 for the newest events, whose log is still read page by page. It takes 128 KiB of memory for the sealed pages.
-    - The disk gives more than is needed: 25,169 pages in place of 12,581 for the first question. Only what somebody looks at is opened, so the cipher has no more to do than before.
+    - With 32 pages it is one request for each of the 765 chapters, and 22 for the newest events, which took 689 as long as the log was read page by page. It takes 128 KiB of memory for the sealed pages.
+    - The disk gives more than is needed: 25,184 pages in place of 12,581 for the first question. Only what somebody looks at is opened, so the cipher has no more to do than before.
     - It pays when the disk needs longer for one more request than for about 20 more pages. That is so for the planning figure above and for a hard disk. For the eMMC of a CM5 nobody has measured it; the caller chooses how many pages, and with none everything is as before.
-    - Any change on the shelf forgets what was read ahead. 21,690 random questions gave the same answers with 2, 5 and 64 pages.
+    - Any change of a chapter or of the log forgets what was read ahead. With a save a second that costs a question at most one request more for each save.
+    - **Whoever writes to the log past the reader must tell it** (`Ahead::forget`): an older state of the newest page looks whole and has fewer entries. 21,690 random questions gave the same answers with 2, 5 and 64 pages.
   - *Not measured:* a CM5, and the time to read from a real disk.
 - **Not built:** joins of two large kinds. They are left out on purpose (above).
 
