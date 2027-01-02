@@ -531,7 +531,9 @@ fn workload(keydir: &str, elf_path: &str, out: &str, flags: &[String]) {
 }
 
 /// ADR 0095: what a program that people install may do, as `io=5,front=8`: `io` in pages of 4 KiB, `front`, `web`,
-/// `store` and `memory` in KiB, `timer` in seconds, `line` 1 for the one connection to the outside. A right that is not named is not given.
+/// `store` and `memory` in KiB, `timer` in seconds, `line` 1 for the one connection to the outside, `pages` 1 for handing pages to the
+/// website, `service` in KiB an answer. A right that is not named is not given. A set that no package can hold (`web` with `service`,
+/// or more than eight rights) is refused when the package is made.
 fn app_rights(text: &str) -> hal::apps::Rights {
     let mut r = hal::apps::Rights::NONE;
     for part in text.split(',') {
@@ -547,8 +549,10 @@ fn app_rights(text: &str) -> hal::apps::Rights {
             "timer" => &mut r.timer_s,
             "memory" => &mut r.memory_kib,
             "line" => &mut r.line,
+            "pages" => &mut r.pages,
+            "service" => &mut r.service_kib,
             _ => {
-                eprintln!("workload: --rights: {name:?} is not a right (io, front, web, store, timer, memory, line)");
+                eprintln!("workload: --rights: {name:?} is not a right (io, front, web, store, timer, memory, line, pages, service)");
                 std::process::exit(2)
             }
         };
@@ -583,7 +587,7 @@ fn workload_verify(keydir: &str, path: &str) {
     let pkg = fs::read(path).expect("read package");
     let w = match hal::workload::parse(&pkg) {
         Ok(w) => w,
-        Err(why) => match hal::apps::read(&pkg, &hal::apps::Rights { io_pages: 16, front_kib: 1024, web_kib: 1024, store_kib: 16 * 1024, timer_s: 10, memory_kib: 2048, line: 1 }) {
+        Err(why) => match hal::apps::read(&pkg, &hal::apps::Rights { io_pages: 16, front_kib: 1024, web_kib: 1024, store_kib: 16 * 1024, timer_s: 10, memory_kib: 2048, line: 1, pages: 1, service_kib: 1024 }) {
             // a program that people install: its manifest also says what it may do
             Ok(a) => {
                 println!("workload-verify: {:?}", a.rights);
@@ -983,6 +987,32 @@ fn main() {
             eprintln!("usage:\n  heqk-sign keygen <keydir>\n  heqk-sign sign   <keydir> <payload> <svn> <ed.sig> <pq.sig>\n  heqk-sign verify <keydir> <payload> <svn> <floor> <ed.sig> <pq.sig>\n  heqk-sign attest-verify <enroll_dir> <bundle-file>\n  heqk-sign attest-selftest\n  heqk-sign workload <keydir> <elf> <out.hqw> --kind 1|2 --name N --version V --svn S --target cm5-a76|qemu-virt --abi A --window-lo LO --window-hi HI --mem-max M [--budget-us B]\n  heqk-sign workload-verify <keydir> <in.hqw>\n  heqk-sign model <keydir> <model.container> <out.hqm> --gen N\n  heqk-sign model-verify <keydir> <in.hqm>\n  heqk-sign pages <keydir> <site.pkg> <out>\n  heqk-sign pages-verify <keydir> <file>");
             std::process::exit(2);
         }
+    }
+}
+
+#[cfg(test)]
+mod rights_tests {
+    use hal::apps::Rights;
+
+    /// The package is checked against the rights that were read from the command line, so a name that fills the wrong field would sign
+    /// another right than the one that was typed, and nothing else would say so.
+    #[test]
+    fn every_name_on_the_command_line_is_its_own_right() {
+        let web = super::app_rights("io=1,front=2,web=3,store=4,timer=50,memory=64,line=1,pages=1");
+        assert_eq!(web, Rights { io_pages: 1, front_kib: 2, web_kib: 3, store_kib: 4, timer_s: 50, memory_kib: 64, line: 1, pages: 1, service_kib: 0 });
+        let service = super::app_rights("service=9,io=1");
+        assert_eq!(service, Rights { io_pages: 1, service_kib: 9, ..Rights::NONE });
+        // what the kernel reads from the package is what was typed
+        let m = hal::workload::Manifest { kind: hal::workload::KIND_EL0, name: *b"app-try\0\0\0\0\0\0\0\0\0", version: 1, svn: 1, target: hal::workload::TARGET_QEMU_VIRT, abi: 1, window_lo: 0x1_4000_0000, window_hi: 0x1_4040_0000, mem_max: 0x10_0000, budget_us: 20_000 };
+        for r in [web, service] {
+            let mut p = hal::apps::header(&m, &r, 4).unwrap().to_vec();
+            p.extend_from_slice(b"\x7fELF");
+            p.extend_from_slice(&[0; hal::workload::SIGS_LEN]);
+            assert_eq!(hal::apps::read(&p, &r).unwrap().rights, r);
+        }
+        // and the signer gets no package for a set that no package holds
+        let both = super::app_rights("io=1,web=3,service=9");
+        assert!(hal::apps::header(&m, &both, 4).is_err());
     }
 }
 
